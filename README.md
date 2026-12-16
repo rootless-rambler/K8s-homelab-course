@@ -21,6 +21,7 @@ Each week has 5 evening sessions and 1 weekend session (week 1 has 7). Each sess
 
 The site also has:
 - a git page;
+- a homelab baseline page (`#baseline`): host sizing, networks and CIDRs, the NFS export and the nested virtualisation check;
 - a CKA practice timer on the phase 4 page;
 - quizzes and gate checklists for each phase;
 - a progress tracker.
@@ -38,6 +39,7 @@ k8s-course-site/
     week-01.md …      one file per week, Markdown with front matter
     phase-1.md …      phase pages: goal, concepts, commands, gate, quiz
     git.md            the git page
+    baseline.md       the homelab baseline page
     sources.md        source and documentation list
     links.md          every doc URL, by short key
   src/
@@ -56,12 +58,19 @@ Edit the Markdown in `k8s-course-site/content/` (or the files in `src/`), then r
 
 ```bash
 cd k8s-course-site
-python3 build.py            # write index.html; fails on missing weeks or unknown link keys
+python3 build.py            # write index.html; exits non-zero (and leaves it alone) on any problem
 python3 build.py --check    # build in memory only and report problems
 python3 build.py --out dist # build into dist/ with static/ files, for Cloudflare or another static host
 ```
 
-The build is deterministic: the same inputs give a byte-identical `index.html`.
+The build is deterministic: the same inputs give a byte-identical `index.html`. It is also strict, and prints every problem it finds before exiting with status 1:
+- an unknown or malformed link key in `content/links.md`;
+- an unclosed code fence or `:::` block;
+- a day without a `Goal:` line or a `### Learn` section;
+- an internal `#link` that does not match a page route, or a `claude.ai/artifact` URL anywhere in the page;
+- a missing week file or missing front matter.
+
+With `--out`, the page is still written when there are problems so that you can look at it, but the exit status is 1.
 
 ### Week files
 
@@ -93,6 +102,25 @@ Progress lives in localStorage under `k8s-course-progress`. Checkbox ids:
 - gates: `p<phase>-gate`.
 
 Keep existing ids stable when editing, or ticked progress is lost.
+
+### The `k8s-lab` repo and drills
+
+The course tells you to build one private repo, `k8s-lab`, with this layout:
+
+```
+k8s-lab/
+  README.md
+  notes/        one markdown file per week
+  phase-01-foundations/ … phase-07-gitops/
+  clusters/     config for lab-k3s, lab-kubeadm and lab-iac
+  apps/         Kustomize base and overlays per app
+  infra/        cloud-init, Ansible or scripts for the VMs
+  iac/          Terraform modules and Terragrunt units (phase 8)
+  drills/       tasks and break/fix scenarios, in drills/<domain>/
+    solutions/  your solutions, in drills/solutions/<domain>/
+```
+
+Hands-on practice uses the course's own labs (lab-k3s, lab-kubeadm and lab-iac, set up as described on the baseline page) and that repo. Week pages should not point to outside lab platforms.
 
 ## Publishing
 

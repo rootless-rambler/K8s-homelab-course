@@ -11,7 +11,7 @@ lede: The CNCF CKA page was opened in full. Other figures come from search resul
 - [CNCF: Istio ambient multi-network GA](https://cncf.io/blog/2026/11/10/istio-enables-global-availability-for-all-workloads-traditional-agentic-and-beyond): ambient mode status
 - [Istio Certified Associate, CNCF](https://www.cncf.io/training/certification/ica/): ICA price
 - [ICA exam overview, KubeDojo](https://kube-dojo.github.io/k8s/ica): format, duration, passing score (third party)
-- [KubeVirt installation guide](https://kubevirt.io/user-guide/operations/installation): hardware virtualization check, operator install
+- [KubeVirt installation guide](https://kubevirt.io/user-guide/operations/installation): hardware virtualisation check, operator install
 - [KubeVirt release notes](https://kubevirt.io/user-guide/release_notes/): v1.9.0 and supported Kubernetes versions
 - [Terraform documentation](https://developer.hashicorp.com/terraform/language): language, CLI, state, backends and modules for Terraform 1.x
 - [Install Terraform](https://developer.hashicorp.com/terraform/install): the HashiCorp RPM repository used for Rocky Linux
@@ -25,10 +25,15 @@ lede: The CNCF CKA page was opened in full. Other figures come from search resul
 - [Helm provider](https://registry.terraform.io/providers/hashicorp/helm/latest/docs) and its [v3 upgrade guide](https://github.com/hashicorp/terraform-provider-helm/blob/main/docs/guides/v3-upgrade-guide.md): the attribute syntax used in phase 8
 - [TFLint](https://github.com/terraform-linters/tflint): the linter used in the phase 8 checks
 
-## Your own docs
+## Inside this site
 
-- [K3s week 1 lesson plan](https://claude.ai/artifact/Y3Nn7bBCqqi86yYS3WwiHX): the source of the day-by-day [Week 1](#week-1) page
-- [Kubernetes Home Lab on Rocky Linux 10 with K3s](https://claude.ai/artifact/Q5HbyAnZkoR9eUcX9GuFMo): Rocky prep, firewall, SELinux, Podman mapping, troubleshooting table
+- [Week 1: K3s day by day](#week-1): Rocky Linux preparation, firewall, SELinux, Podman mapping and a troubleshooting table
+- [Homelab baseline](#baseline): host sizing, CIDR and address plan, the NFS export and the nested virtualisation check
+- [Git workflow](#git): the `k8s-lab` repo layout, branches, tags and commit prefixes
+
+## Repo layout and drill paths
+
+Every week page uses the same `k8s-lab` layout: `notes/`, `phase-NN-name/`, `clusters/`, `apps/`, `infra/`, `iac/` and `drills/`. Drill tasks live in `drills/<domain>/` and their solutions in `drills/solutions/<domain>/`, for example `drills/cka-core/` and `drills/solutions/cka-core/`.
 
 ## About the week pages
 
