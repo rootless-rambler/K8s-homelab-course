@@ -9,7 +9,7 @@ summary: Write mesh break/fix scenarios (a conflicting policy, a wrong host, an 
 lede: You write a script that breaks the mesh in realistic ways and practise fixing each break against the clock. Then you upgrade Istio with a second control plane revision and move the data plane across with tags. On the weekend you pass the phase 5 gate from git and tag it.
 links: analyze ambupg canary ica
 ---
-This is the last week of phase 5. The gate is on Day 6: "Deploy a multi-service app in the mesh with mTLS and an authorization policy, canary a new version with weighted routing, and find and fix a broken mesh configuration using `istioctl`, all from manifests in git."
+This is the last week of phase 5. The gate is on Day 6: "Deploy a multi-service app in the mesh with mTLS and an authorisation policy, canary a new version with weighted routing, and find and fix a broken mesh configuration using `istioctl`, all from manifests in git."
 
 ### What you'll have by Sunday
 - `drills/istio/breakfix.sh` with at least six scenarios, each with a reset.
@@ -24,6 +24,11 @@ Goal: Write a script that applies the three classic mesh faults, and a reset tha
 - AuthorizationPolicy evaluation order: CUSTOM, then DENY, then ALLOW. A matching DENY always wins over an ALLOW, and once any ALLOW policy applies to a workload, requests that match none of the ALLOW rules are denied.
 - A route attached to the wrong host is silently ignored: the old behaviour carries on, with no error at request time. `istioctl analyze` and the route's `status` are where it shows up.
 - With mesh-wide STRICT mTLS, a client in a namespace that isn't enrolled sends plaintext and is refused, even if a policy names its identity: it has no identity until it's in the mesh.
+- **How to learn this:**
+  - **Anchor:** Practise faults deliberately: a script that breaks and a script that resets.
+  - **Inspect or break:** After each break, run your runbook and `istioctl analyze -A`.
+  - **Recall:** Name the three classic mesh faults and their first symptom.
+  - **Log and link:** Log new faults in `notes/mistakes.md`. Day 2 adds harder ones against a clock.
 
 ### Do
 1. Start the branch and restore the week 17 policies so there's something to break:
@@ -87,7 +92,7 @@ EOF
     ;;
   unlabelled)
     kubectl create namespace frontend --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-    kubectl -n frontend apply -f ~/istio-1.31.*/samples/curl/curl.yaml >/dev/null
+    kubectl -n frontend apply -f ~/istio-1.32.*/samples/curl/curl.yaml >/dev/null
     kubectl apply -f - >/dev/null <<'EOF'
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -131,6 +136,11 @@ Goal: Add three harder scenarios and fix random breaks in under ten minutes each
 ### Learn (15 min)
 - Under time pressure, follow the same order every time: what's the symptom, is the workload in the mesh, does `analyze` complain, did the proxy get the configuration, what do the access logs say.
 - Some faults combine Kubernetes and Istio: a Service port change, a missing label on a pod, a ServiceAccount the policies don't know. Istio's tools show the symptoms; Kubernetes' tools show the cause.
+- **How to learn this:**
+  - **Anchor:** Speed comes from a fixed diagnostic order, not from guessing.
+  - **Inspect or break:** Random faults with a timer; note which command found each.
+  - **Recall:** Fix three random faults in under ten minutes each.
+  - **Log and link:** Log slow diagnoses in `notes/mistakes.md`. Day 3 starts the upgrade.
 
 ### Do
 1. Add three scenarios to the script, with their resets:
@@ -162,7 +172,12 @@ Goal: Understand revisions and tags, run the precheck, and install a new istiod 
 - A canary upgrade runs a second control plane, a revision, next to the first. Each revision is a separate `istiod` Deployment with its own name. Revisions are meant to be immutable: you install a new one rather than changing an old one.
 - A tag is a movable pointer to a revision. Namespaces, gateways and waypoints use `istio.io/rev=<tag>` (or nothing, which means the `default` tag), and you upgrade them by moving the tag. Rolling back is moving it back.
 - In ambient mode only istiod, waypoints and gateways can be canaried. The docs say Istio CNI can't be canaried even with revisions, and an in-place ztunnel upgrade briefly disrupts ambient traffic on each node. The control plane must be upgraded before CNI and ztunnel, within one minor version.
-- Your cluster runs the latest Istio 1.31 patch. If a newer patch exists when you do this, upgrade to it. If not, install the same version under a new revision name: the steps are the same, which is what you're here to learn. Check the upgrade notes for your target version before starting.
+- Your cluster runs the latest Istio 1.32 patch. If a newer patch exists when you do this, upgrade to it. If not, install the same version under a new revision name: the steps are the same, which is what you're here to learn. Check the upgrade notes for your target version before starting.
+- **How to learn this:**
+  - **Anchor:** A revision is a second istiod; a tag is a movable pointer to a revision.
+  - **Inspect or break:** `istioctl tag list`, `kubectl get mutatingwebhookconfigurations -L istio.io/rev,istio.io/tag`, and `istioctl x precheck`.
+  - **Recall:** Explain revision versus tag in two sentences.
+  - **Log and link:** Log the reused-revision error in `notes/mistakes.md`. Day 4 moves the data plane.
 
 ### Do
 1. Record the starting state and run the precheck with the new istioctl:
@@ -175,8 +190,8 @@ Goal: Understand revisions and tags, run the precheck, and install a new istiod 
    ```
 2. Choose names and write them in `notes/istio-upgrade.md`:
    ```bash
-   export NEW=1.31.1                  # your target version; use the current one if no newer patch
-   export REVISION=1-31-1             # revision names use dashes
+   export NEW=1.32.1                  # your target version; use the current one if no newer patch
+   export REVISION=1-32-1             # revision names use dashes
    helm repo update istio
    ```
 3. Upgrade the CRDs, then install the new control plane beside the old one, with the same values:
@@ -190,6 +205,12 @@ Goal: Understand revisions and tags, run the precheck, and install a new istiod 
 4. Check nothing has moved yet: `istioctl proxy-status` shows the waypoint and gateway still connected to the old istiod, and Bookinfo works.
 5. Break it on purpose (and learn from it): try `helm install` the new revision a second time with a different value. Read the error, and note why revision names should never be reused.
 6. Commit the procedure so far: `git add . && git commit -m "notes: istio canary upgrade, part 1"`.
+
+**Break/fix.** Step 5 above: install the same revision name twice with different values.
+
+:::details Break/fix answer (try it first)
+Helm refuses (release already exists), or if you force it you change a revision that proxies already use. Revisions are immutable: choose a new name for every change.
+:::
 
 ### Check yourself
 - What's the difference between a revision and a tag?
@@ -205,6 +226,11 @@ Goal: Upgrade CNI and ztunnel, move waypoints and gateways to the new revision b
 - Order from the docs: CNI in place, then ztunnel, then move tags for waypoints and gateways, then delete the old control plane when you're sure you won't roll back.
 - Moving a tag upgrades every waypoint and gateway that uses it in one step. The docs do it with `helm template ... -s templates/revision-tags-mwc.yaml | kubectl apply -f -`; `istioctl tag set` does the same for istioctl-managed tags. Use one method consistently.
 - Your first install had no revision name, so its istiod is the default revision and its Helm release may own the `default` tag's webhook. Check ownership before you delete the old release, or you can delete the tag with it.
+- **How to learn this:**
+  - **Anchor:** Order matters: CNI, ztunnel, then waypoints and gateways by moving the tag, then remove the old istiod.
+  - **Inspect or break:** A traffic loop in another terminal, `istioctl proxy-status`, and webhook ownership before deleting a release.
+  - **Recall:** State the upgrade order and which part cannot be canaried.
+  - **Log and link:** Log each disruption you saw in `notes/mistakes.md`. Day 5 rehearses the gate.
 
 ### Do
 1. Upgrade CNI and ztunnel in place, watching traffic in another terminal (`while true; do curl -s -o /dev/null -w '%{http_code}\n' -m 2 http://$GW/productpage; sleep 0.5; done`):
@@ -231,6 +257,12 @@ Goal: Upgrade CNI and ztunnel, move waypoints and gateways to the new revision b
 5. Verify end to end: `istioctl version` shows one control plane version, `istioctl analyze -A` is clean, `drills/istio/matrix.sh` passes, and Kiali shows a green graph. Update `install.sh` to use the revision name, so a rebuild matches what's running.
 6. Finish `notes/istio-upgrade.md` with every command in order and how long traffic was disrupted at each step. Commit: `git add . && git commit -m "feat: istio upgraded with canary revision"`.
 
+**Break/fix.** Move the tag to the new revision, then back, and watch your traffic loop.
+
+:::details Break/fix answer (try it first)
+Waypoints and gateways restart onto the new istiod and the loop shows a short blip or none. Moving the tag back returns them. Deleting the old release before checking webhook ownership can remove the tag's webhook with it, leaving new pods uninjected.
+:::
+
 ### Check yourself
 - Which step caused a disruption in your traffic loop, and how long was it?
 - How do you roll back the waypoints after moving the tag?
@@ -242,8 +274,13 @@ Docs: ambupg canary helm
 Goal: Rehearse every part of the gate on a fresh namespace from git, and fix whatever doesn't rebuild cleanly.
 
 ### Learn (10 min)
-- The gate needs four things, all from git: a multi-service app in the mesh with mTLS, an authorization policy, a weighted canary, and a broken configuration found and fixed with `istioctl`.
+- The gate needs four things, all from git: a multi-service app in the mesh with mTLS, an authorisation policy, a weighted canary, and a broken configuration found and fixed with `istioctl`.
 - A rehearsal in a new namespace finds the manifests that only worked because something was left over in `default`.
+- **How to learn this:**
+  - **Anchor:** Rehearse the gate on a fresh namespace until nothing needs a manual step.
+  - **Inspect or break:** Run `breakfix.sh` against `gate` and fix with `istioctl` only.
+  - **Recall:** Redo the whole gate without notes.
+  - **Log and link:** Log every manual step in `notes/mistakes.md`. Day 6 is the real gate.
 
 ### Do
 1. Make the Bookinfo manifests namespace-agnostic if they aren't: Kustomize `base/` plus an overlay that sets the namespace and the enrolment labels. Create an overlay for namespace `gate`.
@@ -252,6 +289,12 @@ Goal: Rehearse every part of the gate on a fresh namespace from git, and fix wha
 4. Have `breakfix.sh` break the `gate` namespace (add a namespace argument to your script if it's hard-coded), then find and fix it with `istioctl` only, writing down the commands you used.
 5. Delete the namespace and repeat steps 2 to 4 once more without looking at notes. Fix anything in the repo that needed a manual step.
 6. Commit: `git add . && git commit -m "feat: bookinfo overlays for gate rehearsal"`.
+
+**Break/fix.** Step 4 above: break the `gate` namespace and fix it with `istioctl` only.
+
+:::details Break/fix answer (try it first)
+Run `istioctl analyze -n gate`, then `istioctl ztunnel-config workloads` and `istioctl waypoint list`. Fix the manifest in git and re-apply. If you needed `kubectl edit`, commit that change back to git.
+:::
 
 ### Check yourself
 - Did anything need a manual step that isn't in git? What did you change?
@@ -264,8 +307,13 @@ Docs: kust analyze shift
 Goal: Pass the secure mesh gate from git, tag it, and decide about the ICA. Allow about 3 hours.
 
 ### Learn (10 min)
-- Gate: "Deploy a multi-service app in the mesh with mTLS and an authorization policy, canary a new version with weighted routing, and find and fix a broken mesh configuration using `istioctl`, all from manifests in git."
+- Gate: "Deploy a multi-service app in the mesh with mTLS and an authorisation policy, canary a new version with weighted routing, and find and fix a broken mesh configuration using `istioctl`, all from manifests in git."
 - Optional ICA, from the course plan: the Istio Certified Associate is a 120-minute exam of 15 to 20 hands-on tasks, with a 68% pass mark and a $250 fee according to current guides. Traffic management and security carry most of the weight. Check the exam page for the Istio version it uses, because an older announcement referred to 1.26.
+- **How to learn this:**
+  - **Anchor:** The gate proves you can deploy, secure, route and diagnose a mesh from git.
+  - **Inspect or break:** Run the matrix, split and break-fix scripts on a clean namespace.
+  - **Recall:** Say each gate requirement and the file that satisfies it.
+  - **Log and link:** Log remaining gaps in `notes/mistakes.md`. Phase 6 starts with KubeVirt.
 
 ### Do
 1. Start from a clean namespace: `kubectl delete ns gate --ignore-not-found`, then deploy the app with mTLS and policies from the repo, and prove denied requests are denied with the matrix.
@@ -280,6 +328,12 @@ Goal: Pass the secure mesh gate from git, tag it, and decide about the ICA. Allo
    ```
 5. Decide about the ICA: open the exam page, check the Istio version and the current domains, and write your decision and a date (or "not now") in `notes/phase-05.md`. If you're sitting it, plan two evenings a week of timed tasks from weeks 16 to 21 alongside phase 6.
 6. Leave lab-kubeadm running with Istio installed: phase 6 runs on lab-k3s, but you'll return to lab-kubeadm for live migration in week 26 and for GitOps in week 28.
+
+**Break/fix.** Run `breakfix.sh random` against `gate` and fix the result in git.
+
+:::details Break/fix answer (try it first)
+Follow your runbook order: gateway, waypoint, ztunnel, control plane. Fix the manifest in git, apply, then run the matrix and split scripts to confirm.
+:::
 
 ### Check yourself
 - Could someone else pass this gate from your repo and notes alone?

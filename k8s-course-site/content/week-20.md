@@ -24,13 +24,18 @@ Goal: Install Prometheus and find the L4 and L7 metrics the ambient data plane p
 - So a namespace with no waypoint has TCP metrics only. If you want request counts and response codes per service, that traffic must pass through a waypoint.
 - Metrics carry labels such as `source_workload`, `destination_service_name`, `destination_version`, `response_code`, `reporter` and `connection_security_policy`. The `reporter` label tells you which proxy reported the number.
 - Prometheus scrapes the proxies on their metrics ports. PromQL `rate()` over a counter gives a per-second rate; `sum by (label)` groups it.
+- **How to learn this:**
+  - **Anchor:** ztunnel emits TCP metrics (L4); only a waypoint emits `istio_requests_total` (L7).
+  - **Inspect or break:** Port-forward to Prometheus and query `istio_tcp_connections_opened_total` and `istio_requests_total`.
+  - **Recall:** Say which component produces which metric family.
+  - **Log and link:** Log queries that returned nothing in `notes/mistakes.md`. Day 2 turns metrics into pictures.
 
 ### Do
 1. Start the branch, copy the addon manifests into the repo, and install Prometheus:
    ```bash
    cd ~/k8s-lab && git switch main && git pull && git switch -c phase-05/week-20-observability
    mkdir -p clusters/lab-kubeadm/istio/addons
-   cp ~/istio-1.31.*/samples/addons/{prometheus,grafana,kiali,jaeger}.yaml clusters/lab-kubeadm/istio/addons/
+   cp ~/istio-1.32.*/samples/addons/{prometheus,grafana,kiali,jaeger}.yaml clusters/lab-kubeadm/istio/addons/
    kubectl apply -f clusters/lab-kubeadm/istio/addons/prometheus.yaml
    kubectl -n istio-system rollout status deploy/prometheus
    ```
@@ -51,6 +56,12 @@ Goal: Install Prometheus and find the L4 and L7 metrics the ambient data plane p
 5. Break it on purpose: remove the waypoint from `default` (`kubectl label ns default istio.io/use-waypoint-`). After a minute, `istio_requests_total` for `reviews` stops increasing, but the TCP metrics carry on. Put the label back.
 6. Save your useful queries in `notes/mesh-runbook.md` and commit: `git add . && git commit -m "feat: prometheus addon and mesh queries"`.
 
+**Break/fix.** Step 5 above: remove the waypoint label and watch the metrics.
+
+:::details Break/fix answer (try it first)
+`istio_requests_total` for the destination stops increasing, because only the waypoint produces L7 metrics. The ztunnel TCP metrics carry on. Re-label the namespace.
+:::
+
 ### Check yourself
 - Which component reports `istio_requests_total` for calls to `reviews`, and which reports `istio_tcp_sent_bytes_total`?
 - Why did request metrics stop when you removed the waypoint label?
@@ -65,6 +76,11 @@ Goal: Read the mesh through Grafana's Istio dashboards and Kiali's service graph
 - The Grafana addon comes with Istio dashboards already loaded: mesh, service, workload, control plane, and ztunnel. They're PromQL over the same metrics you queried yesterday.
 - Kiali builds a service graph from the metrics and adds Istio's configuration: it shows which edges use mTLS, traffic split by version, response codes, and validation warnings on your Istio resources.
 - Kiali needs Prometheus for the graph and can link to Grafana and Jaeger. Its view is only as good as the metrics: traffic that nothing reports is invisible.
+- **How to learn this:**
+  - **Anchor:** Grafana shows rates and Kiali shows topology; a failure appears as a red edge before you know the cause.
+  - **Inspect or break:** Kiali graph while `ratings-v1` is scaled to zero, plus Kiali's Istio Config validations.
+  - **Recall:** Describe what a red edge tells you and what it does not.
+  - **Log and link:** Log the symptom-to-cause mapping in `notes/mistakes.md`. Day 3 adds traces.
 
 ### Do
 1. Install Grafana and Kiali and open them:
@@ -79,6 +95,12 @@ Goal: Read the mesh through Grafana's Istio dashboards and Kiali's service graph
 4. Apply week 18's canary at 50/50 between `reviews-v1` and `reviews-v3`. Watch the graph show the split within a minute or two, and compare with `drills/istio/split.sh`.
 5. Break it on purpose: scale `ratings-v1` to zero replicas. Watch the edge from `reviews` to `ratings` turn red and the Grafana success rate drop. Then open Kiali's Istio Config list and see whether it flags anything. Scale `ratings-v1` back to 1.
 6. Commit the addon manifests: `git add clusters && git commit -m "feat: grafana and kiali addons"`.
+
+**Break/fix.** Step 5 above: scale `ratings-v1` to zero.
+
+:::details Break/fix answer (try it first)
+The `reviews` to `ratings` edge turns red and the success rate drops. Kiali's Istio Config list flags nothing, because no Istio config is wrong: the failure is a missing workload, which is why topology and validation answer different questions.
+:::
 
 ### Check yourself
 - Which Grafana dashboard would you open first for "the product page is slow"?
@@ -95,6 +117,11 @@ Goal: Send traces from the waypoint and gateway to Jaeger, and follow one produc
 - In ambient mode, spans come from the L7 proxies: waypoints and gateways. ztunnel works at L4 and doesn't create request spans.
 - Istio sends traces to an extension provider defined in `meshConfig.extensionProviders`, and the Telemetry API chooses which provider is used and the sampling rate. The default sampling is 1%, so in a lab you raise it to see traces quickly.
 - With the Helm install, mesh configuration goes into `istiod-values.yaml` under `meshConfig`, and `helm upgrade` applies it.
+- **How to learn this:**
+  - **Anchor:** A trace follows one request through hops, but the app must forward trace headers for spans to join.
+  - **Inspect or break:** Jaeger UI for a slow trace after a 2-second delay and the spans' parent links.
+  - **Recall:** Name the headers that must be propagated.
+  - **Log and link:** Log any broken trace in `notes/mistakes.md`. Day 4 covers the diagnostic CLI.
 
 ### Do
 1. Install Jaeger: `kubectl apply -f clusters/lab-kubeadm/istio/addons/jaeger.yaml`, then `kubectl -n istio-system get svc | grep -E 'jaeger|tracing|zipkin'` and note the collector Service and its OTLP gRPC port (4317).
@@ -135,6 +162,12 @@ Goal: Send traces from the waypoint and gateway to Jaeger, and follow one produc
 5. Break it on purpose: apply week 18's 2-second delay on `ratings`. Find a slow trace and see which span holds the two seconds. Remove the fault.
 6. Commit: `git add . && git commit -m "feat: tracing to jaeger with telemetry api"`. Lower the sampling to 10 later in the week, because 100% creates a lot of data.
 
+**Break/fix.** Step 5 above: the 2-second delay on `ratings`, found from a trace.
+
+:::details Break/fix answer (try it first)
+The slow trace shows one long span on the `ratings` call (or in `reviews` waiting for it). The gap between parent and child spans tells you where the time went.
+:::
+
 ### Check yourself
 - Why must the application itself forward trace headers?
 - Which ambient components create spans, and which doesn't?
@@ -150,6 +183,11 @@ Goal: Learn what each `istioctl` diagnostic command shows, and what healthy outp
 - `istioctl proxy-status` lists every Envoy (sidecars, gateways, waypoints) connected to istiod and whether each has the latest configuration (`SYNCED`). `proxy-config` then shows what one Envoy has: `listeners`, `routes`, `clusters`, `endpoints`, `secret`, and `log` to change its log level.
 - Ambient has its own commands. `istioctl ztunnel-config` shows what ztunnel knows: `workloads`, `services`, `policies`, `certificates`, `connections`, and `log`. `istioctl waypoint list` and `waypoint status` show waypoints and whether they're ready.
 - `istioctl x describe pod <pod>` summarises the Istio configuration that applies to a pod. Commands under `x` are experimental and their output can change between releases.
+- **How to learn this:**
+  - **Anchor:** istioctl answers three questions: is config valid (`analyze`), what does the proxy know (`proxy-config`, `ztunnel-config`), and is it in sync (`proxy-status`).
+  - **Inspect or break:** Run each command on a healthy mesh first, so you know what normal looks like.
+  - **Recall:** Match each command to the question it answers without notes.
+  - **Log and link:** Log analyzer codes you met in `notes/mistakes.md`. Day 5 tests you with faults.
 
 ### Do
 1. Run each command against healthy Bookinfo and save a short sample of good output to `notes/mesh-runbook.md`:
@@ -175,6 +213,12 @@ Goal: Learn what each `istioctl` diagnostic command shows, and what healthy outp
 5. Break it on purpose: create an HTTPRoute for a Service `reviewz` that doesn't exist, and a DestinationRule for host `ratings` with no matching pods' labels in a subset. Run `istioctl analyze` and record the codes it reports. Delete both.
 6. Build a table in `notes/mesh-runbook.md` with columns "I want to know..." and "command", covering at least ten questions. Commit: `git add notes && git commit -m "notes: istioctl diagnostics"`.
 
+**Break/fix.** Step 5 above: an HTTPRoute to a missing Service and a DestinationRule subset that matches nothing.
+
+:::details Break/fix answer (try it first)
+`istioctl analyze` reports a reference to a missing service and a subset with no matching pods (IST codes you should note). Delete both objects afterwards.
+:::
+
 ### Check yourself
 - What does `STALE` in `istioctl proxy-status` tell you, and what would you check next?
 - Which command shows whether ztunnel thinks a pod is captured by the mesh?
@@ -189,6 +233,11 @@ Goal: Diagnose three faults using only telemetry and `istioctl`, before reading 
 - A good order for mesh problems: is the pod in the mesh (`ztunnel-config workloads`, `proxy-status`)? Is the configuration valid (`analyze`)? Did the proxy receive it (`proxy-config`)? What do the metrics and access logs say about the failing calls (response codes and flags)?
 - Envoy access logs include response flags that explain failures: for example `UH` (no healthy upstream), `NR` (no route), `UF` (upstream connection failure) and `RBAC` denials. The access log page in the docs lists them.
 - Kiali is fastest for "where", metrics for "how much", traces for "which hop is slow", and istioctl for "why".
+- **How to learn this:**
+  - **Anchor:** Diagnose by layer: gateway, waypoint, ztunnel, then control plane.
+  - **Inspect or break:** Metrics, Kiali and `istioctl` only; do not read the manifest first.
+  - **Recall:** Time yourself on each fault and say the first command you ran.
+  - **Log and link:** Log each fault and fix in `notes/mistakes.md`. Day 6 turns this into a runbook.
 
 ### Do
 1. For each fault, run the setup command, then find the cause with the tools from this week. Write your diagnosis in `notes/week-20.md` before you open the answer.
@@ -243,6 +292,11 @@ Goal: Make the observability setup rebuildable from the repo and finish a runboo
 ### Learn (10 min)
 - Everything you set up this week is configuration: addon manifests, Helm values and Telemetry resources. If it isn't in git, you can't rebuild it in week 30.
 - A runbook is worth having only if each entry names the command and what good and bad output look like.
+- **How to learn this:**
+  - **Anchor:** A runbook is the diagnostic order you would trust at 2am.
+  - **Inspect or break:** Run the runbook against a fault someone else injects.
+  - **Recall:** Recite the first five commands of your runbook.
+  - **Log and link:** Log runbook gaps in `notes/mistakes.md`. Week 21 drills these faults.
 
 ### Do
 1. Add a `kustomization.yaml` to `clusters/lab-kubeadm/istio/addons/` listing the four addons, and add the Telemetry file to `clusters/lab-kubeadm/istio/`. Update `install.sh` to apply both after the Helm releases.
@@ -255,6 +309,12 @@ Goal: Make the observability setup rebuildable from the repo and finish a runboo
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
+
+**Break/fix.** After the rebuild, remove the Prometheus Service by hand and see what Kiali and Grafana say.
+
+:::details Break/fix answer (try it first)
+Kiali shows empty graphs and an error banner, and Grafana panels show no data, while the mesh itself is healthy. Observability failures and mesh failures look alike on screen, so check Prometheus targets first.
+:::
 
 ### Check yourself
 - Could you rebuild Prometheus, Grafana, Kiali, Jaeger and tracing from the repo with one script?

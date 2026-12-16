@@ -12,32 +12,50 @@ links: istio amb ica
 Secure, route and observe traffic between services without changing application code, in both of Istio's data plane modes.
 
 ## Intro
-Ambient is where the project is investing: Istio 1.31 is current, and at KubeCon North America 2026 the project announced ambient multi-network as generally available, along with support for migrating from sidecars to ambient. Learn ambient first, then sidecar mode for comparison. Run this phase on lab-kubeadm: K3s keeps its CNI files in non-standard locations, so follow the K3s notes in the Istio docs if you try it there.
+Ambient is where the project is investing: Istio 1.32 is current (released 9 November 2026; check the supported-releases page for the latest patch), ambient multi-network multicluster is beta in the docs, and the docs include a guide for migrating from sidecars to ambient. Learn ambient first, then sidecar mode for comparison. Run this phase on lab-kubeadm: K3s keeps its CNI files in non-standard locations, so follow the K3s notes in the Istio docs if you try it there.
 
 ## Concepts: What you need to understand
 
 ### What a mesh does
 It moves cross-cutting network concerns (encryption, identity, retries, routing, telemetry) out of your apps and into infrastructure, so every service gets them the same way.
+
+**How to learn this:** Anchor on three jobs, identity, encryption and traffic control, moved out of the app. Break it by labelling a namespace and watching `istioctl ztunnel-config workloads` change. Recall: name the three jobs without notes.
+
 Docs: what
 
 ### istiod, the control plane
 istiod watches Kubernetes and Istio resources, issues workload certificates and pushes configuration to the data plane.
+
+**How to learn this:** Anchor on istiod as the brain, certificate authority and config pusher. Inspect `kubectl -n istio-system get pods` and `istioctl proxy-status`. Recall: say what happens to traffic if istiod is down.
+
 Docs: arch
 
 ### Sidecar mode
 An Envoy proxy runs beside every Pod and intercepts all its traffic. Full L7 features everywhere, but every Pod pays for a proxy and needs a restart to join.
+
+**How to learn this:** Anchor on one Envoy per pod, injected at creation. Inspect the container list of a pod before and after labelling. Recall: say why a restart is needed to join.
+
 Docs: side
 
 ### Ambient mode
 A per-node `ztunnel` handles encrypted L4 traffic (mTLS over HBONE) for every enrolled Pod. Optional `waypoint` proxies add L7 features (HTTP routing, retries, L7 auth) only where you deploy them. No sidecars, no restarts.
+
+**How to learn this:** Anchor on ztunnel as L4 per node and a waypoint as L7 per namespace. Inspect `istioctl ztunnel-config workloads` and `istioctl waypoint list`. Recall: say which one an HTTPRoute needs.
+
 Docs: amb wp
 
 ### Identity is the ServiceAccount
 Each workload gets a SPIFFE identity such as `spiffe://cluster.local/ns/default/sa/reviews`. AuthorizationPolicies match on these principals, not on IPs.
+
+**How to learn this:** Anchor on the SPIFFE ID built from namespace and ServiceAccount. Inspect `istioctl ztunnel-config certificates`. Break it by changing a ServiceAccount and watching a policy stop matching.
+
 Docs: isec authz
 
 ### Two routing APIs
 Istio's own `VirtualService` and `DestinationRule`, and the Kubernetes Gateway API `Gateway` and `HTTPRoute`, which ambient waypoints use natively. Learn both and note the differences.
+
+**How to learn this:** Anchor on Gateway API as the direction and VirtualService as Istio's own, equivalent for most jobs. Build the same canary twice and note the differences in `notes/routing-apis.md`.
+
 Docs: itm igw
 
 ## Checklist: Optional: Istio Certified Associate
@@ -140,7 +158,7 @@ istioctl install --set revision=canary --set profile=ambient
 ```
 
 ## Gate: Secure mesh app
-Deploy a multi-service app in the mesh with mTLS and an authorization policy, canary a new version with weighted routing, and find and fix a broken mesh configuration using `istioctl`, all from manifests in git.
+Deploy a multi-service app in the mesh with mTLS and an authorisation policy, canary a new version with weighted routing, and find and fix a broken mesh configuration using `istioctl`, all from manifests in git.
 
 ## Quiz: Check yourself
 1. In ambient mode, what do you need for HTTP routing and L7 policy?

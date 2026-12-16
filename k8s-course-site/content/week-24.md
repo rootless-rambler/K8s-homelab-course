@@ -24,6 +24,11 @@ Goal: Install the Containerized Data Importer and import the Rocky Linux 10 clou
 - A DataVolume's `storage` section is the preferred way to ask for space: CDI fills in access mode and volume mode from the StorageClass's StorageProfile, and adds room for filesystem overhead. `pvc` gives you exact control instead.
 - CDI is installed like KubeVirt: an operator manifest, then a `CDI` custom resource. Pin both in git.
 - An imported disk must be at least the image's virtual size. The Rocky GenericCloud image is a 10 GiB virtual disk, so ask for a bit more.
+- **How to learn this:**
+  - **Anchor:** CDI imports an image into a PVC through a DataVolume; the importer pod does the work.
+  - **Inspect or break:** `kubectl get dv,pvc,pod` and importer pod logs.
+  - **Recall:** Say what a DataVolume creates.
+  - **Log and link:** Log import failures in `notes/mistakes.md`. Day 2 boots from it.
 
 ### Do
 1. Start the branch and pin CDI's manifests in the repo:
@@ -94,6 +99,11 @@ Goal: Boot a Rocky Linux 10 VM from the imported PVC, add a blank data disk, and
 - `dataVolumeTemplates` in the VM spec creates DataVolumes that belong to the VM. That's convenient, and it ties the disk's lifetime to the VM: Day 5 tests what that means.
 - A blank DataVolume (`source: blank: {}`) gives an empty disk. Setting a `serial` on the disk lets you find it in the guest at `/dev/disk/by-id/virtio-<serial>` rather than guessing `/dev/vdb`.
 - Rocky Linux 10 needs an x86-64-v3 CPU. KubeVirt's default CPU model usually passes your host's features through; if the guest fails early with a CPU-level error, set `cpu.model: host-passthrough`.
+- **How to learn this:**
+  - **Anchor:** A DataVolume's PVC becomes the VM's root disk; extra blank DataVolumes become data disks.
+  - **Inspect or break:** `lsblk` in the guest and `kubectl get dv`.
+  - **Recall:** Explain how a disk goes from PVC to `/dev/vdb`.
+  - **Log and link:** Log mount mistakes in `notes/mistakes.md`. Day 3 snapshots.
 
 ### Do
 1. Write `apps/vms/rocky1/vm.yaml`: VM `rocky1` with `runStrategy: Always`, 2 cores, 2 GiB, a `root` disk from the `rocky1-root` DataVolume, a `data` disk from a `dataVolumeTemplates` entry `rocky1-data` (blank, 5Gi, `nfs-csi`) with serial `data1`, and the cloud-init disk with your `lab` user from last week (Rocky's default user is `rocky`).
@@ -209,6 +219,11 @@ Goal: Enable volume snapshots on `nfs-csi`, snapshot rocky1, damage it, and rest
 - It needs three things: KubeVirt's `Snapshot` feature gate (on since week 22), the cluster's volume snapshot CRDs and snapshot controller, and a CSI driver that supports snapshots with a `VolumeSnapshotClass` whose `driver` matches the StorageClass's provisioner.
 - The NFS CSI driver implements snapshots by archiving the volume's directory on the server, and its Helm chart can deploy the snapshot controller (`externalSnapshotter.enabled=true`). That works for a lab, but it's a copy, so it's slow for big disks. Check the driver's README for your version.
 - With the guest agent running, KubeVirt freezes the guest's filesystems during an online snapshot, so the snapshot is consistent. The snapshot's `indications` say whether that happened.
+- **How to learn this:**
+  - **Anchor:** Snapshots use CSI VolumeSnapshots, so the storage class must support them.
+  - **Inspect or break:** `kubectl get vmsnapshot,vmrestore,volumesnapshot`.
+  - **Recall:** Describe snapshot then restore steps.
+  - **Log and link:** Log CSI errors in `notes/mistakes.md`. Day 4 clones.
 
 ### Do
 1. Check what's already in the cluster, then enable the snapshot controller through the NFS driver's chart:
@@ -286,6 +301,11 @@ Goal: Clone rocky1 into a new VM with the clone API, and clone a disk directly w
 - `VirtualMachineClone` (`clone.kubevirt.io/v1beta1`) copies a whole VM: definition and disks, using snapshot and restore underneath, so it needs the same prerequisites as Day 3. It can strip or change identity such as MAC addresses and the SMBIOS serial, and filter labels and annotations. The API is beta and may change.
 - A DataVolume with a `pvc` source clones a single disk into a new PVC. CDI uses the fastest method the storage supports (a CSI clone or snapshot if available, otherwise a copy through pods).
 - A clone is a copy of a running system: the same hostname, SSH host keys and machine ID unless you change them. Cloud-init only runs first-boot steps again if it sees a new instance ID.
+- **How to learn this:**
+  - **Anchor:** Clone API clones a VM; a DataVolume source clones one disk; both need the target at least as large.
+  - **Inspect or break:** `kubectl get vmclone,dv` and clone pod logs.
+  - **Recall:** Say when to use each clone method.
+  - **Log and link:** Log size errors in `notes/mistakes.md`. Day 5 studies deletion.
 
 ### Do
 1. Clone the whole VM:
@@ -338,6 +358,12 @@ Goal: Clone rocky1 into a new VM with the clone API, and clone a disk directly w
 5. Delete rocky2 (`kubectl -n vms delete vm rocky2`) and its clone object; keep `rocky-golden` for Day 5.
 6. Commit your notes: `git add notes && git commit -m "notes: vm and disk clones"`.
 
+**Break/fix.** Step 4 above: clone a disk into a smaller DataVolume.
+
+:::details Break/fix answer (try it first)
+The request is rejected or the clone fails because the target must be at least as large as the source. Ask for the same size or more.
+:::
+
 ### Check yourself
 - When would you clone a whole VM, and when only a disk?
 - What stays identical between a VM and its clone unless you change it?
@@ -353,6 +379,11 @@ Goal: Delete VMs in different ways and record exactly which disks, PVCs and NFS 
 - `kubectl delete --cascade=orphan` deletes an object but leaves its dependents behind, which is how you delete a VM and keep its templated disks.
 - When a PVC goes, the StorageClass's `reclaimPolicy` decides what happens to the volume: `nfs-csi` uses `Delete`, so the driver removes the directory on the NFS server. `Retain` would keep it.
 - Container disks keep nothing, and VM snapshots are separate objects: check what your version does with them when the VM goes.
+- **How to learn this:**
+  - **Anchor:** Templated DataVolumes die with the VM; standalone ones survive.
+  - **Inspect or break:** `kubectl get dv,pvc,pv` and `ls` on the NFS server after each delete.
+  - **Recall:** Fill your survival table from memory.
+  - **Log and link:** Log leftovers in `notes/mistakes.md`. Day 6 uses this for recovery.
 
 ### Do
 1. Make a test VM `deltest` from `rocky-golden` with a standalone root DataVolume cloned from it, plus a templated 1Gi blank data disk. Start it once, then stop it.
@@ -367,6 +398,12 @@ Goal: Delete VMs in different ways and record exactly which disks, PVCs and NFS 
 5. Snapshot `deltest` before deleting it once more, and record whether the VirtualMachineSnapshot and its VolumeSnapshots survive the VM. Restore isn't possible without the VM object, so note how you'd get the VM back (recreate from git, then restore).
 6. Write the results as a table in `notes/week-24.md` (rows: container disk, templated DV, standalone DV, standalone PVC, snapshot; columns: normal delete, orphan delete), then commit.
 
+**Break/fix.** Delete a VM normally and again with `--cascade=orphan`, and compare survivors.
+
+:::details Break/fix answer (try it first)
+Templated DataVolumes are owned by the VM and are deleted with it; standalone DataVolumes survive. With `--cascade=orphan`, dependents survive in both cases. Record this in your table.
+:::
+
 ### Check yourself
 - Which of rocky1's disks would you lose if you deleted the VM with a normal delete?
 - How would you make a templated disk survive deleting its VM?
@@ -380,6 +417,11 @@ Goal: Restructure rocky1 so its data survives deletion, and prove it by deleting
 ### Learn (10 min)
 - The gate says the VM must be "recoverable after you delete and recreate it". Make that true by design: keep important disks as standalone DataVolumes (or PVCs with `Retain`), so deleting the VM object doesn't take the data with it.
 - A DataVolume that already succeeded is not imported again when you re-apply it, so the same manifest is safe to apply repeatedly.
+- **How to learn this:**
+  - **Anchor:** Standalone data disks make recovery a re-apply.
+  - **Inspect or break:** Delete the VM and re-apply; check `/data`.
+  - **Recall:** Say which disks survive and why.
+  - **Log and link:** Log recovery gaps in `notes/mistakes.md`. Week 25 does networking.
 
 ### Do
 1. Change `apps/vms/rocky1/` so the data disk is a standalone DataVolume (`data-dv.yaml`), not a template. Migrate the data: snapshot or clone the old templated disk into the new DataVolume, or recreate and copy `/data` with `virtctl scp`.
@@ -392,6 +434,12 @@ Goal: Restructure rocky1 so its data survives deletion, and prove it by deleting
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
+
+**Break/fix.** Delete the VM and re-apply; the data disk must still contain your file.
+
+:::details Break/fix answer (try it first)
+If the file is gone, the data disk was a templated DataVolume and went with the VM. Make it standalone.
+:::
 
 ### Check yourself
 - Does deleting rocky1 still lose any data? Which part of the gate does that cover?

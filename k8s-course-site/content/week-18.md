@@ -23,6 +23,11 @@ Goal: Move traffic from `reviews-v1` to `reviews-v3` in steps with HTTPRoute wei
 - In the Gateway API, an HTTPRoute whose `parentRefs` is a Service (rather than a Gateway) configures mesh traffic to that Service. This is called GAMMA. Weights on `backendRefs` split traffic; backends are Services, so each version needs its own Service (`bookinfo-versions.yaml` created `reviews-v1`, `reviews-v2`, `reviews-v3`).
 - Weights are relative, not percentages: 9 and 1 is the same as 90 and 10.
 - The route only takes effect where L7 processing happens, which in ambient mode is the waypoint.
+- **How to learn this:**
+  - **Anchor:** A weighted HTTPRoute `backendRefs` list is the Gateway API canary; ambient needs the route attached to a waypoint for east-west traffic.
+  - **Inspect or break:** Count responses per version with a loop at each weight, and read `kubectl get httproute -o yaml` status.
+  - **Recall:** Say what the weights mean when they do not sum to 100.
+  - **Log and link:** Log your measured split versus the configured one in `notes/mistakes.md`. Day 2 redoes this with Istio's own API.
 
 ### Do
 1. Start the branch and confirm the waypoint is in place:
@@ -92,12 +97,17 @@ Goal: Redo the canary and header routing with Istio's own API, and record what's
 - Subsets select pods by label behind one Service, so Istio's API needs no per-version Services. The Gateway API instead routes to Services, so you create one per version.
 - VirtualService rules are evaluated in order and the first match wins. Put specific matches (headers) before the catch-all.
 - In ambient mode, VirtualServices are applied by the waypoint. Check the Istio docs for your release on how complete VirtualService support is in ambient compared with the Gateway API, and note it.
+- **How to learn this:**
+  - **Anchor:** VirtualService plus DestinationRule says the same thing as HTTPRoute, but subsets live in the DestinationRule.
+  - **Inspect or break:** `istioctl analyze`, `istioctl proxy-config routes` against the waypoint, and a route naming a subset that does not exist.
+  - **Recall:** Map each HTTPRoute field to its VirtualService twin without notes.
+  - **Log and link:** Log differences between the two APIs in `notes/routing-apis.md`. Day 3 adds failure behaviour.
 
 ### Do
 1. Remove the HTTPRoute and apply DestinationRules with subsets for all Bookinfo services:
    ```bash
    kubectl delete httproute reviews
-   cd ~/istio-1.31.*
+   cd ~/istio-1.32.*
    kubectl apply -f samples/bookinfo/networking/destination-rule-all.yaml
    kubectl get destinationrules
    ```
@@ -159,6 +169,11 @@ Goal: Inject delays and errors into Bookinfo, watch how the app copes, and fix t
 - Fault injection makes the proxy delay or fail requests on purpose, so you can test how callers behave before a real outage does it for you. It's an Istio feature (`fault` in a VirtualService); the Gateway API has no fault injection.
 - Timeouts belong on the caller's side of a call. A VirtualService has `timeout` per route; an HTTPRoute has `timeouts.request` per rule.
 - Bookinfo has a known flaw built in for this lab: `reviews` calls `ratings` with a 10-second timeout, but `productpage` calls `reviews` with a much shorter one. Inject a 7-second delay on `ratings` and the whole reviews section fails, not just the stars.
+- **How to learn this:**
+  - **Anchor:** Timeouts bound the damage of a slow dependency; fault injection lets you rehearse that damage on purpose.
+  - **Inspect or break:** Time requests with `curl -w '%{time_total}'` and watch the product page degrade with and without the timeout.
+  - **Recall:** State which API injects delays and which only sets timeouts.
+  - **Log and link:** Log timings in `notes/mistakes.md`. Day 4 adds retries, which can make a slow service worse.
 
 ### Do
 1. Inject a 7-second delay on `ratings` for Jason only:
@@ -192,6 +207,12 @@ Goal: Inject delays and errors into Bookinfo, watch how the app copes, and fix t
 5. Do the timeout with the Gateway API instead: delete `reviews-vs`, apply an HTTPRoute for `reviews` with `timeouts: {request: 1s}` on its rule, and repeat the measurement. Note in `notes/routing-apis.md` that the delay itself still needs a VirtualService (no fault injection in the Gateway API).
 6. Clean up the faults (`kubectl delete vs ratings`) and commit the manifests you wrote: `git add . && git commit -m "feat: fault injection and timeouts"`.
 
+**Break/fix.** Step 1 above: a 7-second delay on `ratings` for Jason. Predict what the page shows with and without a 1-second timeout.
+
+:::details Break/fix answer (try it first)
+Without a timeout the reviews panel waits and then shows ratings late. With a shorter timeout on `reviews`, `productpage` shows `Sorry, product reviews are currently unavailable`, so a timeout turns slowness into a fast, visible failure. Retries can hide this or make it worse.
+:::
+
 ### Check yourself
 - Why did a 7-second delay on `ratings` break the reviews section, not just the stars?
 - On which side of a call does a timeout belong?
@@ -207,11 +228,16 @@ Goal: Configure retries, then trip a circuit breaker under load and watch it pro
 - Circuit breaking in Istio is two DestinationRule settings. `connectionPool` limits concurrent connections and pending requests; excess requests fail fast with 503 instead of queueing. `outlierDetection` ejects an endpoint after consecutive errors for a period, so traffic goes to healthy ones.
 - The Gateway API's retry field is in its experimental channel at the time of writing, and the standard install from week 16 may not include it. Check your CRDs; if it's missing, retries stay in a VirtualService.
 - DestinationRule traffic policies apply whichever API does the routing, because they describe the destination, not the route.
+- **How to learn this:**
+  - **Anchor:** Retries mask transient errors; circuit breaking sheds load before a failing service collapses. Both multiply traffic if misused.
+  - **Inspect or break:** fortio output, waypoint stats for `upstream_rq_pending_overflow`, and the response flags in the access log.
+  - **Recall:** Explain how retries and a short timeout combine into extra load.
+  - **Log and link:** Log the settings that tripped the breaker in `notes/mistakes.md`. Day 5 moves to the edge of the mesh.
 
 ### Do
 1. Deploy `httpbin` and the `fortio` load generator from the Istio samples:
    ```bash
-   cd ~/istio-1.31.*
+   cd ~/istio-1.32.*
    kubectl apply -f samples/httpbin/httpbin.yaml
    kubectl apply -f samples/httpbin/sample-client/fortio-deploy.yaml
    kubectl wait pod -l app=fortio --for=condition=Ready --timeout=120s
@@ -285,6 +311,11 @@ Goal: Route north-south traffic at the ingress Gateway: HTTPS termination, an HT
 - A Gateway listener with `protocol: HTTPS` and `tls.mode: Terminate` takes a `certificateRefs` entry naming a TLS Secret in the Gateway's namespace. cert-manager, installed in week 11, can create that Secret.
 - HTTPRoute filters change requests without a VirtualService: `RequestRedirect` (for example to HTTPS), `RequestHeaderModifier`, `URLRewrite` and `RequestMirror`.
 - Istio's older ingress API (`networking.istio.io/v1` `Gateway` plus a VirtualService with `gateways:`) still exists; the Istio docs recommend the Gateway API for new work.
+- **How to learn this:**
+  - **Anchor:** The ingress Gateway terminates TLS and sets headers; the mesh handles everything after it.
+  - **Inspect or break:** `curl -v` for the certificate and redirect, `kubectl get gateway,httproute`, and the Secret referenced by the listener.
+  - **Recall:** Say where TLS ends and mTLS begins on the request path.
+  - **Log and link:** Log certificate or Secret mistakes in `notes/mistakes.md`. Day 6 ties the week together from git.
 
 ### Do
 1. Get a certificate for `bookinfo.lab.test` from cert-manager's self-signed ClusterIssuer:
@@ -397,6 +428,11 @@ Goal: Ship a new version of a service as a canary driven entirely by commits, wi
 ### Learn (10 min)
 - The Istio gate includes "canary a new version with weighted routing", all from manifests in git. A canary driven by commits gives you a record of every step and a rollback that's just `git revert`.
 - Pick one API for the canary and stick with it; the Gateway API is the direction Istio recommends for new work.
+- **How to learn this:**
+  - **Anchor:** A canary driven only by commits: each step is a PR, rollback is `git revert`.
+  - **Inspect or break:** Your measuring script after each commit, and `kubectl get httproute` to confirm the cluster matches git.
+  - **Recall:** Describe the four canary steps and the rollback without notes.
+  - **Log and link:** Log any manual patch you needed in `notes/mistakes.md`. Week 19 repeats it all with sidecars.
 
 ### Do
 1. Delete this week's mesh VirtualServices and HTTPRoutes by name (keep the ingress routes and DestinationRules), and make `apps/bookinfo/routing/` the single source of mesh routing, with a `kustomization.yaml`.
@@ -409,6 +445,12 @@ Goal: Ship a new version of a service as a canary driven entirely by commits, wi
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
+
+**Break/fix.** Step 3 above: the delay at stage (c) followed by `git revert` of that stage.
+
+:::details Break/fix answer (try it first)
+The timeout protects productpage, so latency stays bounded while the delay is on. Reverting the stage commit and re-applying returns the weights, and measuring confirms the split. If the cluster still shows the old split, the apply step skipped a file.
+:::
 
 ### Check yourself
 - Does `git log --oneline apps/bookinfo/routing` tell the story of the canary?

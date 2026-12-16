@@ -5,13 +5,13 @@ title: KubeVirt prerequisites and install
 short: Prerequisites and install
 cluster: lab-k3s
 branch: phase-06/week-22-kubevirt-install
-summary: Run `virt-host-validate qemu` on the host. Install the KubeVirt operator and create the KubeVirt custom resource, then wait for it to report available. Know what the software emulation fallback is and why you should only use it when hardware virtualization is missing. Install `virtctl`.
-lede: You check that the Rocky host can run KVM guests for Kubernetes, install KubeVirt on lab-k3s from pinned manifests in git, compare a VM under hardware virtualization with one under software emulation, and install virtctl. By Sunday you can uninstall and reinstall KubeVirt from the repo in minutes.
+summary: Run `virt-host-validate qemu` on the host. Install the KubeVirt operator and create the KubeVirt custom resource, then wait for it to report available. Know what the software emulation fallback is and why you should only use it when hardware virtualisation is missing. Install `virtctl`.
+lede: You check that the Rocky host can run KVM guests for Kubernetes, install KubeVirt on lab-k3s from pinned manifests in git, compare a VM under hardware virtualisation with one under software emulation, and install virtctl. By Sunday you can uninstall and reinstall KubeVirt from the repo in minutes.
 links: kvinst kvarch virtctl kvrel
 ---
-Phase 6 runs on lab-k3s, which is K3s installed directly on the Rocky host, so VMs use the host's KVM without nesting. Week 26 goes back to lab-kubeadm for live migration, where you'll need nested virtualization.
+Phase 6 runs on lab-k3s, which is K3s installed directly on the Rocky host, so VMs use the host's KVM without nesting. Week 26 goes back to lab-kubeadm for live migration, where you'll need nested virtualisation.
 
-The course plan names KubeVirt v1.9.0, built for Kubernetes v1.36 and supported on the two versions before it. Newer releases may be out by the time you read this: check the current stable version and the support matrix against your K3s version before installing, and use that version everywhere this page says `KV_VERSION`.
+KubeVirt v1.10.0 (18 November 2026) was the latest release when this page was written. Newer releases may be out by the time you read this: check the current stable version and the support matrix against your K3s version before installing, and use that version everywhere this page says `KV_VERSION`.
 
 ### What you'll have by Sunday
 - KubeVirt installed on lab-k3s from manifests pinned in `clusters/lab-k3s/kubevirt/`, with the configuration in the KubeVirt custom resource in git.
@@ -25,8 +25,13 @@ Goal: Know each KubeVirt component and what it needs from the node, and prove th
 - KubeVirt adds VM types to the Kubernetes API through custom resources. A `VirtualMachine` (VM) is the desired, long-lived definition, like a Deployment. A `VirtualMachineInstance` (VMI) is one running VM, like a pod; a VM creates and deletes VMIs according to its `runStrategy`.
 - Each VMI runs inside a normal pod called `virt-launcher`, which contains libvirt and QEMU. To the scheduler, a VM is a pod with resource requests, so node selectors, taints, affinity, Services and NetworkPolicies all apply.
 - The components: `virt-operator` installs and upgrades the rest; `virt-api` validates and serves the VM APIs and subresources (console, VNC, port forwarding); `virt-controller` turns VMIs into launcher pods and handles migrations; `virt-handler` is a DaemonSet on each node that talks to the launcher pods and sets up the VM on that node.
-- The node needs hardware virtualization (Intel VT-x or AMD-V) exposed as `/dev/kvm`, plus `/dev/vhost-net` and `/dev/net/tun` for networking. `virt-host-validate qemu`, from the libvirt client tools you installed in week 8, checks these.
+- The node needs hardware virtualisation (Intel VT-x or AMD-V) exposed as `/dev/kvm`, plus `/dev/vhost-net` and `/dev/net/tun` for networking. `virt-host-validate qemu`, from the libvirt client tools you installed in week 8, checks these.
 - On SELinux hosts, KubeVirt needs the `container-selinux` package at a minimum version documented in the KubeVirt repository. Rocky ships it; check the version rather than assuming.
+- **How to learn this:**
+  - **Anchor:** A VM is a Pod: VirtualMachine makes a VMI, a VMI lives in a `virt-launcher` pod, and `virt-handler` runs per node.
+  - **Inspect or break:** `virt-host-validate qemu`, `ls -l /dev/kvm`, and the same `ls` from an ordinary pod.
+  - **Recall:** Draw the components and say which run as Deployments and which as a DaemonSet.
+  - **Log and link:** Log host-check surprises in `notes/mistakes.md`. Day 2 installs the operator.
 
 ### Do
 1. Start the branch on lab-k3s and check the K3s version against the KubeVirt support matrix:
@@ -36,7 +41,7 @@ Goal: Know each KubeVirt component and what it needs from the node, and prove th
    kubectl version
    curl -s https://storage.googleapis.com/kubevirt-prow/release/kubevirt/kubevirt/stable.txt; echo
    ```
-2. Check the host's virtualization support:
+2. Check the host's virtualisation support:
    ```bash
    sudo virt-host-validate qemu
    grep -Ec '(vmx|svm)' /proc/cpuinfo
@@ -56,6 +61,12 @@ Goal: Know each KubeVirt component and what it needs from the node, and prove th
 5. Look from an ordinary pod: `kubectl run vhv --rm -it --restart=Never --image=registry.access.redhat.com/ubi10/ubi -- ls -l /dev/kvm`. The device isn't there. Note why: only `virt-handler` and the launcher pods are given access to it.
 6. Commit: `git add notes && git commit -m "notes: kubevirt architecture and host check"`.
 
+**Break/fix.** Run `ls -l /dev/kvm` from an ordinary pod (step 5) and explain the result.
+
+:::details Break/fix answer (try it first)
+The device does not exist in an ordinary pod. Only virt-handler and the launcher pods are given it through the KubeVirt device plugin, so nothing else can reach KVM.
+:::
+
 ### Check yourself
 - What's the relationship between a VM, a VMI and a `virt-launcher` pod?
 - Which component runs on every node, and why does it need to?
@@ -71,6 +82,11 @@ Goal: Install KubeVirt from manifests pinned in git, wait for it to report Avail
 - The docs install with `kubectl apply --server-side`, because the CRDs are too large for the annotation that client-side apply adds.
 - The resource reports progress through conditions. `kubectl wait kv kubevirt --for condition=Available` blocks until the install is done.
 - Pinning the manifests in git (rather than always applying "latest") means a rebuild in week 30 gives you the same version you tested.
+- **How to learn this:**
+  - **Anchor:** Two steps: the operator manifest (CRDs, RBAC, virt-operator) and then the `KubeVirt` resource that tells it what to deploy.
+  - **Inspect or break:** `kubectl -n kubevirt get kv,pods`, the conditions on the `kubevirt` resource, and the error from applying the resource first.
+  - **Recall:** Say what each of the two manifests contains.
+  - **Log and link:** Log the order mistake in `notes/mistakes.md`. Day 3 tests KVM versus emulation.
 
 ### Do
 1. Download the manifests for your chosen version into the repo:
@@ -101,6 +117,12 @@ Goal: Install KubeVirt from manifests pinned in git, wait for it to report Avail
 5. Check `virt-handler` is happy on the node: `kubectl -n kubevirt logs ds/virt-handler --tail 20` and `kubectl get node -o json | jq '.items[0].status.allocatable' | grep -i kvm` (the handler advertises `devices.kubevirt.io/kvm` as a node resource).
 6. Commit: `git add . && git commit -m "feat: kubevirt pinned manifests"`.
 
+**Break/fix.** Step 2 above: apply the KubeVirt resource before the operator.
+
+:::details Break/fix answer (try it first)
+The API server reports that no match for kind `KubeVirt` exists, because the CRD ships with the operator manifest. Install the operator first.
+:::
+
 ### Check yourself
 - Why did applying the custom resource first fail?
 - Why does the install use server-side apply?
@@ -108,13 +130,18 @@ Goal: Install KubeVirt from manifests pinned in git, wait for it to report Avail
 
 Docs: kvinst kvupd kvrel
 
-## Day 3: Hardware virtualization and the emulation fallback
+## Day 3: Hardware virtualisation and the emulation fallback
 Goal: Boot a small test VM under KVM, then under software emulation, and measure why emulation is a last resort.
 
 ### Learn (20 min)
-- With KVM, guest code runs directly on the CPU and the kernel handles the switches between guest and host. Without it, QEMU can emulate the CPU in software (TCG). That works on any machine, including inside a VM with no nested virtualization, but it's many times slower.
-- KubeVirt only uses emulation if you enable it: `spec.configuration.developerConfiguration.useEmulation: true` in the KubeVirt resource. The docs present it as a fallback when hardware virtualization isn't available, which is the only time to use it: performance is poor, and it hides a node that's misconfigured.
+- With KVM, guest code runs directly on the CPU and the kernel handles the switches between guest and host. Without it, QEMU can emulate the CPU in software (TCG). That works on any machine, including inside a VM with no nested virtualisation, but it's many times slower.
+- KubeVirt only uses emulation if you enable it: `spec.configuration.developerConfiguration.useEmulation: true` in the KubeVirt resource. The docs present it as a fallback when hardware virtualisation isn't available, which is the only time to use it: performance is poor, and it hides a node that's misconfigured.
 - A VMI is the simplest object to test with: it runs once and is gone when deleted. The CirrOS demo container disk is a tiny image made for tests.
+- **How to learn this:**
+  - **Anchor:** KVM runs guest code on the CPU; emulation (TCG) interprets it in software, many times slower.
+  - **Inspect or break:** `ps` on the host for `accel=kvm`, boot-time comparison, and `kubectl get kubevirt -o yaml` for `useEmulation`.
+  - **Recall:** Explain when emulation is acceptable.
+  - **Log and link:** Log the timings in `notes/mistakes.md`. Day 4 installs virtctl.
 
 ### Do
 1. Create a test VMI with a CirrOS container disk and time its boot:
@@ -163,7 +190,13 @@ Goal: Boot a small test VM under KVM, then under software emulation, and measure
    kubectl -n kubevirt patch kubevirt kubevirt --type=json -p '[{"op":"remove","path":"/spec/configuration/developerConfiguration/useEmulation"}]'
    kubectl -n kubevirt get kubevirt kubevirt -o jsonpath='{.spec.configuration}{"\n"}'
    ```
-5. Write in `notes/week-22.md` when you'd use emulation (a laptop VM with no nested virtualization, a CI runner) and why not otherwise.
+5. Write in `notes/week-22.md` when you'd use emulation (a laptop VM with no nested virtualisation, a CI runner) and why not otherwise.
+
+**Break/fix.** Turn on `useEmulation` and boot the CirrOS VMI again; compare boot times.
+
+:::details Break/fix answer (try it first)
+Boot is much slower, because QEMU interprets the guest CPU in software. Turn emulation off again, and delete and recreate the VMI so it picks up KVM.
+:::
 
 ### Check yourself
 - What does TCG do that KVM leaves to the hardware?
@@ -179,6 +212,11 @@ Goal: Install `virtctl` at the cluster's version, learn its main commands, and e
 - `kubectl` can create, list and delete VMs, but `virtctl` adds what plain kubectl can't do: serial console and VNC access, SSH and SCP through port forwarding, start, stop, restart, migrate, image upload, and `expose` to create Services.
 - Use the same `virtctl` version as the cluster; it's published with each release. It can also be installed as a kubectl plugin with krew (`kubectl virt`).
 - KubeVirt ships cluster roles `kubevirt.io:view`, `kubevirt.io:edit` and `kubevirt.io:admin`. The edit and admin roles include console, VNC and port-forward access.
+- **How to learn this:**
+  - **Anchor:** virtctl does what kubectl cannot (console, VNC, ssh, expose, migrate) and must match the cluster's version.
+  - **Inspect or break:** `virtctl version`, `virtctl console`, and `kubectl explain vmi.spec`.
+  - **Recall:** List five virtctl subcommands and what each is for.
+  - **Log and link:** Log version-skew warnings in `notes/mistakes.md`. Day 5 keeps config in git.
 
 ### Do
 1. Download `virtctl` matching your cluster and install it in your user's path:
@@ -209,6 +247,12 @@ Goal: Install `virtctl` at the cluster's version, learn its main commands, and e
 5. Break it on purpose: download a `virtctl` from an older release and run `virtctl version` and a console command with it. Note any warning about the version difference, then go back to the matching binary.
 6. Commit: `git add . && git commit -m "notes: virtctl and kubevirt api"`. Keep the `vms` namespace: the rest of the phase uses it.
 
+**Break/fix.** Step 5 above: run an older `virtctl` against the cluster.
+
+:::details Break/fix answer (try it first)
+`virtctl version` prints a client and server mismatch warning and some subcommands may fail against newer APIs. Use the matching binary.
+:::
+
 ### Check yourself
 - Name four things `virtctl` does that `kubectl` alone can't.
 - Which KubeVirt cluster role would you give someone who should run VMs and use their consoles?
@@ -224,6 +268,11 @@ Goal: Keep the KubeVirt resource's configuration in git, enable the feature gate
 - Some features are behind feature gates. Week 24's VM snapshots and clones need the `Snapshot` gate, according to the user guide. Check the list for your release, because gates are promoted and removed over time.
 - Upgrades are supported from the latest patch of one minor version to the latest patch of the next. Updating the operator manifest updates KubeVirt; running VMs keep running and their launcher pods are only updated if you opt in with `workloadUpdateStrategy`.
 - To remove KubeVirt, delete the KubeVirt resource first and wait for the operator to remove its components, then delete the operator manifest. Deleting the operator first leaves the components behind with nothing to clean them up.
+- **How to learn this:**
+  - **Anchor:** Cluster-wide configuration lives in the KubeVirt resource under `spec.configuration`, so keep it in git.
+  - **Inspect or break:** `kubectl get kubevirt kubevirt -o yaml`, virt-controller logs, and a typo'd feature gate.
+  - **Recall:** Name two settings that live there.
+  - **Log and link:** Log feature-gate and uninstall issues in `notes/mistakes.md`. Day 6 rebuilds from git.
 
 ### Do
 1. Edit `clusters/lab-k3s/kubevirt/kubevirt-cr.yaml` to add the configuration you want, then apply it:
@@ -239,7 +288,7 @@ Goal: Keep the KubeVirt resource's configuration in git, enable the feature gate
        developerConfiguration:
          featureGates:
            - Snapshot
-     customizeComponents: {}
+     customiseComponents: {}
      imagePullPolicy: IfNotPresent
      workloadUpdateStrategy: {}
    ```
@@ -259,6 +308,12 @@ Goal: Keep the KubeVirt resource's configuration in git, enable the feature gate
 5. Break it on purpose (and observe, don't fix by hand): add a feature gate name with a typo to your file and apply it. Check whether the API server accepts it and what the operator or `virt-controller` logs say. Remove the typo.
 6. Commit: `git add . && git commit -m "feat: kubevirt config and install scripts"`.
 
+**Break/fix.** Step 5 above: a typo'd feature gate.
+
+:::details Break/fix answer (try it first)
+The API server accepts it because gates are free-form strings, and nothing happens: the feature stays off. Check the virt-controller logs and `kubectl get kubevirt -o yaml` to confirm the gate list, then fix the spelling.
+:::
+
 ### Check yourself
 - Why must the KubeVirt resource be deleted before the operator?
 - Which feature gate will week 24 need, and how do you confirm it's on?
@@ -272,6 +327,11 @@ Goal: Rebuild the KubeVirt install from scratch, write the phase plan, and merge
 ### Learn (10 min)
 - Phase 6 gate: "A VM with an imported root disk and a data disk, reachable by name through a Service from a normal pod, defined entirely in git manifests, and recoverable after you delete and recreate it." Every week from now builds a part of it.
 - KubeVirt objects are plain Kubernetes resources, so everything you learned about labels, namespaces, RBAC, Services and storage applies to them.
+- **How to learn this:**
+  - **Anchor:** The rebuild proves your install is code, not memory.
+  - **Inspect or break:** Run install and uninstall from a clean clone and time it.
+  - **Recall:** Describe what happens between `kubectl apply -f vm.yaml` and QEMU, without notes.
+  - **Log and link:** Log manual steps in `notes/mistakes.md`. Week 23 writes VMs.
 
 ### Do
 1. Run `uninstall.sh` and `install.sh` once more from a clean clone of the repo (`git clone` into `/tmp/k8s-lab-check`) to prove nothing depends on files outside git.
@@ -285,9 +345,15 @@ Goal: Rebuild the KubeVirt install from scratch, write the phase plan, and merge
    git switch main && git pull
    ```
 
+**Break/fix.** Run the install from a clean clone and time it; the first failure is your hidden dependency.
+
+:::details Break/fix answer (try it first)
+A missing file or variable means something was not committed (for example the VERSION file). Commit it and rerun until install runs from a clean clone alone.
+:::
+
 ### Check yourself
 - Can you install KubeVirt on a fresh K3s from the repo alone, and how long does it take?
 - Which component would you look at first if a VMI stayed in `Scheduling`?
-- What would change on a host without hardware virtualization?
+- What would change on a host without hardware virtualisation?
 
-Docs: kvinst kvarch kvlabs
+Docs: kvinst kvarch
