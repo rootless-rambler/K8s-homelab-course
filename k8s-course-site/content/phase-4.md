@@ -12,7 +12,7 @@ links: cka tips hand
 Turn what you know into speed and accuracy under exam conditions, then sit the exam.
 
 ## Intro
-The exam is online and proctored, entirely hands-on at a command line, and gives you 2 hours. It costs $445 including one free retake. Third-party guides report 15 to 20 tasks and a 66% passing score, and describe killer.sh simulator sessions bundled with the purchase: confirm all of that in the candidate handbook when you book. Check the Linux Foundation FAQ for the Kubernetes version the exam uses and match your practice cluster to it.
+The exam is online and proctored, entirely hands-on at a command line, and gives you 2 hours. The Linux Foundation says it has 15 to 20 performance-based tasks, a 66% passing score, results by email within 24 hours, and a certification valid for 2 years. It lists the exam at $445, billed in USD, with one retake included; check the current price when you book. Its CKA page and candidate instructions name the Kubernetes version the exam environment runs (v1.37 when this was written, aligned to each new minor within about 4 to 8 weeks of its release), so match your practice cluster to it. A registration that includes the killer.sh simulator gives two attempts, each open for 36 hours from activation: check that yours does.
 
 ## Concepts: What you need to understand
 
@@ -21,24 +21,44 @@ The exam is online and proctored, entirely hands-on at a command line, and gives
 - Do the quick, certain tasks first and flag the long ones for later.
 - Troubleshooting is 30%, so don't leave it to the last minutes.
 - Verify each result, for example that pods are `Running`, not just that your command succeeded.
+- **How to learn this:**
+  - **Anchor:** Every task is scored on its result, so the routine is context, read, do, verify.
+  - **Inspect or break:** Run a mock with the context line skipped on one task and see the cost. Time how long you spend deciding what to do next.
+  - **Recall check:** Say your first-ten-minutes routine aloud with no notes.
+  - **Log it:** Record each lost point and its cause in `notes/mistakes.md`.
 Docs: tips
 
 ### Generate, don't type
 Imperative commands with `$do` produce correct YAML skeletons in seconds; edit only the fields the task asks for. Know which objects have no `kubectl create` shortcut (PV, PVC, NetworkPolicy) and bookmark doc pages for them.
+- **How to learn this:**
+  - **Anchor:** Let `kubectl` write the skeleton and edit only what the task changes.
+  - **Inspect or break:** Time a Deployment by hand and with `$do`, then try the same for a PV, which has no generator, and find its docs page.
+  - **Recall check:** Write `$do` and `$now` and the Pod, Deployment and Job generators from memory.
+  - **Log it:** Note each object you couldn't generate and the docs page that fixed it in `notes/docs-map.md`.
 Docs: qref
 
 ### Use the docs like a pro
-Only kubernetes.io docs are allowed. Practise its search: "networkpolicy", "etcd backup", "kubeadm upgrade", "pvc". Copy the example, then trim it.
+The Linux Foundation lists the allowed resources: the Kubernetes documentation (including its search, but not external search results), the Kubernetes blog, the Helm documentation, the task's own Quick Reference box and, for the CKA only, the Gateway API documentation. Practise the kubernetes.io search: "networkpolicy", "etcd backup", "kubeadm upgrade", "pvc". Copy the example, then trim it.
+- **How to learn this:**
+  - **Anchor:** The docs are an open-book resource with a search box; speed comes from knowing the page names.
+  - **Inspect or break:** Run the 20-second docs race from week 13 and time each lookup.
+  - **Recall check:** Name the page for etcd backup, NetworkPolicy, PV hostPath and kubeadm upgrade without searching.
+  - **Log it:** Keep slow lookups in `notes/docs-map.md`.
 Docs: kdocs
 
 ### Review is where you improve
 After each simulator run, list every task you missed or ran slowly, why, and the faster way. That list is your week 15 plan.
-Docs: killer kc
+- **How to learn this:**
+  - **Anchor:** Each miss is knowledge, speed, reading or verification, and each has a different cure.
+  - **Inspect or break:** Redo every missed task without the solution before comparing.
+  - **Recall check:** List your top five weaknesses by exam weight with no notes.
+  - **Log it:** Record the classification in `notes/killer-1.md` and `notes/killer-2.md`.
+Docs: killer tips
 
 ## Commands: Commands and manifests
 
 ```bash Exam shell setup (first two minutes)
-alias k=kubectl                       # usually preset; check with: type k
+alias k=kubectl                       # pre-configured on exam hosts; check with: type k
 source <(kubectl completion bash)
 complete -o default -F __start_kubectl k
 export do="--dry-run=client -o yaml"

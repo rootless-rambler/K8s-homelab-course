@@ -15,30 +15,65 @@ Build, back up, upgrade and repair a kubeadm cluster. This covers the 25% cluste
 
 ### The control plane
 `kube-apiserver` is the only component that talks to etcd. `kube-scheduler` assigns Pods to nodes, `kube-controller-manager` runs the control loops. On every node the `kubelet` runs Pods through the container runtime (containerd) and `kube-proxy` programs Service routing.
+- **How to learn this:**
+  - **Anchor:** Only the API server talks to etcd; everything else watches the API server.
+  - **Inspect or break:** Stop the scheduler or the controller manager and see the quiet symptom each leaves.
+  - **Recall check:** Draw the components and which one talks to which, without notes.
+  - **Log it:** Note any component you misattributed in `notes/mistakes.md`.
 Docs: comp kinit
 
 ### kubeadm runs it as static pods
 The control plane manifests live in `/etc/kubernetes/manifests`; the kubelet watches that folder and restarts anything you edit. A typo there takes the component down, and `kubectl` may go with it, so use `crictl` and `journalctl`.
+- **How to learn this:**
+  - **Anchor:** The kubelet runs whatever is in the manifests folder, so editing a file edits the control plane.
+  - **Inspect or break:** Break a flag and then an indent in a manifest, and find each error with `crictl` and `journalctl`.
+  - **Recall check:** State the folder, who watches it, and why `kubectl` may stop working.
+  - **Log it:** Keep the two error messages in `notes/troubleshooting.md`.
 Docs: static
 
 ### Certificates
 `/etc/kubernetes/pki` holds the cluster CA and component certificates, valid for one year by default. `kubeadm certs check-expiration` shows them; an upgrade renews them.
+- **How to learn this:**
+  - **Anchor:** Component certificates last a year and an upgrade renews them; the CA lasts ten.
+  - **Inspect or break:** Run `check-expiration`, renew, hide `apiserver.crt` and read the crash.
+  - **Recall check:** Say what renews itself, what needs a manual renew and what needs a restart.
+  - **Log it:** Note the expiry date of your cluster in `notes/mistakes.md`.
 Docs: certs pki
 
 ### etcd and quorum
 etcd needs a majority to accept writes: 3 members tolerate 1 failure, 5 tolerate 2. Snapshots with `etcdctl` are your cluster backup; restore with `etcdutl` into a new data dir.
+- **How to learn this:**
+  - **Anchor:** Quorum is a majority: three members tolerate one loss and five tolerate two.
+  - **Inspect or break:** Kill one then two control planes and write your predictions first.
+  - **Recall check:** Write the snapshot and restore commands, and which tool does which, from memory.
+  - **Log it:** Record each wrong prediction in `notes/mistakes.md`.
 Docs: etcd ha
 
 ### Upgrades and version skew
 One minor version at a time, control plane first, then workers one by one with drain and uncordon. The kubelet may lag the API server by up to three minor versions, never lead it; kubectl stays within one.
+- **How to learn this:**
+  - **Anchor:** One minor at a time, control plane first, then each node drained, upgraded and uncordoned.
+  - **Inspect or break:** Block a drain with a PDB and fix it.
+  - **Recall check:** Write the order of commands for the first control plane and for a worker.
+  - **Log it:** Note any step you missed in `notes/mistakes.md`.
 Docs: upg skew drain
 
 ### RBAC
 A Role (namespaced) or ClusterRole lists verbs on resources; a RoleBinding or ClusterRoleBinding grants it to a user, group or ServiceAccount. Users are not objects: a client certificate's CN is the username and O the group. `kubectl auth can-i` checks the result.
+- **How to learn this:**
+  - **Anchor:** Allow-only rules, joined to subjects by bindings, in a namespace or cluster-wide.
+  - **Inspect or break:** Use the wrong `apiGroups` or a CSR with no `O` and let `can-i` show you.
+  - **Recall check:** Say which object you need for each scope.
+  - **Log it:** Note every `can-i` surprise in `notes/mistakes.md`.
 Docs: rbac csr
 
 ### Extension points
 CRI is how the kubelet talks to containerd, CNI is how Pods get networking (Calico, Flannel, Cilium), CSI is how storage drivers plug in. CRDs add new API types, and an operator is a controller that manages them.
+- **How to learn this:**
+  - **Anchor:** CRI, CNI and CSI are interfaces the node calls out to; CRDs plus an operator extend the API.
+  - **Inspect or break:** Move the CNI config away on one node and read the pod event.
+  - **Recall check:** Name the CRI socket path, the CNI config folder and what a CSI driver runs.
+  - **Log it:** Note any path you got wrong in `notes/mistakes.md`.
 Docs: cni crd op
 
 ## Checklist: Break/fix scenarios to cover
@@ -85,11 +120,11 @@ sudo vi /etc/kubernetes/manifests/etcd.yaml
 
 ```bash Upgrade one minor version
 # control plane: point /etc/yum.repos.d/kubernetes.repo at the next minor, then
-sudo dnf install -y 'kubeadm-1.36.*' --disableexcludes=kubernetes
+sudo dnf install -y 'kubeadm-1.37.*' --disableexcludes=kubernetes
 sudo kubeadm upgrade plan
-sudo kubeadm upgrade apply v1.36.x
+sudo kubeadm upgrade apply v1.37.x
 kubectl drain cp1 --ignore-daemonsets
-sudo dnf install -y 'kubelet-1.36.*' 'kubectl-1.36.*' --disableexcludes=kubernetes
+sudo dnf install -y 'kubelet-1.37.*' 'kubectl-1.37.*' --disableexcludes=kubernetes
 sudo systemctl daemon-reload && sudo systemctl restart kubelet
 kubectl uncordon cp1
 

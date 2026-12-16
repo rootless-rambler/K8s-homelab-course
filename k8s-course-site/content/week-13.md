@@ -21,10 +21,17 @@ Every task this week starts with a context line, because the exam runs on severa
 Goal: Set up your shell from memory in under two minutes, then finish a workloads task set inside its budget.
 
 ### Learn (15 min)
-- The exam terminal is a fresh Linux shell. Third-party guides say `k` and completion are usually preset; check with `type k` and don't depend on it. Your setup is short enough to type from memory.
+- The exam terminal is a fresh Linux shell. The Linux Foundation's instructions say the exam hosts have `kubectl` with the `k` alias and Bash completion pre-configured, plus `yq`, `curl`, `wget` and `man`; check with `type k` and don't depend on it. Tasks run on a designated host you reach with `ssh NODE`, you can use `sudo -i` there, and nested ssh isn't supported, so `exit` back to the base terminal between tasks. Use Ctrl+Alt+W, not Ctrl+W, in the exam browser, and Ctrl+Shift+C and Ctrl+Shift+V to copy and paste in the terminal. Your setup is short enough to type from memory.
 - `export do="--dry-run=client -o yaml"` and `export now="--force --grace-period=0"` save the two longest flag groups. Typing `$do` is safer than remembering flag order.
 - vim needs three settings for YAML: spaces not tabs, two-space indents, and autoindent. Put them in `~/.vimrc` before the first task.
 - Contexts: `kubectl config use-context NAME` switches cluster; `kubectl config set-context --current --namespace=NS` saves typing `-n` for a task. Reset it at the start of the next task.
+- **How to learn this:**
+  - **Anchor:** The first two minutes are muscle memory. Everything after that is reading the task and choosing the right generator.
+  - **Inspect or break:** Open a bare `bash --norc` and type the setup. Delete the `$do` variable halfway through a task and feel the cost.
+  - **Recall check:** Type the whole setup, with the vim settings, from memory in under two minutes.
+  - **Log it:** Log each A task that ran over budget, with the slow step, in `notes/mistakes.md`.
+  - **Next:** Day 2 moves to the long, procedural tasks that make up the cluster architecture domain.
+- **Read more:** [kubectl quick reference](https://kubernetes.io/docs/reference/kubectl/quick-reference/); [Enable shell autocompletion](https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/#enable-shell-autocompletion)
 
 ### Do
 1. Start the branch and a clean shell, then type the setup from memory and time yourself (target under two minutes):
@@ -100,6 +107,13 @@ Goal: Finish a set of cluster administration tasks on lab-kubeadm inside their b
 ### Learn (10 min)
 - Cluster architecture is 25% of the exam. Its tasks are long but procedural: etcd backup, kubeadm upgrade steps, joining nodes, RBAC, and installing things with Helm or Kustomize. Procedures you've scripted are now ones you type by hand.
 - The exam tells you which node to SSH to. Practise with `ssh lab@cp1` and remember to `exit` back to the base terminal before the next task.
+- **How to learn this:**
+  - **Anchor:** Cluster architecture tasks are procedures. Know the commands and check each result as you go.
+  - **Inspect or break:** Run B1 without `--cacert` and read the error. Redo it until the four TLS flags come without thinking.
+  - **Recall check:** Write the snapshot command and the worker-upgrade command list with no notes.
+  - **Log it:** Log every flag or step you hesitated over in `notes/mistakes.md`.
+  - **Next:** Day 3 covers the domain after it: services and networking.
+- **Read more:** [Operating etcd clusters: backing up](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#backing-up-an-etcd-cluster); [Certificate signing requests](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)
 
 ### Do
 1. Task set B, cluster architecture (45 minutes total):
@@ -110,7 +124,8 @@ Goal: Finish a set of cluster administration tasks on lab-kubeadm inside their b
    - B5 (5 min) `use-context lab-kubeadm`. Which certificates on `cp1` expire first, and when? Write the answer to `/tmp/certs.txt`.
    - B6 (6 min) `use-context lab-kubeadm`. Install the CRD in `/tmp/crd.yaml` (use your week 11 Backup CRD), create one custom resource `weekly` with schedule `0 3 * * 0`, and list resources of that kind across all namespaces.
    - B7 (7 min) `use-context lab-kubeadm`. Using Kustomize, deploy `apps/web/overlays/lab-k3s` from your repo to lab-kubeadm in namespace `web-copy`, with the image tag overridden to `1.27`, without editing the overlay (write a new overlay that uses it as a base).
-2. Log times and misses, save the set to `drills/exam/set-b.md`, and commit: `git add drills notes && git commit -m "drill: exam set B cluster architecture"`.
+2. Break it on purpose: run B1 without `--cacert` and read the error. Then fix it by adding the flag, and say which file each of the three TLS flags points to.
+3. Log times and misses, save the set to `drills/exam/set-b.md`, and commit: `git add drills notes && git commit -m "drill: exam set B cluster architecture"`.
 
 :::details Reference solutions, set B
 ```bash
@@ -163,6 +178,13 @@ Goal: Finish a networking set across both clusters inside its budgets, including
 ### Learn (10 min)
 - Networking tasks almost always need a test from a throwaway pod. Have both lines ready: `k run t --rm -it --image=busybox:stable --restart=Never -- wget -qO- -T2 URL` and the same with `nslookup NAME`.
 - lab-k3s has a Gateway API implementation from week 5 (Envoy Gateway on port 8080), so use it for Gateway tasks. In the exam the task will name the GatewayClass or Gateway to use.
+- **How to learn this:**
+  - **Anchor:** Read the scoping words first: namespace, selector, port, direction. A network task is mostly those words.
+  - **Inspect or break:** Add a dash before `podSelector` in C3 and see the policy change meaning. Test every result with a throwaway pod.
+  - **Recall check:** Write a deny-all and an allow-from-namespace policy without the docs, then check them against the page.
+  - **Log it:** Log each scoping word you misread in `notes/mistakes.md`.
+  - **Next:** Day 4 combines storage with the biggest domain: troubleshooting.
+- **Read more:** [Network policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/); [Gateway API: HTTPRoute](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/)
 
 ### Do
 1. Task set C, services and networking (40 minutes total):
@@ -238,6 +260,13 @@ Goal: Finish a storage and troubleshooting set inside its budgets, with troubles
 ### Learn (10 min)
 - Troubleshooting is 30% of the exam, the biggest domain. Its tasks are open-ended, so set a hard budget, follow your day 1 method from week 12, and flag the task if you're stuck.
 - For storage, know the PV and PVC example on the "Configure a Pod to Use a PersistentVolume for Storage" page; it has the hostPath PV, the claim and the pod in one place.
+- **How to learn this:**
+  - **Anchor:** Troubleshooting is 30% of the exam. Spend a fixed budget, follow the funnel, and flag if you pass it.
+  - **Inspect or break:** Have `break.sh` choose the faults and run your funnel on each, with a hard timer.
+  - **Recall check:** Say your funnel and the PV, PVC and pod binding chain, with no notes.
+  - **Log it:** Log every fault whose layer you misjudged in `notes/mistakes.md`.
+  - **Next:** Day 5 targets the misses that appear most often.
+- **Read more:** [Troubleshooting clusters](https://kubernetes.io/docs/tasks/debug/debug-cluster/); [Persistent volumes: claims as volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#claims-as-volumes)
 
 ### Do
 1. Prepare the breaks for D1 to D3 with `drills/breakfix/break.sh` (or ask someone), without looking at which ones it picked.
@@ -301,13 +330,34 @@ Goal: Clear your backlog of slow and missed tasks from phases 2 and 3 and this w
 ### Learn (10 min)
 - Improvement comes from the misses, not from re-running tasks you already do well. Sort `notes/mistakes.md` by how often each mistake appears.
 - For each repeated miss, write the one-line fix (a flag, a docs page, a YAML path) and drill only that until it's automatic.
+- **How to learn this:**
+  - **Anchor:** Repeated misses are the highest-value thing you have. Fix the pattern, not each instance.
+  - **Inspect or break:** Count entries in `notes/mistakes.md` by theme and drill the top three under timed conditions.
+  - **Recall check:** Do the docs race without hints and note every page that took over 20 seconds.
+  - **Log it:** Update `notes/docs-map.md` and rank your top mistakes in `notes/mistakes.md`.
+  - **Next:** Day 6 tests the whole set in one two-hour sitting.
+- **Read more:** [Kubernetes documentation home](https://kubernetes.io/docs/home/); [kubectl quick reference](https://kubernetes.io/docs/reference/kubectl/quick-reference/)
 
 ### Do
 1. List your ten slowest or missed tasks across `drills/` (phases 2 and 3 and sets A to D).
 2. Run them in a random order, docs only, with the original budgets. Anything still over budget goes on a list for week 14.
 3. Docs race, 20 seconds each: "etcd backup", "kubeadm upgrade", "pod security context", "service account token", "taint", "persistent volume hostPath", "network policy", "liveness probe", "ingress tls", "gateway httproute".
 4. Write `notes/docs-map.md` entries for any page that took longer than 20 seconds.
-5. Commit: `git add drills notes && git commit -m "drill: weakest tasks retake"`.
+5. Break it on purpose: for your worst drill, redo it with the one thing you rely on removed (the `$do` variable, or the docs), and note what the drill needs to teach you.
+6. Commit: `git add drills notes && git commit -m "drill: weakest tasks retake"`.
+
+:::details Stuck? Reference docs pages for the race
+- etcd backup: Operating etcd clusters for Kubernetes, section Backing up an etcd cluster
+- kubeadm upgrade: Upgrading kubeadm clusters
+- pod security context: Configure a Security Context for a Pod or Container
+- service account token: Configure Service Accounts for Pods
+- taint: Taints and Tolerations
+- persistent volume hostPath: Configure a Pod to Use a PersistentVolume for Storage
+- network policy: Network Policies
+- liveness probe: Configure Liveness, Readiness and Startup Probes
+- ingress tls: Ingress, section TLS
+- gateway httproute: Gateway API HTTPRoute (the Gateway API site is allowed for the CKA)
+:::
 
 ### Check yourself
 - Which three mistakes appear most often in your notes?
@@ -319,8 +369,15 @@ Docs: kdocs qref tips
 Goal: Sit a two-hour mock exam of 17 mixed tasks under exam conditions, then review every miss. Allow about 3.5 hours.
 
 ### Learn (10 min)
-- Third-party guides report 15 to 20 tasks and a 66% passing score; confirm in the candidate handbook when you book. A mock of 17 tasks in two hours is about 7 minutes a task.
+- The Linux Foundation says the exam has 15 to 20 performance-based tasks and a 66% passing score for the CKA; check its pages again when you book. A mock of 17 tasks in two hours is about 7 minutes a task.
 - Order matters: quick, certain tasks first; flag the long ones; don't leave troubleshooting to the last minutes.
+- **How to learn this:**
+  - **Anchor:** A mock is a measurement. Honest marking and a precise review are worth more than a high score.
+  - **Inspect or break:** Make the mock tasks differ from your drills by changing names, ports and numbers. Pre-break two of the troubleshooting tasks.
+  - **Recall check:** At the end, from memory, list which domain cost you most points and why.
+  - **Log it:** Log each miss with its category (knowledge, speed, reading, verification) in `notes/mistakes.md`.
+  - **Next:** Week 14 swaps your own tasks for simulator sessions.
+- **Read more:** [CKA exam page (Linux Foundation)](https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/); [Important instructions: CKA and CKAD](https://docs.linuxfoundation.org/tc-docs/certification/tips-cka-and-ckad)
 
 ### Do
 1. Build the mock from your drills: 5 troubleshooting, 4 cluster architecture, 3 networking, 3 workloads and scheduling, 2 storage, reworded and with new names and numbers so they aren't memorised. Write them in `drills/exam/mock-1.md` with a weight per task (troubleshooting tasks weigh more), and prepare any breaks needed.
@@ -333,6 +390,18 @@ Goal: Sit a two-hour mock exam of 17 mixed tasks under exam conditions, then rev
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
+
+:::details Stuck? Reference mock layout and scoring
+```text
+Domain (weight)                 Tasks   Suggested task weights
+Troubleshooting (30)            5       6 each
+Cluster architecture (25)       4       6, 6, 6, 7
+Services and networking (20)    3       6, 7, 7
+Workloads and scheduling (15)   3       5 each
+Storage (10)                    2       5 each
+```
+Score each task as full, partial or zero only if its result verifies, add the weights, and aim for the weighted total to clear the pass mark (66%, per the Linux Foundation) with room to spare. Per-domain totals show where you lost points.
+:::
 
 ### Check yourself
 - What was your weighted score, and which domain lost the most points?

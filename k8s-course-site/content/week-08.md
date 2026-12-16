@@ -9,7 +9,7 @@ summary: Create the VMs, install containerd, run `kubeadm init`, install a CNI p
 lede: This week you build lab-kubeadm from scripts in your repo: three Rocky Linux VMs, containerd, kubeadm, Calico, and two workers. Then you take it apart with your eyes to see where every piece lives, and rebuild it once against the clock.
 links: kinst kinit cri cni
 ---
-All work from now until week 15 happens on lab-kubeadm. The examples use Kubernetes v1.35 so that week 10 can upgrade to v1.36. Before you start, check which version the CKA currently uses (Linux Foundation FAQ) and pick the minor one below it, so your upgrade lands on the exam's version.
+All work from now until week 15 happens on lab-kubeadm. The examples use Kubernetes v1.36 so that week 10 can upgrade to v1.37, which is the version the CKA environment runs at the time of writing (the Linux Foundation lists it on its CKA page and in its instructions for candidates). Before you start, check the current exam version and, if it has moved on, build one minor below it, so your upgrade lands on the exam's version.
 
 ### Lab plan
 - Network: the libvirt `default` NAT network, 192.168.122.0/24. Fixed addresses: `lb1` .10 (week 9), `cp1` .11, `cp2` .12 and `cp3` .13 (week 9), `worker1` .21, `worker2` .22.
@@ -22,12 +22,19 @@ Goal: Three Rocky Linux 10 VMs with fixed addresses and your SSH key, created by
 
 ### Learn (20 min)
 - Cloud images are small, pre-installed disk images that configure themselves at first boot with cloud-init: hostname, users, SSH keys, packages. You give each VM its own copy-on-write overlay on top of one base image, so a new VM takes seconds.
-- `virt-install --import --cloud-init user-data=FILE` creates a VM from an existing disk and attaches a cloud-init seed. `--cpu host-passthrough` gives the guest your real CPU model, which Rocky Linux 10 needs (it requires x86-64-v3) and which nested virtualization needs later.
+- `virt-install --import --cloud-init user-data=FILE` creates a VM from an existing disk and attaches a cloud-init seed. `--cpu host-passthrough` gives the guest your real CPU model, which Rocky Linux 10 needs (it requires x86-64-v3) and which nested virtualisation needs later.
 - A DHCP reservation in the libvirt network ties each VM's MAC address to a fixed IP, so the addresses in `/etc/hosts` stay true after every rebuild.
 - Everything goes in `infra/` so the VMs are disposable. If you can't recreate a VM from the repo, you don't really have it.
+- **How to learn this:**
+  - **Anchor:** A VM is a disk overlay, a cloud-init seed and a DHCP reservation. If a VM isn't described in `infra/`, you can't reproduce it.
+  - **Inspect or break:** Run `create-vm.sh` twice for one name and read the failure. Then run `destroy-vm.sh` and check `virsh list --all` and `virsh net-dumpxml default` for leftovers.
+  - **Recall check:** Without notes, list in order what `create-vm.sh` does, from overlay disk to SSH login.
+  - **Log it:** Log any libvirt, SELinux or cloud-init surprise in `notes/mistakes.md`.
+  - **Next:** Day 2 turns these blank VMs into Kubernetes nodes.
+- **Read more:** [libvirt network XML (DHCP host entries)](https://libvirt.org/formatnetwork.html); [cloud-init documentation](https://cloudinit.readthedocs.io/en/latest/)
 
 ### Do
-1. Start the branch and install the virtualization stack on the Rocky host (Rocky uses the modular libvirt daemons):
+1. Start the branch and install the virtualisation stack on the Rocky host (Rocky uses the modular libvirt daemons):
    ```bash
    cd ~/k8s-lab && git switch main && git pull
    git switch -c phase-03/week-08-kubeadm
@@ -135,14 +142,21 @@ Goal: Every node has containerd with the systemd cgroup driver, the kernel setti
 - The kubelet refuses to start with swap on unless you configure swap support, so turn swap off. Cloud images usually have none, but check.
 - Packages come from `pkgs.k8s.io`, which has one repository per minor version. The repo file excludes the Kubernetes packages so a routine `dnf update` can't upgrade them by surprise; you install and upgrade them on purpose with `--disableexcludes=kubernetes`.
 - SELinux stays enforcing in this course. The kubeadm docs suggest permissive mode; if a component fails with denials you can't resolve, `sudo ausearch -m avc -ts recent` shows them, and setting that one VM to permissive is an acceptable lab fallback, as long as you note it in `notes/mistakes.md`.
+- **How to learn this:**
+  - **Anchor:** Node prep is a checklist the kubelet enforces: swap off, two kernel modules, three sysctls, a runtime with the systemd cgroup driver, pinned packages and the right ports.
+  - **Inspect or break:** Run `sudo kubeadm init phase preflight` on `cp1` and read every check. Then plant the `SystemdCgroup = false` fault on `worker2` as step 4 says.
+  - **Recall check:** From memory, name the modules, the sysctls and the two ports that only control planes need.
+  - **Log it:** Log which prerequisite you forgot first in `notes/mistakes.md`.
+  - **Next:** Day 3 runs `kubeadm init` on a node that passes these checks.
+- **Read more:** [Container runtimes: systemd cgroup driver](https://kubernetes.io/docs/setup/production-environment/container-runtimes/#systemd-cgroup-driver); [Installing kubeadm, kubelet and kubectl](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/#installing-kubeadm-kubelet-and-kubectl)
 
 ### Do
 1. Write the prep script. It takes the node's role so it opens the right ports:
    ```bash infra/node-prep.sh
    #!/bin/bash
-   # usage: sudo K8S_MINOR=v1.35 bash node-prep.sh control|worker
+   # usage: sudo K8S_MINOR=v1.36 bash node-prep.sh control|worker
    set -euo pipefail
-   ROLE=$1; K8S_MINOR=${K8S_MINOR:-v1.35}
+   ROLE=$1; K8S_MINOR=${K8S_MINOR:-v1.36}
    swapoff -a; sed -i '/\sswap\s/ s/^/#/' /etc/fstab
    printf 'overlay\nbr_netfilter\n' > /etc/modules-load.d/k8s.conf
    modprobe overlay; modprobe br_netfilter
@@ -189,7 +203,7 @@ Goal: Every node has containerd with the systemd cgroup driver, the kernel setti
    ```bash
    for h in cp1:control worker1:worker worker2:worker; do
      n=${h%%:*}; r=${h##*:}
-     scp infra/node-prep.sh lab@$n:/tmp/ && ssh lab@$n "sudo K8S_MINOR=v1.35 bash /tmp/node-prep.sh $r"
+     scp infra/node-prep.sh lab@$n:/tmp/ && ssh lab@$n "sudo K8S_MINOR=v1.36 bash /tmp/node-prep.sh $r"
    done
    ```
 3. Check one node by hand, so you know what "prepared" looks like:
@@ -203,6 +217,20 @@ Goal: Every node has containerd with the systemd cgroup driver, the kernel setti
    ```
 4. Break it on purpose (on `worker2` only): set `SystemdCgroup = false`, restart containerd, and remember you did it. You'll find the symptom on day 4 when the node joins.
 5. Commit: `git add infra && git commit -m "feat: node prep script for containerd and kubeadm"`.
+
+:::details Stuck? Reference checks for a prepared node
+```bash
+lsmod | grep -E 'overlay|br_netfilter'                           # both listed
+sysctl net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables    # both = 1
+swapon --show                                                    # no output
+grep SystemdCgroup /etc/containerd/config.toml                   # true on cp1 and worker1
+sudo crictl info >/dev/null && echo "runtime answers"
+sudo firewall-cmd --list-ports                                   # 10250/tcp, 179/tcp, ... plus 6443/tcp on control planes
+rpm -q kubelet kubeadm kubectl                                   # all one minor
+sudo kubeadm init phase preflight                                # on cp1: every check passes
+```
+The kubelet restarting every few seconds is expected: it has no configuration until `kubeadm init` or `join` writes it.
+:::
 
 ### Check yourself
 - Why is the kubelet in a restart loop right now, and why is that fine?
@@ -219,6 +247,13 @@ Goal: A working single control plane with Calico networking, reachable from the 
 - `controlPlaneEndpoint` is a stable name for the API server. Setting it now (`cp.lab:6443`) puts that name in the certificates, which is what lets you add more control planes behind a load balancer in week 9.
 - Until a CNI plugin is installed, nodes are `NotReady` and CoreDNS is Pending: there's no pod network. Calico provides pod networking and enforces NetworkPolicy, which you'll need for troubleshooting labs and Istio.
 - The kubeconfig kubeadm writes (`/etc/kubernetes/admin.conf`) has full cluster-admin rights. Treat it like a root password and keep it out of git.
+- **How to learn this:**
+  - **Anchor:** `kubeadm init` is a fixed sequence of phases that ends with static pods and add-ons. It leaves nodes `NotReady` until a CNI plugin exists.
+  - **Inspect or break:** Read the init log phase by phase, then run `sudo kubeadm init phase --help` to see each phase as its own command. Check `kubectl get nodes` before and after Calico.
+  - **Recall check:** Without notes, say what `controlPlaneEndpoint` changes and the two ways to get a join command back.
+  - **Log it:** Log any preflight error or CIDR clash in `notes/mistakes.md`.
+  - **Next:** Day 4 joins the workers with the token this day created.
+- **Read more:** [Creating a cluster with kubeadm: initialising the control plane](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/#initializing-your-control-plane-node); [kubeadm init reference](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-init/)
 
 ### Do
 1. Write a kubeadm config file in the repo and run init on `cp1`:
@@ -264,6 +299,21 @@ Goal: A working single control plane with Calico networking, reachable from the 
 5. Save the init settings and Calico customisation in the repo (`infra/kubeadm/calico-custom-resources.yaml`), and check nothing secret is staged: `git status` must not list any kubeconfig.
 6. Commit: `git add infra && git commit -m "feat: kubeadm init config and calico for lab-kubeadm"`.
 
+:::details Stuck? Reference for the join command and init failures
+```bash
+# a join command, two ways
+kubeadm token create --print-join-command
+kubeadm token list     # then build it by hand:
+openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt | openssl rsa -pubin -outform der 2>/dev/null \
+  | openssl dgst -sha256 -hex | sed 's/^.* //'      # the value after "sha256:"
+
+# init failed halfway: look, fix, wipe and retry
+sudo journalctl -u kubelet --no-pager | tail -20
+sudo kubeadm reset -f && sudo rm -rf /etc/cni/net.d ~/.kube
+```
+Nodes stay `NotReady` until the Calico pods are Running. `kubectl get pods -n calico-system` shows progress, and `kubectl -n kube-system get pods -l k8s-app=kube-dns` shows CoreDNS leaving Pending.
+:::
+
 ### Check yourself
 - Why are nodes `NotReady` before the CNI plugin is installed?
 - What does `controlPlaneEndpoint` change, and why set it on a one-node control plane?
@@ -279,6 +329,13 @@ Goal: Two workers joined and Ready, workloads spread across them, and one broken
 - On join, the kubelet uses the token to request a client certificate through the CSR API, which is approved automatically for bootstrapping nodes. After that the node talks to the API server with its own identity.
 - A control plane node carries the taint `node-role.kubernetes.io/control-plane:NoSchedule`, so ordinary workloads only land on workers.
 - A node that joins but stays `NotReady` usually has a CNI or kubelet problem. `kubectl describe node` shows the condition message, and `journalctl -u kubelet` on the node shows the details.
+- **How to learn this:**
+  - **Anchor:** A join is token plus CA hash: the node proves it may join, and verifies it is joining the right cluster. After that it has its own certificate.
+  - **Inspect or break:** Diagnose `worker2` from `kubectl describe node` and `journalctl -u kubelet` before you open `config.toml`. Then watch a required anti-affinity leave one pod Pending.
+  - **Recall check:** Recite the three pieces of a join command and the taint that keeps pods off the control plane.
+  - **Log it:** Log the symptom you actually saw for the cgroup mismatch, not the cause you already knew.
+  - **Next:** Day 5 opens the files these joins created on disk.
+- **Read more:** [kubeadm join: join workflow](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-join/#join-workflow); [Taints and tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/)
 
 ### Do
 1. Print a join command on `cp1` and run it on both workers:
@@ -309,6 +366,23 @@ Goal: Two workers joined and Ready, workloads spread across them, and one broken
    ```
 6. Commit your scripts and a join helper (`infra/join-workers.sh` that wraps step 1): `git add infra && git commit -m "feat: join workers script"`.
 
+:::details Stuck? Reference for the cgroup fix and the spread constraint
+```bash
+ssh lab@worker2 "sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml \
+  && sudo systemctl restart containerd && sudo systemctl restart kubelet"
+```
+```yaml
+# under spec.template.spec of Deployment spread
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    labelSelector:
+      matchLabels: {app: spread}
+```
+For the anti-affinity, a required `podAntiAffinity` term with `topologyKey: kubernetes.io/hostname` and the Deployment's own label lets only two of three replicas schedule, because the control plane is tainted.
+:::
+
 ### Check yourself
 - What three pieces of information does a join command carry?
 - Why do your pods avoid `cp1`?
@@ -324,6 +398,13 @@ Goal: Know where every certificate, manifest and config file lives on a kubeadm 
 - `/etc/kubernetes/pki/` holds the cluster CA (`ca.crt`, `ca.key`), the API server's serving certificate, client certificates for talking to the kubelets and etcd, the front-proxy CA, and a separate etcd CA under `pki/etcd/`. Certificates last one year by default; the CA lasts ten.
 - `/etc/kubernetes/*.conf` are kubeconfig files: `admin.conf` (you), `super-admin.conf` (a break-glass identity that bypasses RBAC), `controller-manager.conf`, `scheduler.conf` and `kubelet.conf`.
 - The kubelet's settings are in `/var/lib/kubelet/config.yaml` (a KubeletConfiguration) plus flags in `/var/lib/kubelet/kubeadm-flags.env`. Cluster-wide kubeadm settings are stored in the `kubeadm-config` ConfigMap.
+- **How to learn this:**
+  - **Anchor:** Everything kubeadm builds is files: static pod manifests, PKI, kubeconfigs and kubelet config. Each file has one reader.
+  - **Inspect or break:** Move `kube-scheduler.yaml` out and back, and compare the empty event list with a `FailedScheduling` event. Check the expiry of three certificates with `openssl`.
+  - **Recall check:** Draw the file map on paper from memory: manifests, pki, `*.conf`, kubelet files, and what reads each.
+  - **Log it:** Log which file you looked for in the wrong place in `notes/mistakes.md`.
+  - **Next:** Day 6 rebuilds all of this from scripts, so every file you found must come from `infra/`.
+- **Read more:** [Certificate management with kubeadm: check expiration](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/#check-certificate-expiration); [Static pods](https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/)
 
 ### Do
 1. Walk the control plane files on `cp1`:
@@ -356,6 +437,24 @@ Goal: Know where every certificate, manifest and config file lives on a kubeadm 
 5. Break it on purpose: move `kube-scheduler.yaml` out of the manifests folder, create a new Deployment, and see its pods stay Pending with no events at all. Put the file back and watch them schedule. Note how "no events" differs from a `FailedScheduling` event.
 6. Write `notes/week-08.md` with a sketch of where each file lives and what reads it. Commit: `git add notes && git commit -m "notes: kubeadm file map"`.
 
+:::details Stuck? Reference file map and scheduler fix
+```text
+/etc/kubernetes/manifests/   static pod manifests          read by: kubelet
+/etc/kubernetes/pki/         CA and component certs, keys   read by: control plane components
+/etc/kubernetes/pki/etcd/    etcd CA and certs              read by: etcd and the API server
+/etc/kubernetes/*.conf       kubeconfigs (admin, scheduler, controller-manager, kubelet)
+/var/lib/kubelet/config.yaml KubeletConfiguration           read by: kubelet
+/var/lib/kubelet/kubeadm-flags.env  extra kubelet flags      read by: kubelet service
+kube-system/kubeadm-config   cluster-wide kubeadm settings  read by: kubeadm upgrade and join
+```
+```bash
+# the scheduler break
+ssh lab@cp1 'sudo mv /etc/kubernetes/manifests/kube-scheduler.yaml /root/'
+kubectl create deploy sched-test --image=nginx:stable && kubectl describe pod -l app=sched-test | tail -5   # no events
+ssh lab@cp1 'sudo mv /root/kube-scheduler.yaml /etc/kubernetes/manifests/'
+```
+:::
+
 ### Check yourself
 - Which file would you edit to change an API server flag, and what restarts it?
 - Which kubeconfig bypasses RBAC, and why should it stay on the node?
@@ -369,6 +468,13 @@ Goal: Destroy lab-kubeadm and rebuild it from `infra/` with no notes, timing eac
 ### Learn (10 min)
 - The phase 3 gate starts with "build a fresh cluster from the VMs". Today is the first rehearsal. Anything you had to remember rather than read from the repo is a gap to fix in a script.
 - A good build script is idempotent where it can be (safe to run twice) and loud where it can't (stops at the first error with `set -euo pipefail`).
+- **How to learn this:**
+  - **Anchor:** A cluster you can rebuild from the repo is the real deliverable. The scripts are the documentation.
+  - **Inspect or break:** Time every stage, then list each thing you typed from memory instead of running from `infra/`. Each is a gap.
+  - **Recall check:** Run the rebuild a second time from the README alone, and note every step the README doesn't say.
+  - **Log it:** Log stage times and gaps in `notes/week-08.md` and your slowest stage in `notes/mistakes.md`.
+  - **Next:** Week 9 adds etcd backups and a three-node control plane to this cluster.
+- **Read more:** [Creating a cluster with kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/); [Installing kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/)
 
 ### Do
 1. Destroy everything: `for v in cp1:11 worker1:21 worker2:22; do infra/destroy-vm.sh ${v%%:*} ${v##*:}; done`, and remove the `lab-kubeadm` context with `kubectl config delete-context lab-kubeadm`.
@@ -394,7 +500,7 @@ Goal: Destroy lab-kubeadm and rebuild it from `infra/` with no notes, timing eac
 # Build lab-kubeadm from nothing: VMs, node prep, kubeadm init, Calico, workers.
 set -euo pipefail
 cd "$(dirname "$0")"
-K8S_MINOR=${K8S_MINOR:-v1.35}
+K8S_MINOR=${K8S_MINOR:-v1.36}
 CALICO=${CALICO:?set CALICO to the Calico release, for example v3.x.y}
 NODES="cp1:2:4096:40:11:control worker1:4:16384:60:21:worker worker2:4:16384:60:22:worker"
 for n in $NODES; do IFS=: read name cpu ram disk oct role <<<"$n"; ./create-vm.sh $name $cpu $ram $disk $oct; done
