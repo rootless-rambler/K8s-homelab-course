@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubernetes course</title>
+<!--@META-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;900&family=Red+Hat+Mono:wght@400;500&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+<!--@CSS-->
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#home">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M13 1 24 6.5v13L13 25 2 19.5v-13z" fill="#e0115f"/><circle cx="13" cy="13" r="4.5" fill="none" stroke="#fff" stroke-width="2"/><path d="M13 5v3.5M13 17.5V21M5.5 9l3 1.8M17.5 15.2l3 1.8M20.5 9l-3 1.8M8.5 15.2l-3 1.8" stroke="#fff" stroke-width="2"/></svg>
+      <span class="bt">K8s lab course</span>
+    </a>
+    <nav class="scroll" id="nav">
+      <a href="#home">Home</a>
+      <a href="#git">Git</a>
+<!--@NAVPHASES-->
+      <a href="#sources">Sources</a>
+    </nav>
+    <select class="wpick" id="weekPick" aria-label="Go to a week">
+<!--@WEEKOPTIONS-->
+    </select>
+  </div>
+</header>
+
+<main>
+<!-- ============ HOME ============ -->
+<section data-view="home">
+  <div class="band dark">
+    <div class="wrap hero">
+      <div>
+        <h1>Kubernetes course: CKA, Istio, KubeVirt, GitOps and Terraform</h1>
+        <p class="lede">From your first K3s deployments to the CKA exam, then on to Istio, KubeVirt, a GitOps capstone and infrastructure as code with Terraform and Terragrunt: eight phases over about 34 weeks, with everything committed to one git repo.</p>
+        <div class="kpis">
+          <div class="kpi"><b>8</b><span>phases, each ending in a gate</span></div>
+          <div class="kpi"><b>~34</b><span>weeks at 8 to 10 hours a week</span></div>
+          <div class="kpi"><b id="pctAll">0%</b><span>of your checklist done</span></div>
+        </div>
+        <div class="prog" aria-hidden="true"><i id="barAll" style="width:0%"></i></div>
+        <p class="small" id="nextUp">Next up: Phase 1, week 1.</p>
+        <div class="btns"><a class="btn" id="contBtn" href="#phase-1">Start phase 1</a><a class="btn ghost" href="#git">Set up the git repo</a></div>
+      </div>
+      <div class="art" id="roadmap" aria-label="Roadmap of eight phases"></div>
+    </div>
+  </div>
+
+  <div class="band">
+    <div class="wrap">
+      <h2>The CKA comes first because everything else builds on it</h2>
+      <p>Networking, storage, RBAC and troubleshooting from the CKA are what Istio and KubeVirt lean on. Istio extends Kubernetes networking and security; KubeVirt leans on storage, networking and operators. The GitOps capstone ties it all together, and phase 8 turns the VMs and cluster add-ons into Terraform and Terragrunt code you can rebuild with one command. Week numbers are estimates: compress the phases you find easy and repeat the ones you don't.</p>
+      <div class="tl" id="timeline"></div>
+      <p class="small">Bar width is the share of the 34 weeks. The strip along the bottom of each block fills as you tick off its days, weeks and gate.</p>
+<!--@HOMEWEEKS-->
+    </div>
+  </div>
+
+  <div class="band alt">
+    <div class="wrap">
+      <h2>Every phase has the same shape</h2>
+      <p>Don't move on until you can pass the gate without notes. The CKA is the main certification target; the Istio Certified Associate (ICA) is an optional extra after phase 5.</p>
+      <div class="steps">
+        <div><b>Learn</b><span>The concepts, explained on each phase page.</span></div>
+        <div><b>Build labs</b><span>On lab-k3s or lab-kubeadm, committed to git.</span></div>
+        <div><b>Drill</b><span>Timed, exam-style tasks and break/fix scenarios in <code>drills/</code>.</span></div>
+        <div><b>Pass the gate</b><span>Without notes, then tag the commit.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="band">
+    <div class="wrap cols2">
+      <div>
+        <h2>Two clusters on one Rocky Linux server</h2>
+        <p>The K3s install from week 1 stays as a fast playground. A kubeadm cluster in KVM virtual machines gives you the exam-style environment.</p>
+        <p>The CKA is built around kubeadm-style clusters: etcd backups, cluster upgrades and node repairs. K3s uses SQLite by default instead of etcd and upgrades differently, so exam practice goes in the VMs.</p>
+        <p>KubeVirt needs hardware virtualization: check with <code>virt-host-validate qemu</code>. On lab-k3s it uses the host's <code>/dev/kvm</code> directly. Live migration needs more than one node, so enable nested virtualization and run KubeVirt on lab-kubeadm too.</p>
+        <p>Keep the VM definitions (cloud-init files plus an Ansible playbook or shell script) under <code>infra/</code>, so you can destroy and rebuild the VMs whenever you like. Phase 8 rewrites them as Terraform and Terragrunt code under <code>iac/</code>, with a third, disposable cluster, lab-iac.</p>
+        <div class="refs"><a href="#week-1">Week 1: K3s day by day →</a><a href="https://claude.ai/artifact/Q5HbyAnZkoR9eUcX9GuFMo" target="_blank" rel="noopener">Home lab on Rocky Linux 10 (doc) ↗</a><a href="https://kubevirt.io/user-guide/operations/installation" target="_blank" rel="noopener">KubeVirt install guide ↗</a></div>
+      </div>
+      <div>
+        <svg viewBox="0 0 520 380" role="img" aria-label="Rocky Linux host running K3s directly and three KVM VMs for kubeadm" style="width:100%;height:auto">
+          <rect x="4" y="4" width="512" height="372" rx="14" fill="var(--panel)" stroke="var(--line)" stroke-width="2"/>
+          <text x="22" y="34" fill="var(--ink)" font-weight="700" font-size="16">Rocky Linux host</text>
+          <text x="22" y="54" fill="var(--mut)" font-size="13">/dev/kvm · libvirt</text>
+          <rect x="22" y="72" width="170" height="284" rx="10" fill="#e0115f"/>
+          <text x="38" y="102" fill="#fff" font-weight="700" font-size="17">lab-k3s</text>
+          <text x="38" y="124" fill="#fff" font-size="13">K3s directly on the host</text>
+          <g fill="#fff" font-size="13">
+            <rect x="38" y="142" width="138" height="34" rx="6" fill="rgba(255,255,255,.2)"/><text x="50" y="164">quick experiments</text>
+            <rect x="38" y="184" width="138" height="34" rx="6" fill="rgba(255,255,255,.2)"/><text x="50" y="206">git and GitOps</text>
+            <rect x="38" y="226" width="138" height="34" rx="6" fill="rgba(255,255,255,.2)"/><text x="50" y="248">KubeVirt VMs</text>
+          </g>
+          <text x="38" y="334" fill="#fff" font-weight="700" font-size="14">Phases 1, 6 to 8</text>
+          <rect x="206" y="72" width="292" height="284" rx="10" fill="#0b1f4b"/>
+          <text x="222" y="102" fill="#fff" font-weight="700" font-size="17">lab-kubeadm</text>
+          <text x="222" y="124" fill="#cdd8f5" font-size="13">KVM virtual machines</text>
+          <g font-size="13">
+            <rect x="222" y="142" width="260" height="52" rx="8" fill="#8fb3ff"/>
+            <text x="236" y="164" fill="#0b1f4b" font-weight="700">control plane</text>
+            <text x="236" y="182" fill="#0b1f4b">2 vCPU · 4 GB · later 3 nodes</text>
+            <rect x="222" y="204" width="126" height="72" rx="8" fill="#13306e" stroke="#8fb3ff"/>
+            <text x="234" y="228" fill="#fff" font-weight="700">worker 1</text>
+            <text x="234" y="248" fill="#cdd8f5">4 vCPU</text><text x="234" y="266" fill="#cdd8f5">16 GB</text>
+            <rect x="356" y="204" width="126" height="72" rx="8" fill="#13306e" stroke="#8fb3ff"/>
+            <text x="368" y="228" fill="#fff" font-weight="700">worker 2</text>
+            <text x="368" y="248" fill="#cdd8f5">4 vCPU</text><text x="368" y="266" fill="#cdd8f5">16 GB</text>
+          </g>
+          <text x="222" y="310" fill="#cdd8f5" font-size="13">CKA practice · Istio · live migration</text>
+          <text x="222" y="334" fill="#fff" font-weight="700" font-size="14">Phases 3 to 5, 7</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="band dark">
+    <div class="wrap cols2">
+      <div>
+        <h2>Your commit history is the record of what you learned</h2>
+        <p class="lede">One private repo, <code>k8s-lab</code>, holds everything from day one, and <code>main</code> must always be rebuildable. By phase 7 the repo is the source of truth and the cluster just follows it.</p>
+        <a class="btn" href="#git">Learn the git workflow</a>
+      </div>
+      <div class="code"><div class="ch"><span>k8s-lab/</span></div><pre><code>k8s-lab/
+  README.md
+  notes/        <span class="c"># one markdown file per week</span>
+  phase-01-foundations/ … phase-07-gitops/
+  clusters/     <span class="c"># config for lab-k3s and lab-kubeadm</span>
+  apps/         <span class="c"># Kustomize base and overlays per app</span>
+  infra/        <span class="c"># cloud-init, Ansible or scripts for the VMs</span>
+  iac/          <span class="c"># Terraform modules and Terragrunt units (phase 8)</span>
+  drills/       <span class="c"># timed CKA tasks and break/fix scenarios</span></code></pre></div>
+    </div>
+  </div>
+</section>
+
+<!--@GIT-->
+<!--@PHASES-->
+<!--@WEEKS-->
+<!--@SOURCES-->
+</main>
+
+<footer class="band dark">
+  <div class="wrap pn">
+    <p>Based on “Kubernetes course: CKA, Istio and KubeVirt”, Dec 14, 2026. Progress is saved in this browser only.</p>
+    <p><a href="#sources">Sources</a></p>
+  </div>
+</footer>
+
+<script type="application/json" id="course-data"><!--@DATA--></script>
+<script>
+<!--@JS-->
+</script>
+</body>
+</html>

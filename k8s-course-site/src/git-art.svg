@@ -1,0 +1,21 @@
+<svg viewBox="0 0 540 330" role="img" aria-label="Branch graph: a weekly branch leaves main, gets commits, merges back by pull request and the merge is tagged">
+          <defs><marker id="mg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#8fb3ff"/></marker></defs>
+          <path d="M20 220H520" stroke="#8fb3ff" stroke-width="5"/>
+          <path d="M120 220C150 220 150 110 190 110H350C390 110 390 220 420 220" fill="none" stroke="#e0115f" stroke-width="5"/>
+          <g fill="#0b1f4b" stroke="#8fb3ff" stroke-width="4">
+            <circle cx="60" cy="220" r="13"/><circle cx="120" cy="220" r="13"/><circle cx="270" cy="220" r="13"/><circle cx="420" cy="220" r="16" fill="#fff"/><circle cx="490" cy="220" r="13"/>
+          </g>
+          <g fill="#0b1f4b" stroke="#e0115f" stroke-width="4"><circle cx="210" cy="110" r="13"/><circle cx="270" cy="110" r="13"/><circle cx="330" cy="110" r="13"/></g>
+          <text x="20" y="262" fill="#cdd8f5" font-size="14" font-weight="700">main</text>
+          <text x="180" y="70" fill="#fff" font-size="14" font-weight="700">phase-02/week-05-networking</text>
+          <g font-size="12" fill="#cdd8f5">
+            <text x="182" y="146">feat:</text><text x="244" y="146">drill:</text><text x="304" y="146">notes:</text>
+            <text x="244" y="256">fix: on main</text>
+          </g>
+          <path d="M420 200V160" stroke="#fff" stroke-width="2"/>
+          <path d="M420 160h110v-30H420z" fill="#e0115f"/>
+          <text x="430" y="150" fill="#fff" font-size="13" font-weight="700">phase-02-complete</text>
+          <text x="380" y="262" fill="#fff" font-size="13">PR merged</text>
+          <path d="M470 290H230" stroke="#8fb3ff" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#mg)"/>
+          <text x="236" y="314" fill="#cdd8f5" font-size="13">git revert makes a new commit that undoes a bad one</text>
+        </svg>
