@@ -1,0 +1,107 @@
+# Kubernetes course: CKA, Istio, KubeVirt, GitOps and Terraform
+
+A self-paced, 34-week study site for a home-lab Kubernetes course. It runs from first K3s deployments through the CKA exam, then Istio, KubeVirt, a GitOps capstone and infrastructure as code with Terraform and Terragrunt. All work is committed to one git repo.
+
+The site is a single self-contained [`k8s-course-site/index.html`](k8s-course-site/index.html). It needs no server and no install: open it in a browser. It is laid out to work at half-screen width, so it can sit beside a terminal or editor.
+
+## The course
+
+| Phase | Weeks | Topic | Gate tag |
+|---|---|---|---|
+| 1 | 1–2 | Foundations: K3s on Rocky Linux 10, git, kubectl, Helm, Kustomize | `phase-01-complete` |
+| 2 | 3–7 | CKA core: workloads, scheduling, networking, storage, RBAC | |
+| 3 | 8–12 | Cluster admin: kubeadm on KVM, etcd backup, upgrades, troubleshooting | |
+| 4 | 13–15 | CKA exam: timed drills and mock exams | `cka-passed` |
+| 5 | 16–21 | Istio: ambient and sidecar modes, traffic, security, observability, upgrades | |
+| 6 | 22–26 | KubeVirt: VMs, storage, networking, live migration | |
+| 7 | 27–30 | GitOps capstone: Argo CD, Flux, Sealed Secrets | |
+| 8 | 31–34 | Infrastructure as code: Terraform, OpenTofu, Terragrunt, libvirt | `iac-done` |
+
+Each week has 5 evening sessions and 1 weekend session (week 1 has 7). Each session has a goal, background, steps with copyable commands, a "break it" exercise, a collapsed reference solution, check-yourself questions, official doc links and a git commit.
+
+The site also has:
+- a git page;
+- a CKA practice timer on the phase 4 page;
+- quizzes and gate checklists for each phase;
+- a progress tracker.
+
+Progress is saved in the browser's localStorage only.
+
+## Project layout
+
+```
+Kubernetes course CKA, Istio and KubeVirt.md   the original course outline
+k8s-course-site/
+  build.py            builds index.html from content/ and src/ (Python standard library only)
+  index.html          generated site: do not edit by hand
+  content/
+    week-01.md …      one file per week, Markdown with front matter
+    phase-1.md …      phase pages: goal, concepts, commands, gate, quiz
+    git.md            the git page
+    sources.md        source and documentation list
+    links.md          every doc URL, by short key
+  src/
+    template.html     page shell and home page
+    style.css         styles, light and dark themes
+    app.js            routing, progress, timer, quizzes, diagrams
+    git-art.svg       git branch diagram
+```
+
+## Editing
+
+Edit the Markdown in `k8s-course-site/content/` (or the files in `src/`), then rebuild:
+
+```bash
+cd k8s-course-site
+python3 build.py            # write index.html; fails on missing weeks or unknown link keys
+python3 build.py --check    # build in memory only and report problems
+```
+
+The build is deterministic: the same inputs give a byte-identical `index.html`.
+
+### Week files
+
+Each week file starts with front matter:
+
+```yaml
+---
+week: 2
+phase: 1
+title: Tools and habits
+short: Tools and habits
+cluster: lab-k3s
+branch: phase-01/week-02-tools
+summary: One-line summary shown on the phase page.
+lede: What you will have by the end of the week.
+links: gbook qref compl helm kust
+---
+```
+
+Below the front matter, each `## Day N: …` heading starts a session with its own checkbox. Within a session:
+- `### Learn`, `### Do` and the other `###` headings become its sections.
+- A line like `Docs: helm kust` turns keys from `content/links.md` into links. A broken URL only needs fixing once, in `links.md`.
+
+### Progress ids
+
+Progress lives in localStorage under `k8s-course-progress`. Checkbox ids:
+- sessions: `wk<week>-d<day>`, for example `wk12-d3`;
+- phase weeks: `p<phase>-w<week>`;
+- gates: `p<phase>-gate`.
+
+Keep existing ids stable when editing, or ticked progress is lost.
+
+## Publishing
+
+`index.html` loads nothing remote except Google Fonts. It works from `file://`, on GitHub Pages, or as a hosted artifact.
+
+## Caveats
+
+- The lab commands are written from the official documentation for the versions current in December 2026. They have not all been run end to end on a real lab.
+- Version numbers in examples (KubeVirt, Istio, Argo CD, Terraform providers, Helm charts) go out of date. Check the current release before installing.
+- Exam details for the CKA change over time. Check the official Linux Foundation pages before booking.
+
+## Licence
+
+[MIT](LICENSE) © 2026 The k8s-homelab-course authors.
+
+Kubernetes, Istio, KubeVirt, Terraform and the other product names here are trademarks of their respective owners. This course is not affiliated with or endorsed by any of them.
