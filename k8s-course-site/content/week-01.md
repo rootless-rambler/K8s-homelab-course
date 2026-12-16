@@ -236,63 +236,270 @@ Images you build in Podman are not visible to K3s, which has its own containerd 
 Docs: pods labels ns qref dbgpod podgen
 
 ## Day 3: Deployments and rolling updates
-Goal: Understand that you declare what you want and Kubernetes keeps reality matching it. That idea underpins everything else.
+Goal: Understand that you tell Kubernetes what you want, not how to do it, and that it keeps reality matching your wish. Almost everything else in Kubernetes is built on that one idea.
 
-### Learn (20 min)
-- Deployment, ReplicaSet and Pod: a Deployment manages ReplicaSets, and a ReplicaSet manages pods.
-- Declarative vs imperative: you describe the desired state, and controllers reconcile towards it.
-- Rolling updates and rollbacks.
-- **How to learn this:**
-  - **Anchor:** Deployment owns ReplicaSet owns pods, and controllers reconcile reality towards the spec ([rolling update](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment)).
-  - **Break it:** Roll out a bad tag and watch old pods keep serving. Then edit the selector so it no longer matches the template labels and read the rejection.
-  - **Recall:** Draw the Deployment, ReplicaSet and pod chain, including how the pod names are built, then check against `kubectl get deploy,rs,pods`.
-  - **Log in `notes/mistakes.md`:** Whether you reached for `scale` or edited the YAML, and what happened to the file and the cluster when they disagreed.
-  - **Next:** Pod IPs change on every replacement, so Day 4 puts a stable Service in front of them.
-- **Tutorial (optional):** [Performing a Rolling Update](https://kubernetes.io/docs/tutorials/kubernetes-basics/update/update-intro/). Go to: Update the version of the app, then Roll back an update. Why: a second guided run of an update and rollback on a fresh cluster. About 15 min.
-
-### Do
-1. Write `deployment.yaml` by hand for nginx with 3 replicas, labels `app: web`, and a matching selector, saving it as `~/k8s-lab/phase-01-foundations/week-01/web/deployment.yaml`. Apply it with `kubectl apply -f` on that path.
-2. Run `kubectl get deploy,rs,pods` and trace how the three objects relate.
-3. Delete one pod and watch a replacement appear immediately (`kubectl get pods -w`).
-4. Scale with `kubectl scale deploy/web --replicas=5`, then change the replica count in the YAML and re-apply. Notice how the two methods differ.
-5. Roll out a new image version with `kubectl set image` and follow it with `kubectl rollout status deploy/web`.
-6. Roll out a bad image tag on purpose. The new pods fail while the old ones keep serving. Recover with `kubectl rollout undo deploy/web`.
-7. Look at `kubectl rollout history deploy/web`.
-8. Commit. Edit the file so it ends the day with `replicas: 2` and a working image tag, apply it, then:
-   ```bash
-   cd ~/k8s-lab
-   git add phase-01-foundations/week-01/web && git commit -m "feat(week-01): web deployment with rolling update" && git push
-   ```
-
-:::details
-```text deployment.yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: web
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: web
-  template:
-    metadata:
-      labels:
-        app: web
-    spec:
-      containers:
-        - name: nginx
-          image: docker.io/library/nginx:stable
-          ports:
-            - containerPort: 80
-```
+:::note
+**Outside reading needed today: none.** Everything you need is on this page. The links at the bottom are extra, for later, and nothing here depends on them.
 :::
 
-### Check yourself
-- Why do the old pods keep running when a rollout fails?
-- What would happen if the Deployment's selector didn't match its pod template labels?
+### Learn (25 min)
 
-Docs: deploy rs objs
+#### The problem: pods are mortal
+On Day 2 you ran a bare pod and deleted it. It was gone, and nothing brought it back. That is fine for an experiment, but it is no good for a website. Real machines crash, get rebooted and run out of memory, and when that happens a real app needs a new copy to appear without you noticing.
+
+So you need something that watches your pods and replaces the dead ones. That something is built from two objects, one on top of the other.
+
+#### The pizza shop
+Picture a pizza shop.
+- A **Pod** is one cook. Cooks get sick, go home, or burn the kitchen down. Any cook can be replaced by an identical one.
+- A **ReplicaSet** is the shift supervisor. Their only job: "I must have exactly 3 cooks on shift." They count the cooks every few seconds. Two cooks? Hire one. Four? Send one home. They don't care *which* cook, only the number.
+- A **Deployment** is the manager with the order sheet. The sheet says "3 cooks, using recipe v1". When you want to change the recipe, the manager doesn't close the shop. They hire a *new* supervisor for recipe v2, move cooks across one at a time, then retire the old supervisor. The shop never goes dark.
+
+You only ever talk to the manager (the Deployment). You change the order sheet, and the layers below sort themselves out.
+
+```text The chain
+Deployment "web"            you create this: the order sheet
+  └─ ReplicaSet web-7c5d…   the Deployment creates this: counts pods
+       ├─ Pod web-7c5d…-x2k8p     the ReplicaSet creates these
+       ├─ Pod web-7c5d…-m9q4t
+       └─ Pod web-7c5d…-b6w1z
+```
+
+Where the pizza shop breaks down: real cooks don't get replaced by identical clones in two seconds. Pods do, and that is the whole point.
+
+#### Declarative: say where you want to end up
+There are two ways to give directions.
+- **Imperative** is turn-by-turn: "start a pod. Now start another. Now delete that one." You do the steps.
+- **Declarative** is a destination: "I want 3 pods running nginx." Kubernetes works out the steps.
+
+A Deployment is declarative. You don't say "start three pods". You say "there should be three" and write that in a file. After that, Kubernetes owns the problem.
+
+#### How it keeps its promise: the loop
+Inside Kubernetes are small programs called **controllers**. Each one runs this loop forever:
+
+1. Look at what you asked for (the *desired state*: "3 pods").
+2. Look at what actually exists (the *actual state*: "2 pods, one just died").
+3. If they differ, do the smallest thing that closes the gap (create 1 pod).
+4. Go back to step 1.
+
+That is the supervisor counting cooks. It isn't a one-off script that fires when something breaks. It is a loop that never stops, so it also fixes things nobody told it about. You will see this loop fix things in the next hour.
+
+#### Labels and selectors: how the supervisor knows which cooks are theirs
+A **label** is a sticky note on an object, such as `app: web`. You choose the words. A **selector** is a question: "everyone wearing the sticky note `app: web`".
+
+The ReplicaSet's counting rule is "count the pods that match my selector". When it needs to create a pod it uses a *template*, which is a blueprint for new pods that includes the sticky notes new pods will wear. So the same label appears in two places in your file:
+- `selector.matchLabels`: who I count.
+- `template.metadata.labels`: what sticky note new pods get.
+
+They must match. If they didn't, the supervisor would hire a cook, fail to see them (wrong sticky note), conclude "I still have zero cooks" and hire again, forever. Kubernetes refuses a file where they disagree, and you will see that error later today.
+
+#### Reading the file, line by line
+This is the Deployment you will type in a moment. Read every comment now.
+
+```yaml deployment.yaml, annotated
+apiVersion: apps/v1        # which part of the Kubernetes API this object belongs to
+kind: Deployment           # what sort of object: the manager with the order sheet
+metadata:
+  name: web                # this object's name; must be unique among Deployments
+spec:                      # "spec" = the specification = what you WANT
+  replicas: 3              # how many pods: the "3 cooks"
+  selector:
+    matchLabels:
+      app: web             # "count pods wearing the sticky note app=web"
+  template:                # the blueprint used whenever a new pod is needed
+    metadata:
+      labels:
+        app: web           # new pods get this sticky note (must match the selector)
+    spec:                  # this inner spec describes the POD
+      containers:
+        - name: nginx      # a name for the container inside the pod
+          image: docker.io/library/nginx:stable   # which container image to run
+          ports:
+            - containerPort: 80    # documentation: nginx listens on port 80
+```
+
+Two things to notice. First, a Deployment's `spec` has a pod's whole `spec` nested inside `template`. A Deployment is "a pod blueprint plus a number". Second, YAML cares about spaces: indent with spaces, never tabs, and children are indented under parents.
+
+#### Rolling updates: changing the recipe without closing the shop
+Suppose you change the image from `nginx:stable` to `nginx:1.27`. The Deployment does not kill all three pods and start three new ones, because the site would be down in between. Instead:
+
+1. It creates a **new ReplicaSet** for the new recipe, starting at 0 pods.
+2. It adds one new pod.
+3. Only when that new pod is *Ready* does it remove one old pod.
+4. Repeat until all 3 are new. The old ReplicaSet is kept at 0 pods, not deleted.
+
+By default it may run up to 25% extra pods during the swap and may not take away any old pod until a new one is ready (for 3 replicas this means: at most 1 extra, and never fewer than 3 serving). That is why a *bad* update is harmless. If the new pod can never become Ready, the old pods are never removed, and your site keeps serving. Step 6 below makes you watch this happen.
+
+The old ReplicaSet being kept is also what makes **rollback** instant: "undo" just means "scale the old supervisor back up and the new one down".
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| Pod | One running copy of your app (one cook) |
+| ReplicaSet | Keeps exactly N matching pods alive (the supervisor) |
+| Deployment | Owns ReplicaSets so you can update and roll back (the manager) |
+| Controller | A loop that compares what you asked for with what exists, and fixes the difference |
+| Label | A key=value sticky note on an object |
+| Selector | A question that finds objects by their labels |
+| Rollout | One update of a Deployment from an old pod blueprint to a new one |
+| Revision | A numbered snapshot of the blueprint, used for rollback |
+
+### Do
+Each step says what to type, what you should see, and what it means. Your pod names will have different random letters from the ones shown here. That is normal.
+
+You will want **two terminals** open on the server for a few steps. Call them Terminal A and Terminal B.
+
+1. **Clear out Day 2.** A ReplicaSet counts *any* pod with its sticky note, including leftover bare pods you made yesterday, and would adopt them. Remove them first so the numbers today make sense:
+   ```bash
+   kubectl delete pod web web2 --ignore-not-found
+   kubectl get pods
+   ```
+   You should see `No resources found in default namespace.` (Pods you made in the `lab` namespace are separate and can stay.)
+
+2. **Type the Deployment from the annotated version above.** Do not paste it. The typing is what teaches you where the indentation goes. Save it as `~/k8s-lab/phase-01-foundations/week-01/web/deployment.yaml` (create the folder first with `mkdir -p`), leave out the comments if you like, then apply it:
+   ```bash
+   cd ~/k8s-lab
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   ```
+   You should see `deployment.apps/web created`. If you see an error about `mapping values` or `did not find expected key`, your indentation is off: compare your spaces to the annotated version line by line.
+
+3. **Look at the whole chain:**
+   ```bash
+   kubectl get deploy,rs,pods
+   ```
+   You should see something like this (wait a few seconds if a pod says `ContainerCreating`):
+   ```text Expected output, roughly
+   NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+   deployment.apps/web   3/3     3            3           20s
+
+   NAME                            DESIRED   CURRENT   READY   AGE
+   replicaset.apps/web-7c5ddbdf54  3         3         3       20s
+
+   NAME                      READY   STATUS    RESTARTS   AGE
+   pod/web-7c5ddbdf54-b6w1z  1/1     Running   0          20s
+   pod/web-7c5ddbdf54-m9q4t  1/1     Running   0          20s
+   pod/web-7c5ddbdf54-x2k8p  1/1     Running   0          20s
+   ```
+   How to read it: the Deployment is `web`. It created ReplicaSet `web-7c5ddbdf54`, which is the Deployment's name plus a fingerprint of the pod blueprint. That ReplicaSet created three pods, named *ReplicaSet name + random letters*. So you can read any pod's name backwards to find its owner. `3/3` means 3 ready out of 3 wanted.
+
+4. **Kill a pod and watch the loop.** In Terminal A start a live view (stop it later with `Ctrl+C`):
+   ```bash
+   kubectl get pods -w
+   ```
+   In Terminal B, delete one pod (use one of *your* pod names):
+   ```bash
+   kubectl delete pod web-7c5ddbdf54-x2k8p
+   ```
+   In Terminal A you should see the old pod go `Terminating` and a brand-new pod with a different name appear, go `ContainerCreating`, then `Running`, within a few seconds.
+
+   This is the controller loop. Desired state was 3; actual state dropped to 2; the ReplicaSet created one pod to close the gap. Nobody told it to. Stop the watch with `Ctrl+C`.
+
+5. **Change the count two ways, and see them fight.**
+   First the quick way, directly on the live cluster:
+   ```bash
+   kubectl scale deploy/web --replicas=5
+   kubectl get pods
+   ```
+   You should see 5 pods. Now apply your file again, which still says `replicas: 3`:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   kubectl get pods
+   ```
+   Two pods go `Terminating` and you are back to 3. `kubectl scale` changed only the live cluster, not your file, so the file overruled it the next time you applied it.
+
+   The lesson, which this whole course is built on: **the file in git is the truth; the cluster is just where it is currently running.** If you want a change to last, change the file and apply it. Quick `kubectl` edits are fine for experiments, but they are lost the next time the file is applied.
+
+6. **Roll out a new version.** Keep Terminal A running `kubectl get pods -w`, then in Terminal B:
+   ```bash
+   kubectl set image deploy/web nginx=docker.io/library/nginx:1.27
+   kubectl rollout status deploy/web
+   ```
+   Read the command: *in Deployment web, set the container named `nginx` to this image.* The part before `=` is the container `name:` from your file, not the word "image". In Terminal A you should see a new pod appear, then an old one terminate, repeating until all three are new. `rollout status` ends with `deployment "web" successfully rolled out`.
+
+   Then look at the ReplicaSets:
+   ```bash
+   kubectl get rs
+   ```
+   You should see two: a new one with 3 pods, and the old one with `DESIRED 0`. The old supervisor is sitting idle, kept so you can roll back.
+
+   Notice what just happened: the cluster now runs `1.27` but your file still says `stable`. The cluster has **drifted** from the file. Step 9 fixes that.
+
+7. **Break it: roll out a bad version.** This is the experiment that shows why rolling updates are safe.
+   ```bash
+   kubectl set image deploy/web nginx=docker.io/library/nginx:no-such-tag
+   kubectl get pods
+   ```
+   After a few seconds you should see **four** pods: three old ones `Running` and one new one in `ErrImagePull`, then `ImagePullBackOff`:
+   ```text Expected output, roughly
+   NAME                   READY   STATUS             RESTARTS   AGE
+   web-5d8b7c6f9-4kz2p    0/1     ImagePullBackOff   0          25s
+   web-7c5ddbdf54-b6w1z   1/1     Running            0          6m
+   web-7c5ddbdf54-m9q4t   1/1     Running            0          6m
+   web-7c5ddbdf54-q7r3d   1/1     Running            0          6m
+   ```
+   Find out why the new pod is stuck. Use the name of *your* broken pod:
+   ```bash
+   kubectl describe pod web-5d8b7c6f9-4kz2p
+   ```
+   Scroll to the **Events** section at the bottom. You should see lines like `Failed to pull image ... not found` and `Back-off pulling image`. The tag does not exist, so the image cannot be downloaded. Events are where Kubernetes tells you what went wrong, and you will read them every time something breaks.
+
+   Why did your site stay up? Kubernetes had one new pod that never became Ready, so by the rule in "Rolling updates" above it was not allowed to remove any old pod. Three healthy pods were serving the whole time.
+
+   Now recover:
+   ```bash
+   kubectl rollout undo deploy/web
+   kubectl get pods
+   ```
+   You should see `deployment.apps/web rolled back`, and the broken pod disappears.
+
+8. **Read the history.**
+   ```bash
+   kubectl rollout history deploy/web
+   ```
+   You should see a table of revisions, something like `1`, `3`, `4`. The `CHANGE-CAUSE` column probably says `<none>`; that is fine, it only fills in if you annotate the change yourself. Why does it skip 2? Each rollout or rollback gets the next number, and when you roll back to an old blueprint it is renumbered as the newest (here 4), replacing its old entry. You are now running the `1.27` blueprint again, because that was the last good one before the bad tag.
+
+9. **Break it once more: a selector that doesn't match.** Edit `deployment.yaml` and change *only* the label under `template.metadata.labels` from `app: web` to `app: webb`. Apply it:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   ```
+   You should get an error similar to ``The Deployment "web" is invalid: spec.template.metadata.labels: Invalid value ... `selector` does not match template `labels` ``. This is the "supervisor can't see the cooks they hire" problem from earlier, caught before anything runs. Change `webb` back to `web`.
+
+10. **Commit: make the file tell the truth.** Right now the cluster runs `1.27` with 3 replicas, but you want the repo to say `replicas: 2` and the plain `stable` image. Edit the file so it says exactly that, apply it, check it, and commit:
+    ```bash
+    cd ~/k8s-lab
+    kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+    kubectl get deploy web
+    git add phase-01-foundations/week-01/web
+    git commit -m "feat(week-01): web deployment with rolling update"
+    git push
+    ```
+    `kubectl get deploy web` should show `2/2`. Also add two lines to `notes/mistakes.md`: anything that surprised you, and whether you were tempted to use `kubectl scale` instead of editing the file.
+
+### Check yourself
+Try to answer each one out loud before opening the answer.
+
+:::details Why do the old pods keep running when a rollout fails?
+A Deployment is not allowed to remove an old pod until a new pod is Ready. A pod that can't pull its image never becomes Ready, so the swap never advances and the old pods are never removed.
+:::
+
+:::details What would happen if the selector didn't match the pod template's labels?
+Kubernetes rejects the file with an error, because a ReplicaSet created from it could never count its own pods and would keep creating new ones. You saw this in step 9.
+:::
+
+:::details I ran `kubectl scale` and then re-applied my file, and the count went back. Why?
+`scale` changed only the live cluster. `apply` makes the cluster match the file, so the file's number won. Edit the file if you want the change to stay.
+:::
+
+:::details Can you say the controller loop in four steps, with no notes?
+Look at desired state. Look at actual state. If they differ, do the smallest thing to close the gap. Repeat forever.
+:::
+
+### Extra reading (optional, not needed to finish today)
+- The official page on [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) is a good reference *after* today. It is long and dense, so don't start there.
+- The optional [Performing a Rolling Update](https://kubernetes.io/docs/tutorials/kubernetes-basics/update/update-intro/) tutorial runs on Kubernetes' own browser-based sandbox, so you can see the same idea with no cluster of your own.
+
+Docs: deploy rs objs labels rollout
 
 ## Day 4: Services and Ingress
 Goal: Reach your app from inside the cluster by name, and from your network through a hostname.
