@@ -11,6 +11,8 @@ deterministic for the same inputs.
     python3 build.py --out dist write index.html plus static/ into dist/,
                                 for Cloudflare Pages or any static host
 """
+import base64
+import hashlib
 import html
 import json
 import pathlib
@@ -707,6 +709,13 @@ def build():
     return out, weeks
 
 
+def script_hashes(page):
+    """CSP source list of sha256 hashes, one per executable inline <script>."""
+    found = re.findall(r'<script>(.*?)</script>', page, re.S)
+    return ' '.join(f"'sha256-{base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()}'"
+                    for js in found)
+
+
 def out_path():
     """index.html next to this script, or inside the folder given by --out DIR."""
     if '--out' not in sys.argv:
@@ -727,7 +736,10 @@ def main():
         if target != OUT and STATIC.is_dir():
             # Host config such as Cloudflare Pages' _headers goes beside the page.
             for f in sorted(STATIC.iterdir()):
-                if f.is_file():
+                if f.name == '_headers':
+                    text = f.read_text(encoding='utf-8').replace('{{SCRIPT_HASHES}}', script_hashes(out))
+                    (target.parent / f.name).write_text(text, encoding='utf-8')
+                elif f.is_file():
                     shutil.copyfile(f, target.parent / f.name)
     days = sum(len(w['days']) for w in weeks.values())
     print(f'{"checked" if check_only else "wrote " + str(target)}: '
