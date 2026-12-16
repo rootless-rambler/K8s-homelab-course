@@ -24,6 +24,7 @@
     <nav class="scroll" id="nav">
       <a href="#home">Home</a>
       <a href="#git">Git</a>
+      <a href="#baseline">Baseline</a>
 <!--@NAVPHASES-->
       <a href="#sources">Sources</a>
     </nav>
@@ -48,7 +49,7 @@
         </div>
         <div class="prog" aria-hidden="true"><i id="barAll" style="width:0%"></i></div>
         <p class="small" id="nextUp">Next up: Phase 1, week 1.</p>
-        <div class="btns"><a class="btn" id="contBtn" href="#phase-1">Start phase 1</a><a class="btn ghost" href="#git">Set up the git repo</a></div>
+        <div class="btns"><a class="btn" id="contBtn" href="#phase-1">Start phase 1</a><a class="btn ghost" href="#baseline">Homelab baseline</a><a class="btn ghost" href="#git">Set up the git repo</a></div>
       </div>
       <div class="art" id="roadmap" aria-label="Roadmap of eight phases"></div>
     </div>
@@ -80,12 +81,12 @@
   <div class="band">
     <div class="wrap cols2">
       <div>
-        <h2>Two clusters on one Rocky Linux server</h2>
+        <h2>Two clusters on one Rocky Linux server, and a third in phase 8</h2>
         <p>The K3s install from week 1 stays as a fast playground. A kubeadm cluster in KVM virtual machines gives you the exam-style environment.</p>
         <p>The CKA is built around kubeadm-style clusters: etcd backups, cluster upgrades and node repairs. K3s uses SQLite by default instead of etcd and upgrades differently, so exam practice goes in the VMs.</p>
-        <p>KubeVirt needs hardware virtualization: check with <code>virt-host-validate qemu</code>. On lab-k3s it uses the host's <code>/dev/kvm</code> directly. Live migration needs more than one node, so enable nested virtualization and run KubeVirt on lab-kubeadm too.</p>
+        <p>KubeVirt needs hardware virtualisation: check with <code>virt-host-validate qemu</code>. On lab-k3s it uses the host's <code>/dev/kvm</code> directly. Live migration needs more than one node, so enable nested virtualisation and run KubeVirt on lab-kubeadm too.</p>
         <p>Keep the VM definitions (cloud-init files plus an Ansible playbook or shell script) under <code>infra/</code>, so you can destroy and rebuild the VMs whenever you like. Phase 8 rewrites them as Terraform and Terragrunt code under <code>iac/</code>, with a third, disposable cluster, lab-iac.</p>
-        <div class="refs"><a href="#week-1">Week 1: K3s day by day →</a><a href="https://claude.ai/artifact/Q5HbyAnZkoR9eUcX9GuFMo" target="_blank" rel="noopener">Home lab on Rocky Linux 10 (doc) ↗</a><a href="https://kubevirt.io/user-guide/operations/installation" target="_blank" rel="noopener">KubeVirt install guide ↗</a></div>
+        <div class="refs"><a href="#week-1">Week 1: K3s day by day →</a><a href="#baseline">Homelab baseline: sizing, networks, NFS →</a><a href="https://kubevirt.io/user-guide/operations/installation" target="_blank" rel="noopener">KubeVirt install guide ↗</a></div>
       </div>
       <div>
         <svg viewBox="0 0 520 380" role="img" aria-label="Rocky Linux host running K3s directly and three KVM VMs for kubeadm" style="width:100%;height:auto">
@@ -133,16 +134,18 @@
   README.md
   notes/        <span class="c"># one markdown file per week</span>
   phase-01-foundations/ … phase-07-gitops/
-  clusters/     <span class="c"># config for lab-k3s and lab-kubeadm</span>
+  clusters/     <span class="c"># config for lab-k3s, lab-kubeadm and lab-iac</span>
   apps/         <span class="c"># Kustomize base and overlays per app</span>
   infra/        <span class="c"># cloud-init, Ansible or scripts for the VMs</span>
   iac/          <span class="c"># Terraform modules and Terragrunt units (phase 8)</span>
-  drills/       <span class="c"># timed CKA tasks and break/fix scenarios</span></code></pre></div>
+  drills/       <span class="c"># tasks and break/fix scenarios: drills/&lt;domain&gt;/</span>
+    solutions/  <span class="c"># your solutions: drills/solutions/&lt;domain&gt;/</span></code></pre></div>
     </div>
   </div>
 </section>
 
 <!--@GIT-->
+<!--@BASELINE-->
 <!--@PHASES-->
 <!--@WEEKS-->
 <!--@SOURCES-->
