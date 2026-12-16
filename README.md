@@ -46,8 +46,8 @@ k8s-course-site/
     app.js            routing, progress, timer, quizzes, diagrams
     git-art.svg       git branch diagram
   static/
-    _headers          Cloudflare Pages response headers (CSP filled in by build.py)
-  wrangler.toml       Cloudflare Pages project settings
+    _headers          Cloudflare response headers (CSP filled in by build.py)
+  wrangler.toml       Cloudflare Worker settings: name and assets folder
 ```
 
 ## Editing
@@ -58,7 +58,7 @@ Edit the Markdown in `k8s-course-site/content/` (or the files in `src/`), then r
 cd k8s-course-site
 python3 build.py            # write index.html; fails on missing weeks or unknown link keys
 python3 build.py --check    # build in memory only and report problems
-python3 build.py --out dist # build into dist/ with static/ files, for a static host
+python3 build.py --out dist # build into dist/ with static/ files, for Cloudflare or another static host
 ```
 
 The build is deterministic: the same inputs give a byte-identical `index.html`.
@@ -98,27 +98,28 @@ Keep existing ids stable when editing, or ticked progress is lost.
 
 `index.html` loads nothing remote except Google Fonts. It works from `file://`, on any static host, or as a hosted artifact.
 
-### Cloudflare Pages
+### Cloudflare
 
-Connect the repo under **Workers & Pages → Create → Pages → Connect to Git**, then use these build settings:
+The site deploys as a Cloudflare Worker that serves static files. Under **Workers & Pages → Create → Import a repository**, pick this repo and use these settings:
 
 | Setting | Value |
 |---|---|
-| Framework preset | None |
+| Project name | `k8s-homelab-course` (must match `name` in `wrangler.toml`) |
 | Root directory | `k8s-course-site` |
 | Build command | `python3 build.py --out dist` |
-| Build output directory | `dist` |
+| Deploy command | `npx wrangler deploy` |
+| Non-production branch deploy command | `npx wrangler versions upload` |
 
-The build needs only the Python 3 that comes with the Pages build image; there is nothing to install. Every push to `main` deploys to production, and other branches get preview URLs.
+The build needs only the Python 3 in Cloudflare's build image; there is nothing to install. Pushes to the production branch (`main`) go live, and other branches upload a preview version with its own URL.
 
 `static/_headers` becomes the site's response headers, including a Content-Security-Policy. The build fills in the sha256 hash of each inline script, so only the page's own scripts run. If you add an outside resource, add its host to the policy there.
 
-To upload by hand instead of connecting git:
+To deploy by hand instead of connecting git:
 
 ```bash
 cd k8s-course-site
 python3 build.py --out dist
-npx wrangler pages deploy
+npx wrangler deploy
 ```
 
 ## Caveats
