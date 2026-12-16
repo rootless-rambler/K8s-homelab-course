@@ -105,7 +105,7 @@ The site deploys as a Cloudflare Worker that serves static files. Under **Worker
 | Setting | Value |
 |---|---|
 | Project name | `k8s-homelab-course` (must match `name` in `wrangler.toml`) |
-| Root directory | `k8s-course-site` |
+| Path (under Advanced settings) | `k8s-course-site` |
 | Build command | `python3 build.py --out dist` |
 | Deploy command | `npx wrangler deploy` |
 | Non-production branch deploy command | `npx wrangler versions upload` |

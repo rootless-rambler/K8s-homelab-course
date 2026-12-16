@@ -2,7 +2,7 @@
 # Build:   python3 build.py --out dist
 # Deploy:  npx wrangler deploy            (production)
 # Preview: npx wrangler versions upload   (other branches)
-# Git builds: set the project's root directory to k8s-course-site.
+# Git builds: set Path (under Advanced settings) to k8s-course-site.
 name = "k8s-homelab-course"
 compatibility_date = "2026-12-16"
 
