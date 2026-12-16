@@ -25,6 +25,13 @@ Goal: Understand the options for secrets in git, and install the Sealed Secrets 
 - SOPS with age: you encrypt the values in a YAML file with an age public key; the file stays readable apart from the values. Whoever has the age private key can decrypt, which can be a person or, with Flux, the cluster at apply time.
 - Either way, the decryption key is now the crown jewel. Lose it and every encrypted secret in the repo is unreadable; leak it and every secret is exposed. Back it up outside git and outside the cluster.
 
+- **How to learn this:**
+  - Anchor: Base64 is encoding, not encryption. A safe secret in git is encrypted to a key only the cluster holds.
+  - Inspect or break: Decode a Secret with `base64 -d` to see why it leaks; run `kubeseal --fetch-cert` and `kubectl -n kube-system get deploy sealed-secrets-controller`.
+  - Recall: Explain, without notes, which key encrypts, which decrypts, and where the private key lives.
+  - Log: Note any version mismatch between `kubeseal` and the controller.
+  - Next: Day 2 replaces your real Secrets with SealedSecrets.
+
 ### Do
 1. Start the branch and find what's still created by hand:
    ```bash
@@ -91,6 +98,13 @@ Goal: Replace every hand-made Secret on lab-k3s with a SealedSecret in git, and 
 - By default a SealedSecret is `strict`: it can only be decrypted with the same name and namespace it was sealed for. `namespace-wide` and `cluster-wide` scopes relax that. Strict is the safe default.
 - The controller renews its sealing key periodically and keeps old keys, so old SealedSecrets still decrypt. Rotating the secret itself (the password) is your job: seal a new value and change the app.
 
+- **How to learn this:**
+  - Anchor: A SealedSecret is bound by default to its name and namespace (strict scope), so a copy elsewhere cannot be decrypted.
+  - Inspect or break: Seal a Secret, then run `kubectl -n db get sealedsecrets,secrets` and the controller logs; rename the SealedSecret to see the refusal.
+  - Recall: List the three scopes (strict, namespace-wide, cluster-wide) and when each is acceptable.
+  - Log: each decrypt failure with the log line that explained it.
+  - Next: Day 3 does the same job on lab-kubeadm with SOPS and age, so you can compare.
+
 ### Do
 1. Seal the database secret for `db`, and delete the hand-made one only after the sealed one has synced:
    ```bash
@@ -104,6 +118,15 @@ Goal: Replace every hand-made Secret on lab-k3s with a SealedSecret in git, and 
 4. Seal the Argo CD repository credential too (`argocd.argoproj.io/secret-type: repository` label in the Secret), so a rebuild only needs the sealing key. Note the order problem: Argo CD can't sync it until it can read the repo, so the procedure applies this one file by hand.
 5. Break it on purpose: copy `db-secret.sealed.yaml`, change `metadata.name` to `db-secret-copy`, and apply it. Read the controller's error (strict scope). Delete it.
 6. Run gitleaks over the whole working tree (`pre-commit run gitleaks --all-files`) and check no plain secret remains. Commit: `git add . && git commit -m "feat: sealed secrets for lab-k3s apps"`.
+
+:::details Stuck? Reference solution (write yours first)
+```bash
+kubectl create secret generic db-secret -n db --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+  --dry-run=client -o yaml | kubeseal --format yaml > apps/db/overlays/lab-k3s/db-secret.sealed.yaml
+grep -c encryptedData apps/db/overlays/lab-k3s/db-secret.sealed.yaml
+```
+Add the file to the overlay's `kustomization.yaml`, merge, then `kubectl -n db get sealedsecrets,secrets`. A `SYNCED True` condition means the controller decrypted it.
+:::
 
 ### Check yourself
 - Why did renaming the SealedSecret make it fail to decrypt?
@@ -120,6 +143,13 @@ Goal: Encrypt secrets for lab-kubeadm with SOPS and age, and let Flux decrypt th
 - SOPS encrypts the values in YAML, JSON or env files, leaving keys and structure readable, so diffs still make sense. `.sops.yaml` at the repo root holds creation rules: which paths use which keys, and `encrypted_regex: ^(data|stringData)$` to encrypt only the secret parts of Kubernetes manifests.
 - Flux's kustomize-controller decrypts SOPS files during apply if the Kustomization has `decryption.provider: sops` and a Secret holding the age private key. The decrypted values exist only in the cluster.
 - Encrypt to more than one key (yours and the cluster's) so you can still edit the file if the cluster's key is lost, and the cluster can decrypt without your key.
+
+- **How to learn this:**
+  - Anchor: SOPS encrypts values and leaves keys readable. Flux decrypts at apply time with an age key held in a cluster Secret.
+  - Inspect or break: Run `sops --decrypt <file>`, `git diff` on an encrypted file, `flux get kustomizations` and `flux events` when decryption fails.
+  - Recall: Say what `.sops.yaml` creation rules do and why two recipient keys are safer, without notes.
+  - Log: each decryption error with the key or rule that was missing.
+  - Next: Day 4 stops invalid manifests the same way: automatically, before merge.
 
 ### Do
 1. Install the tools (from Rocky's repositories or EPEL if packaged, otherwise the projects' release binaries), and create a key for lab-kubeadm:
@@ -183,6 +213,13 @@ Goal: Write one script that renders every overlay and checks it with kubeconform
 - `kubectl apply --dry-run=server` is the most complete check, because the real API server and its admission webhooks validate it, but it needs a cluster. Use kubeconform everywhere and server dry runs where you have the cluster.
 - Render first: validate what Kustomize produces, not the raw files, because overlays change things.
 
+- **How to learn this:**
+  - Anchor: Validation catches invalid manifests, not wrong ones. A schema check is cheap, offline and fast.
+  - Inspect or break: Run `kubeconform -strict -summary` on rendered overlays; add a typo field such as `replica:` and watch it fail.
+  - Recall: Explain when to use kubeconform and when to use `kubectl apply --dry-run=server`.
+  - Log: CRDs without schemas and how you handled them.
+  - Next: Day 5 runs the same script automatically in pre-commit and CI.
+
 ### Do
 1. Install kubeconform from its releases into `~/.local/bin` and check it: `kubeconform -v`.
 2. Write `ci/validate.sh`: find every folder with a `kustomization.yaml` (skipping Flux's own `flux-system` if it fails to render alone), run `kubectl kustomize` on it, and pipe the result to kubeconform with `-strict -summary`, the default schemas and the CRDs catalog. Exit non-zero on any failure.
@@ -230,6 +267,13 @@ Goal: Run the checks before every commit and on every pull request, so a bad man
 - pre-commit runs hooks on staged files before each commit. You've had gitleaks there since week 2; a local hook can run `ci/validate.sh` too. Hooks on your machine are easy to skip (`--no-verify`), so they're a convenience, not a control.
 - A CI job on every pull request is the control: the same script runs on a clean machine, and the result shows on the pull request. With branch protection or rulesets requiring the check, a red result blocks the merge. Check what your GitHub plan allows for private repositories.
 - Keep the logic in `ci/validate.sh` and call it from both places, so local and CI checks can't drift apart.
+
+- **How to learn this:**
+  - Anchor: One script, two callers. Hook and CI run the same file, so they cannot disagree.
+  - Inspect or break: Run `pre-commit run --all-files`, then `gh pr checks --watch` on a pull request carrying a deliberate error.
+  - Recall: Say what pre-commit cannot stop (`--no-verify`) and which control backs it up.
+  - Log: each check that was skipped or green when it should have failed.
+  - Next: Day 6 scans the full history, which no hook sees.
 
 ### Do
 1. Add a local hook and a check that no plain Secret is committed:
@@ -306,17 +350,34 @@ Goal: Scan the whole history for secrets, rotate anything that leaked, and updat
 - A secret that was ever committed is leaked, even if a later commit removed it: it's in the history and in every clone. The fix is to rotate it (change the password); rewriting history is optional extra hygiene, not the fix.
 - After this week, the rebuild needs three things that aren't in git: the Sealed Secrets key, the age keys, and access to GitHub. Everything else comes from the repo.
 
+- **How to learn this:**
+  - Anchor: A secret that was ever committed is leaked. The fix is rotation, not history rewriting.
+  - Inspect or break: Run `gitleaks git --redact` over history, and commit a fake token to see the hook refuse it.
+  - Recall: List the inputs a rebuild needs that are not in git, without notes.
+  - Log: each finding and its decision (real, false positive, rotated).
+  - Next: Week 30 uses those keys to wipe and rebuild both clusters.
+
 ### Do
 1. Scan the full history: `gitleaks git --redact` (or `gitleaks detect` on older versions). For each finding, decide whether it's real; rotate anything real and add a short note in `notes/week-29.md`. Add false positives to a `.gitleaksignore` file with a comment.
-2. Check that the key backups exist, are readable, and are stored somewhere outside the host. Restore-test the Sealed Secrets key into a scratch namespace's worth of thinking: write the exact commands for week 30 (apply the key Secret, restart the controller) in `notes/rebuild.md`.
+2. Check that the key backups exist, are readable, and are stored somewhere outside the host. Check the Sealed Secrets key backup opens (`head -c 200` shows a Secret manifest) and write the exact restore commands for week 30 (apply the key Secret, restart the controller) in `notes/rebuild.md`.
 3. Update `notes/rebuild.md` so the secrets steps are: restore the sealing key on lab-k3s, create `sops-age` on lab-kubeadm, apply the sealed repo credential, then let the GitOps tools do the rest.
 4. Update the README with how secrets work in this repo, and the rule "never commit a plain Secret; the hook and CI will stop you".
-5. Commit, push, open a pull request (watch the CI check pass) and merge:
+5. Break it on purpose: put a fake token in a scratch file, `echo "token=ghp_$(openssl rand -hex 18)" > leak.txt`, stage it and commit. Read what gitleaks reports and confirm the commit is refused. Delete the file.
+6. Commit, push, open a pull request (watch the CI check pass) and merge:
    ```bash
    git add . && git commit -m "notes: week 29 secrets and checks" && git push -u origin phase-07/week-29-secrets-checks
    gh pr create --fill --base main && gh pr checks --watch && gh pr merge --merge
    git switch main && git pull
    ```
+
+:::details Stuck? Reference rebuild key list
+| Input | Where it is kept | Used for |
+|---|---|---|
+| Sealed Secrets key backup | outside the host | restored before Argo CD syncs on lab-k3s |
+| `lab-kubeadm.txt` age key | outside the host | `sops-age` Secret in `flux-system` |
+| personal age key | outside the host | editing encrypted files |
+| GitHub access | your account | `flux bootstrap`, deploy key |
+:::
 
 ### Check yourself
 - Did the history scan find anything, and what did you do about it?

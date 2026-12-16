@@ -25,6 +25,13 @@ Goal: Decide which tool owns which folder, and give the shared web app an overla
 - Kustomize overlays carry the differences: replica counts, images, hostnames, ingress type, resources. The base must stay valid for every cluster.
 - Some things stay outside GitOps on purpose, at least for now: the cluster itself (kubeadm, K3s), the GitOps tool's first install, Istio's Helm charts (installed by `install.sh`, because upgrades need the canary steps you practised), and secrets until next week. Write these down rather than leaving them implicit.
 
+- **How to learn this:**
+  - Anchor: One folder, one owner. A table of folder, cluster and tool settles who may change what before two tools can fight.
+  - Inspect or break: Run `kubectl kustomize apps/web/overlays/lab-k3s` and the lab-kubeadm overlay, then `diff` them: the only differences should be the intended ones.
+  - Recall: List which tool owns each top-level folder under `clusters/`, without looking at `notes/ownership.md`.
+  - Log: any folder that two tools could both apply, and any overlay error you hit.
+  - Next: Day 2 puts the first non-trivial workloads (KubeVirt and VMs) under Argo CD.
+
 ### Do
 1. Start the branch and list every top-level folder under `apps/` and `clusters/`:
    ```bash
@@ -42,6 +49,16 @@ Goal: Decide which tool owns which folder, and give the shared web app an overla
 5. Break it on purpose: add a patch in the lab-kubeadm overlay that targets a Deployment name that doesn't exist. Read the Kustomize error. Fix it.
 6. Commit: `git add . && git commit -m "feat: web overlay for lab-kubeadm and ownership map"`.
 
+:::details Stuck? Reference ownership table
+| Folder | Cluster | Owner | Why |
+|---|---|---|---|
+| `clusters/lab-k3s/argocd/` | lab-k3s | manual, once | Argo CD's own install and root Application |
+| `clusters/lab-k3s/` apps | lab-k3s | Argo CD | root Application |
+| `clusters/lab-kubeadm/flux/` | lab-kubeadm | Flux | written by `flux bootstrap` |
+| `clusters/lab-kubeadm/istio/` | lab-kubeadm | script | charts installed by `install.sh` before Flux |
+| `apps/*/base` | both | the overlay's owner | shared bases, never applied directly |
+:::
+
 ### Check yourself
 - Which folder is each cluster's entry point, and what does it contain?
 - What is deliberately not managed by GitOps, and why?
@@ -57,6 +74,13 @@ Goal: Let Argo CD install KubeVirt, CDI and the snapshot class, and manage your 
 - A dry run of a custom resource fails if its CRD doesn't exist yet. The sync option `SkipDryRunOnMissingResource=true` handles CRs whose CRDs arrive in the same sync.
 - `virtctl start` and `stop` work by changing the VM's `spec.runStrategy`. With self-heal on, Argo CD changes it straight back. Either change run state through git, or tell Argo CD to ignore that field with `ignoreDifferences`.
 - DataVolumes and their PVCs: Argo CD should own the DataVolume, not the PVC CDI creates. The PVC isn't in git, so it's not pruned, but it shows up in the resource tree.
+
+- **How to learn this:**
+  - Anchor: Sync waves give order; `ignoreDifferences` declares who owns a field. Between them they stop Argo CD fighting the operators and `virtctl`.
+  - Inspect or break: Read `argocd app get kubevirt` for wave order, `kubectl get vm -A` for state, and stop a VM with `virtctl stop` to watch Argo CD react, then decide with `ignoreDifferences`.
+  - Recall: Explain from memory why KubeVirt and CDI must sync before any `VirtualMachine`.
+  - Log: Record each OutOfSync that would not go away and which field was the cause.
+  - Next: Day 3 starts the same journey with Flux on lab-kubeadm.
 
 ### Do
 1. Write three Applications in `clusters/lab-k3s/argocd/apps/`: `kubevirt` (path `clusters/lab-k3s/kubevirt`, wave `-3`, with a `kustomization.yaml` listing the operator and the resource), `cdi` (path `clusters/lab-k3s/cdi`, wave `-2`, with its own `kustomization.yaml`), and `vms` (path `apps/vms`, wave `0`). Add `SkipDryRunOnMissingResource=true` and `ServerSideApply=true` to `kubevirt` and `cdi`, because their CRDs are large.
@@ -129,6 +153,13 @@ Goal: Install Flux on lab-kubeadm with `flux bootstrap`, so Flux manages itself 
 - Bootstrap needs a GitHub token with permission to write to the repo and add deploy keys. It's only used during bootstrap; the cluster keeps a read-only deploy key.
 - The path must contain only Kubernetes manifests, because Flux applies everything in it. That's why it's `clusters/lab-kubeadm/flux`, not `clusters/lab-kubeadm`, which also holds Helm values and scripts.
 
+- **How to learn this:**
+  - Anchor: Flux is a set of controllers and CRDs, and `flux bootstrap` commits Flux's own manifests into git so Flux manages itself.
+  - Inspect or break: Run `flux check`, `flux get sources git`, `flux get kustomizations` and `flux tree kustomization flux-system`; pull and read what bootstrap committed.
+  - Recall: Name the two objects bootstrap creates for self-management, without notes.
+  - Log: Note any token-permission or path error and what the message actually meant.
+  - Next: Day 4 uses Flux's `dependsOn` to order Istio configuration.
+
 ### Do
 1. Install the CLI and run the prerequisite check against lab-kubeadm:
    ```bash
@@ -157,6 +188,10 @@ Goal: Install Flux on lab-kubeadm with `flux bootstrap`, so Flux manages itself 
 5. Break it on purpose: commit a file with invalid YAML into `clusters/lab-kubeadm/flux/` on a test branch merged to main, and watch `flux get kustomizations` report `Ready False` with the error, while the cluster keeps running the last good state. Revert it with `git revert` and run `flux reconcile kustomization flux-system --with-source`.
 6. Delete the token from GitHub when you're done if you don't want it for anything else, and commit your notes: `git add notes && git commit -m "notes: flux bootstrap"`.
 
+:::details Stuck? What a good bootstrap looks like
+`flux check` ends with `all checks passed`. `flux get sources git` shows `flux-system` Ready with a revision on `main`. `flux get kustomizations` shows `flux-system` Ready. The pulled commit adds `gotk-components.yaml`, `gotk-sync.yaml` and `kustomization.yaml` under `clusters/lab-kubeadm/flux/flux-system/`.
+:::
+
 ### Check yourself
 - What two objects does `flux bootstrap` create to make Flux manage itself?
 - What happened to the cluster when the repo contained invalid YAML?
@@ -171,6 +206,13 @@ Goal: Let Flux reconcile Bookinfo, the mesh policies and routes, and the Istio t
 - A Flux `Kustomization` (`kustomize.toolkit.fluxcd.io/v1`, not the same thing as a `kustomization.yaml`) applies a path from a source on an interval, with `prune` to delete removed objects and `dependsOn` to wait for other Kustomizations to be ready first.
 - Flux corrects drift when it reconciles, every `interval` (for example 10 minutes) or when you run `flux reconcile`. Argo CD's self-heal reacts to cluster changes within seconds. Both end in the same place; the timing differs.
 - `wait: true` or `healthChecks` make a Kustomization Ready only when what it applied is healthy, which is what `dependsOn` waits for.
+
+- **How to learn this:**
+  - Anchor: `dependsOn` orders Flux Kustomizations, and `Ready` is the controller's verdict on the last attempt, not a guarantee that the app works.
+  - Inspect or break: Use `flux get kustomizations`, `kubectl -n flux-system describe kustomization <name>` and `istioctl analyze`; commit a valid but wrong route to see Flux apply it faithfully.
+  - Recall: Recall the order Bookinfo, policies, routes and telemetry apply in, and why.
+  - Log: each case where Ready was True but behaviour was wrong.
+  - Next: Day 5 compares both tools on the same app and adds a Flux HelmRelease.
 
 ### Do
 1. Write `clusters/lab-kubeadm/flux/istio-config.yaml` with Kustomizations, all from the `flux-system` GitRepository:
@@ -266,6 +308,13 @@ Goal: Deploy `apps/web` to lab-kubeadm with Flux and to lab-k3s with Argo CD, ma
 - `flux suspend` and `flux resume` pause reconciliation of one object, which is how you make an emergency manual change without Flux undoing it. Argo CD's equivalent is turning off automated sync for an Application.
 - A single change to `apps/web/base` now reaches two clusters through two tools. The overlays decide what's different.
 
+- **How to learn this:**
+  - Anchor: Same repo, two reconcilers: map Application to Kustomization and `HelmRelease`, and compare how each reports drift.
+  - Inspect or break: Run `flux diff kustomization web --path <path>`, `argocd app diff web`, `flux get helmreleases -A` and `helm list -A` on each cluster.
+  - Recall: Write a three-row table of Argo CD vs Flux terms (source, apply unit, Helm unit) from memory.
+  - Log: Record where the two tools disagreed in vocabulary or behaviour and which you found easier to debug.
+  - Next: Day 6 audits both clusters for anything still managed by hand.
+
 ### Do
 1. Write `clusters/lab-kubeadm/flux/web.yaml`: a Kustomization for `./apps/web/overlays/lab-kubeadm` with `targetNamespace` left to the overlay. Merge it, and check the page through the web Gateway with `curl -H 'Host: web.lab.test' http://$(kubectl -n web get gateway -o jsonpath='{.items[0].status.addresses[0].value}')/`.
 2. Write `clusters/lab-kubeadm/flux/podinfo.yaml`: a HelmRepository for `https://stefanprodan.github.io/podinfo` and a HelmRelease in namespace `demo` with a pinned chart version and values that differ from lab-k3s (for example a different `ui.message`). Merge and check:
@@ -326,17 +375,33 @@ Goal: Check that nothing on either cluster is managed by hand any more except wh
 - Drift you don't know about is the enemy of a rebuild. Listing what each tool manages, and comparing it with what's in the cluster, shows anything left over from earlier phases.
 - Phase 7 gate: "Both clusters come back from the repo with one documented procedure, and a `git revert` rolls back a bad change." Week 30 does it for real; this weekend makes sure it can work.
 
+- **How to learn this:**
+  - Anchor: Drift you do not know about breaks a rebuild. An inventory of unmanaged objects is the proof the repo is complete.
+  - Inspect or break: Run the unmanaged-object queries on both clusters; create a stray object and confirm the query finds it.
+  - Recall: State, without notes, the ownership of each cluster's namespaces.
+  - Log: every unmanaged object and the decision (adopt, delete, accept).
+  - Next: Week 29 closes the remaining gap, secrets, and adds checks before merge.
+
 ### Do
 1. On lab-k3s, list namespaces and workloads not managed by Argo CD: `kubectl get deploy,sts,ds,vm -A -o json | jq -r '.items[] | select(.metadata.labels["app.kubernetes.io/instance"] == null and .metadata.annotations["argocd.argoproj.io/tracking-id"] == null) | "\(.metadata.namespace)/\(.kind)/\(.metadata.name)"'`. Classify each: system (K3s, Argo CD itself), to bring under GitOps, or to delete.
 2. On lab-kubeadm, do the same with Flux's labels (`kustomize.toolkit.fluxcd.io/name`, `helm.toolkit.fluxcd.io/name`).
 3. Bring the remaining app objects under one of the tools or delete them, and update `notes/ownership.md`.
 4. Draft the full rebuild procedure for both clusters in `notes/rebuild.md`: cluster build scripts, GitOps install, secrets (still manual until next week), then the root Application or bootstrap.
-5. Commit, push, open a pull request and merge:
+5. Break it on purpose: create a stray object with `kubectl --context lab-kubeadm -n web create configmap stray --from-literal=a=b`, rerun the Flux label query from step 2 and confirm the stray ConfigMap shows up as unmanaged. Delete it again.
+6. Commit, push, open a pull request and merge:
    ```bash
    git add . && git commit -m "notes: week 28 everything under gitops" && git push -u origin phase-07/week-28-gitops-all
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
+
+:::details Stuck? Reference classification
+| Object | Class | Action |
+|---|---|---|
+| `kube-system`, `argocd`, `flux-system` workloads | system | leave |
+| a Deployment with no tracking label in an app namespace | to adopt | move its manifest into the overlay |
+| leftover test objects from earlier phases | delete | `kubectl delete` and note it |
+:::
 
 ### Check yourself
 - Which objects on each cluster are still managed by hand, and is each one in your ownership notes?

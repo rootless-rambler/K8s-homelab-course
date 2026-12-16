@@ -44,6 +44,22 @@ Docs: tg tgroot tgdep tgrun
 Terraform builds what has to exist before a cluster can run anything: networks, VMs, the cluster itself and a bootstrap (Argo CD and its first Application). From then on GitOps owns the apps. If one object is managed by both tools, they fight over it.
 Docs: boot tfhelmrel
 
+| Layer | Owner | How it changes |
+|---|---|---|
+| libvirt network, base image, VMs, cloud-init | Terraform and Terragrunt units | edit `iac/`, then `terragrunt run --all -- apply` |
+| K3s install and kubeconfig | cloud-init from the `vms` unit | change the module, rebuild the VMs |
+| Argo CD install and its first Application | Terraform (`addons` unit) | change chart versions or inputs in `iac/` |
+| Apps and their configuration | Argo CD (or Flux), from git | pull request to `main` |
+| Terraform state and locks | Secrets and Leases on lab-k3s | written by every run |
+
+Bootstrap order for `lab-iac`, from a bare host to GitOps reconciling apps: prepare the host (libvirt group, `default` pool, SSH key, `lab-k3s` for state); apply `network`; apply `vms` and wait for K3s and the kubeconfig; apply `addons` to install Argo CD and its first Application; from then on Argo CD syncs apps from git and Terraform leaves them alone. To rebuild, destroy and apply again; to change an app, change git.
+
+### How to learn this phase
+- **Mental model:** Terraform owns things with a lifecycle (create, rarely change, destroy); GitOps owns things that change daily. Ask "who owns this object?" for everything you create.
+- **Inspect:** `terraform plan`, `terraform state list`, `terragrunt render`, `terragrunt list --dag --tree`.
+- **Recall:** write the plan, apply, refactor and handoff loop from memory each week.
+- **Log:** every unexpected plan, with its cause, in `notes/mistakes.md`.
+
 ## Commands: Commands and code
 
 ```bash Install on Rocky Linux and the core loop
