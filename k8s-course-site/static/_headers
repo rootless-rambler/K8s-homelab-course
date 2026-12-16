@@ -1,0 +1,8 @@
+# Cloudflare Pages response headers. build.py --out fills in SCRIPT_HASHES
+# with the sha256 of each inline <script>, so only the page's own scripts run.
+/*
+  Content-Security-Policy: default-src 'none'; script-src {{SCRIPT_HASHES}}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Cache-Control: public, max-age=0, must-revalidate
