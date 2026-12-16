@@ -8,17 +8,21 @@ deterministic for the same inputs.
 
     python3 build.py            build, fail on missing weeks or bad links
     python3 build.py --check    build to memory only and report problems
+    python3 build.py --out dist write index.html plus static/ into dist/,
+                                for Cloudflare Pages or any static host
 """
 import html
 import json
 import pathlib
 import re
+import shutil
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
 CONTENT = ROOT / 'content'
 SRC = ROOT / 'src'
 OUT = ROOT / 'index.html'
+STATIC = ROOT / 'static'
 TOTAL_WEEKS = 34
 TOTAL_PHASES = 8
 PROBLEMS = []
@@ -703,13 +707,30 @@ def build():
     return out, weeks
 
 
+def out_path():
+    """index.html next to this script, or inside the folder given by --out DIR."""
+    if '--out' not in sys.argv:
+        return OUT
+    i = sys.argv.index('--out')
+    if i + 1 >= len(sys.argv):
+        sys.exit('build.py: --out needs a folder name')
+    return pathlib.Path(sys.argv[i + 1]).resolve() / 'index.html'
+
+
 def main():
     out, weeks = build()
     check_only = '--check' in sys.argv
+    target = out_path()
     if not check_only:
-        OUT.write_text(out, encoding='utf-8')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(out, encoding='utf-8')
+        if target != OUT and STATIC.is_dir():
+            # Host config such as Cloudflare Pages' _headers goes beside the page.
+            for f in sorted(STATIC.iterdir()):
+                if f.is_file():
+                    shutil.copyfile(f, target.parent / f.name)
     days = sum(len(w['days']) for w in weeks.values())
-    print(f'{"checked" if check_only else "wrote " + str(OUT.relative_to(ROOT))}: '
+    print(f'{"checked" if check_only else "wrote " + str(target)}: '
           f'{len(weeks)} weeks, {days} days, {len(out) // 1024} KiB')
     for p in PROBLEMS:
         print('problem:', p, file=sys.stderr)
