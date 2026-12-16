@@ -31,6 +31,7 @@ Goal: Decide which tool owns which folder, and give the shared web app an overla
   - Recall: List which tool owns each top-level folder under `clusters/`, without looking at `notes/ownership.md`.
   - Log: any folder that two tools could both apply, and any overlay error you hit.
   - Next: Day 2 puts the first non-trivial workloads (KubeVirt and VMs) under Argo CD.
+- **Tutorial (optional):** [Ways of structuring your repositories](https://fluxcd.io/flux/guides/repository-structure/). Go to: "Monorepo" and "Repo per environment". Why: it compares layouts you did not build, so you can judge your `clusters/` and `apps/` split against the alternatives. About 10 min.
 
 ### Do
 1. Start the branch and list every top-level folder under `apps/` and `clusters/`:
@@ -81,6 +82,7 @@ Goal: Let Argo CD install KubeVirt, CDI and the snapshot class, and manage your 
   - Recall: Explain from memory why KubeVirt and CDI must sync before any `VirtualMachine`.
   - Log: Record each OutOfSync that would not go away and which field was the cause.
   - Next: Day 3 starts the same journey with Flux on lab-kubeadm.
+- **Tutorial (optional):** [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/). Go to: "Skip Dry Run for new custom resources types". Why: it documents the sync option the day's lab uses for KubeVirt custom resources, including when it is and is not safe. About 10 min.
 
 ### Do
 1. Write three Applications in `clusters/lab-k3s/argocd/apps/`: `kubevirt` (path `clusters/lab-k3s/kubevirt`, wave `-3`, with a `kustomization.yaml` listing the operator and the resource), `cdi` (path `clusters/lab-k3s/cdi`, wave `-2`, with its own `kustomization.yaml`), and `vms` (path `apps/vms`, wave `0`). Add `SkipDryRunOnMissingResource=true` and `ServerSideApply=true` to `kubevirt` and `cdi`, because their CRDs are large.
@@ -159,6 +161,7 @@ Goal: Install Flux on lab-kubeadm with `flux bootstrap`, so Flux manages itself 
   - Recall: Name the two objects bootstrap creates for self-management, without notes.
   - Log: Note any token-permission or path error and what the message actually meant.
   - Next: Day 4 uses Flux's `dependsOn` to order Istio configuration.
+- **Tutorial (optional):** [Get Started with Flux](https://fluxcd.io/flux/get-started/). Go to: "Install Flux onto your cluster" and "Watch Flux sync the application". Why: it walks the same `flux bootstrap github` flow on a fresh repo and then adds a source and Kustomization by hand, so you see the objects bootstrap generates. About 15 min.
 
 ### Do
 1. Install the CLI and run the prerequisite check against lab-kubeadm:
@@ -314,6 +317,7 @@ Goal: Deploy `apps/web` to lab-kubeadm with Flux and to lab-k3s with Argo CD, ma
   - Recall: Write a three-row table of Argo CD vs Flux terms (source, apply unit, Helm unit) from memory.
   - Log: Record where the two tools disagreed in vocabulary or behaviour and which you found easier to debug.
   - Next: Day 6 audits both clusters for anything still managed by hand.
+- **Tutorial (optional):** [Manage Helm Releases](https://fluxcd.io/flux/guides/helmreleases/). Go to: "Define a chart source" and "Define a Helm release". Why: it shows `HelmRepository` and `HelmRelease` variants (chart template versus chart reference) that the day's lab uses only one of. About 15 min.
 
 ### Do
 1. Write `clusters/lab-kubeadm/flux/web.yaml`: a Kustomization for `./apps/web/overlays/lab-kubeadm` with `targetNamespace` left to the overlay. Merge it, and check the page through the web Gateway with `curl -H 'Host: web.lab.test' http://$(kubectl -n web get gateway -o jsonpath='{.items[0].status.addresses[0].value}')/`.

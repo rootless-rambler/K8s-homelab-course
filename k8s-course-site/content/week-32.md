@@ -84,6 +84,7 @@ Goal: Move the state into a Secret on lab-k3s with the kubernetes backend, and p
   - Recall: Explain `terraform force-unlock` and when it is dangerous.
   - Log: lock and backend errors with their cause.
   - Next: Day 3 changes code shape without touching real infrastructure.
+- **Tutorial (optional):** [Backend Type: Kubernetes](https://developer.hashicorp.com/terraform/language/backend/kubernetes). Go to: "Example Configuration" and "Configuration Variables". Why: it lists every backend setting (such as `secret_suffix` and `namespace`) with its meaning, so you can see which ones the lab leaves at their defaults. About 10 min.
 
 ### Do
 1. Create the namespace from a committed manifest. Protect it from Argo CD pruning if you put it under your `lab-infra` Application:
@@ -170,6 +171,7 @@ Goal: Rename resources, adopt objects created outside Terraform and stop managin
   - Recall: Say which block fits rename, adopt and stop-managing, without notes.
   - Log: each plan that wanted to destroy and recreate, and the block that fixed it.
   - Next: Day 4 handles changes made outside Terraform and protection rules.
+- **Tutorial (optional):** [Import Terraform configuration](https://developer.hashicorp.com/terraform/tutorials/state/state-import). Go to: "Define import block" and "Generate configuration". Why: it practises `import` blocks and `-generate-config-out` on a local Docker container, so you can try them without touching lab-k3s. About 15 min.
 
 ### Do
 1. Rename the ConfigMap resource from `info` to `team_info` in `main.tf` and run `terraform plan` without a moved block: note the destroys. Then add the block and plan again:
@@ -248,6 +250,7 @@ Goal: Handle changes made outside Terraform on purpose, protect important object
   - Recall: Say what `sensitive = true` hides and what it does not.
   - Log: each ignored attribute with its reason.
   - Next: Day 5 packages the code as a module.
+- **Tutorial (optional):** [Manage sensitive data in your configuration](https://developer.hashicorp.com/terraform/language/state/sensitive-data). Go to: "Hide sensitive variables and outputs" and "State security best practices". Why: it contrasts `sensitive`, ephemeral values and write-only arguments, showing which of them actually keep a value out of state. About 15 min.
 
 ### Do
 1. Make drift by hand: `kubectl label ns team-web owner=alice` and `kubectl annotate ns team-web note=manual`. Run `terraform plan -refresh-only`, then a normal `terraform plan`, and compare the two outputs.
@@ -325,6 +328,7 @@ Goal: Turn the team namespace code into a reusable module with clear inputs and 
   - Recall: Write a module's file layout from memory.
   - Log: address mismatches in `moved` blocks.
   - Next: Day 6 versions the module with git tags.
+- **Tutorial (optional):** [Standard Module Structure](https://developer.hashicorp.com/terraform/language/modules/develop/structure). Go to: the file layout list near the top of the page (`main.tf`, `variables.tf`, `outputs.tf`, `README.md`). Why: it gives the conventions for file names, README and examples that the day's module follows only in part. About 10 min.
 
 ### Do
 1. Write `iac/modules/app-namespace` with inputs `name`, `labels`, `quota` (an optional object of `cpu`, `memory` and `pods`), `config` (a map of strings) and `config_name` (default `app-config`), and outputs `name` and `quota_enabled`.

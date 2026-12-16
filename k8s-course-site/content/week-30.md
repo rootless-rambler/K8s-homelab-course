@@ -208,6 +208,7 @@ Goal: Merge a change that passes every check but breaks the cluster, see it roll
   - Recall: Explain why `git revert` rather than `git reset` or `argocd app rollback`.
   - Log: Write a short post-incident note per incident in `notes/mistakes.md`.
   - Next: Day 5 reruns the rebuild with only the README to prove it stands alone.
+- **Tutorial (optional):** [How to Revert a Commit in Git?](https://www.atlassian.com/git/tutorials/undoing-changes/git-revert). Go to: "How it works" and "Resetting vs. reverting". Why: it explains with diagrams why revert is the safe rollback on a shared branch and reset is not. About 10 min.
 
 ### Do
 1. Write the bad change on a branch: in `apps/web/base`, change the container port and the Service's `targetPort` to different values, and set the image to a tag that doesn't exist. Check it passes `ci/validate.sh`.

@@ -299,6 +299,7 @@ Goal: Manage a namespace and a ConfigMap on lab-k3s with Terraform, read existin
   - Recall: Say the difference between a resource and a data source, without notes.
   - Log: each drift you caused and how the plan described it.
   - Next: Day 5 adds Helm releases, where the provider's view of the world ends.
+- **Tutorial (optional):** [Manage Kubernetes resources with Terraform](https://developer.hashicorp.com/terraform/tutorials/kubernetes/kubernetes-provider). Go to: "Configure the provider", "Schedule a deployment" and "Schedule a Service". Why: it builds a Deployment and Service from scratch with the same provider, and uses the `_v1` resource names you use, but on a throwaway kind cluster rather than lab-k3s. About 20 min.
 
 ### Do
 1. Write `iac/learn/03-lab-k3s/` with providers pinned to the current major versions and configured for lab-k3s:
