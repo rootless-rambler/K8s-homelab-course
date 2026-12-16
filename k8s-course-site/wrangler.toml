@@ -1,0 +1,6 @@
+# Cloudflare Pages project. Build with: python3 build.py --out dist
+# Git builds: set the project's root directory to k8s-course-site.
+# Manual upload: python3 build.py --out dist && npx wrangler pages deploy
+name = "k8s-homelab-course"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-16"
