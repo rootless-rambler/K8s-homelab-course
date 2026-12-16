@@ -455,7 +455,13 @@ def load_weeks():
             for need in ('### Do', '### Check yourself', 'Docs:'):
                 if need not in dbody and not (need == '### Check yourself' and '**Review.**' in dbody):
                     problem(f'{where}: day {di} has no "{need}"')
-            days.append({'id': f'wk{n}-d{di}', 'title': title, 'label': title.split(':')[0], 'body': dbody})
+            # The progress id comes from the number in the heading ("Day 0", "Day 6 (weekend)"),
+            # so inserting a day never shifts the ids of days already ticked.
+            num = re.match(r'Day (\d+)\b', title)
+            dn = int(num.group(1)) if num else di
+            if any(d['id'] == f'wk{n}-d{dn}' for d in days):
+                problem(f'{where}: two days numbered {dn}')
+            days.append({'id': f'wk{n}-d{dn}', 'title': title, 'label': title.split(':')[0], 'body': dbody})
         head, box = pre, ''
         idx = pre.find('\n### ')
         if pre.startswith('### '):

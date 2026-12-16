@@ -5,97 +5,106 @@ title: Tools and habits
 short: Tools and habits
 cluster: lab-k3s
 branch: phase-01/week-02-tools
-summary: Create the `k8s-lab` repo and commit the week 1 manifests, practise branch, merge, tag, `revert` and `bisect`, get fast with `kubectl` and a terminal editor, then install a Helm chart and turn one app into a Kustomize base and overlay.
-lede: By the end of the week your week 1 work lives in a private `k8s-lab` repo, you can generate any manifest in seconds, and you can wipe K3s and bring everything back with one `kubectl apply -k`.
+summary: Learn everyday git on the week 1 commits in your `k8s-lab` repo, practise branch, merge, tag, `revert` and `bisect`, get fast with `kubectl` and a terminal editor, then install a Helm chart and turn one app into a Kustomize base and overlay.
+lede: By the end of the week you can inspect, undo and tidy your week 1 commits in the private `k8s-lab` repo, you can generate any manifest in seconds, and you can wipe K3s and bring everything back with one `kubectl apply -k`.
 links: gbook qref compl helm kust
 ---
 Six sessions: five evenings of about 1.5 hours and a longer weekend session that ends with the phase 1 gate. Everything happens on lab-k3s and in the `k8s-lab` repo.
 
 ### This week's git habit
-- Create the repo on day 1, then work on the branch `phase-01/week-02-tools` from day 2.
+- The repo already exists from week 1 day 0. Practise everyday git on `main` on day 1, then work on the branch `phase-01/week-02-tools` from day 2.
 - Commit at the end of every session with a `feat:`, `fix:`, `drill:` or `notes:` prefix.
 - On day 6, open a pull request to yourself, merge it, and tag `phase-01-complete` once the gate passes.
 
-## Day 1: Create the k8s-lab repo
-Goal: A private repo with the course layout, secrets kept out from the first commit, and your week 1 manifests safely inside it.
+## Day 1: Everyday git
+Goal: Read, undo and tidy your own commits with the handful of git commands you will use every day, using the week 1 history in `k8s-lab` as the material.
 
 ### Learn (20 min)
-- A git repository records snapshots of a tree of files. Each commit points at its parent, so history is a chain you can walk back along, compare, and restore from.
-- `.gitignore` stops files from being staged, but it only works for files that were never committed. That is why kubeconfigs, keys and real Secret manifests go into it before the first commit.
-- gitleaks scans staged changes for anything that looks like a credential. Run as a pre-commit hook, it refuses the commit before a secret ever reaches history.
-- The layout splits work by purpose: `apps/` holds things that run, `clusters/` holds per-cluster settings, `phase-*` folders hold exercises, `drills/` holds exam practice, and `notes/` is your write-up.
+- Git keeps three places: the working tree (your files), the index or staging area (what the next commit will contain), and the commit history. `git status` shows the differences between them.
+- `git diff` compares the working tree with the index (unstaged changes). `git diff --staged` compares the index with the last commit (what you are about to commit). A file can appear in both.
+- `git log --oneline --graph` is the quick map of history, and `git show <ref>` prints one commit with its diff.
+- `git restore <file>` throws away unstaged edits for good, so use it deliberately. `git restore --staged <file>` only unstages, and keeps the edit.
+- `git commit --amend` replaces the last commit with a new one. That rewrites history, so use it only before you push. After a push, make a new commit (or `git revert`) instead.
+- `git stash` shelves uncommitted work so you can switch task, and `git stash pop` brings it back.
 - **How to learn this:**
-  - **Anchor:** A commit is a snapshot with a parent; `.gitignore` only affects files git has never tracked.
-  - **Break it:** Create a fake `kubeconfig-test` file and a fake `password=hunter2` line, try to commit them, and see which guard (ignore rule or gitleaks) stops each.
-  - **Recall:** Sketch the repo layout and say what lives in each top-level folder.
-  - **Log in `notes/mistakes.md`:** Anything that nearly got committed, and which guard caught it.
-  - **Next:** Day 2 puts branches on top of this repo.
+  - **Anchor:** Three places (working tree, staging area, history), and `diff` versus `diff --staged` shows the gaps between them.
+  - **Break it:** Amend a commit you have already pushed, try to push it, and read the rejection. Then `restore` a file you have not committed and notice the edit is gone.
+  - **Recall:** Say which command shows unstaged changes, staged changes and one old commit, and how to unstage a file, without checking.
+  - **Log in `notes/mistakes.md`:** Any edit you lost with `restore`, and any push git refused.
+  - **Next:** Day 2 builds branches, merges, tags and `revert` on top of these commands.
 
 ### Do
-1. Install git and the pre-commit framework on the Rocky host, and set your identity:
+1. Look at what you built in week 1:
    ```bash
-   sudo dnf install -y git python3-pip
-   pip install --user pre-commit
-   git config --global user.name "Your Name"
-   git config --global user.email "you@example.com"
-   git config --global init.defaultBranch main
+   cd ~/k8s-lab
+   git status
+   git log --oneline --graph --all
+   git show --stat HEAD~2
+   git show HEAD~2:phase-01-foundations/week-01/web/deployment.yaml
    ```
-2. Create the repo and the folders from the course layout:
+   Find the commit from each week 1 day and read one message per day. Note which ones follow the `feat(week-01):` style.
+2. Staged versus unstaged. Raise `replicas` in `phase-01-foundations/week-01/web/deployment.yaml`, then watch the change move through the three places:
    ```bash
-   mkdir ~/k8s-lab && cd ~/k8s-lab && git init
-   mkdir -p notes clusters/lab-k3s clusters/lab-kubeadm apps infra drills/breakfix drills/solutions \
-     phase-01-foundations/week-01 phase-01-foundations/week-02
+   git diff
+   git add phase-01-foundations/week-01/web/deployment.yaml
+   git diff                 # empty: nothing unstaged
+   git diff --staged        # the change you are about to commit
    ```
-3. Write `.gitignore` before anything else:
+   Now make a second, different edit to the same file and run `git diff` and `git diff --staged` again. One file is in both lists.
+3. Undo, carefully. Unstage the file, then discard the edits:
    ```bash
-   cat > .gitignore <<'EOF'
-   # credentials never enter history
-   kubeconfig*
-   *.kubeconfig
-   k3s.yaml
-   *.key
-   *.pem
-   *.crt
-   .env
-   secrets/
-   *-secret.yaml
-   !*-sealed-secret.yaml
-   EOF
+   git restore --staged phase-01-foundations/week-01/web/deployment.yaml
+   git diff                 # both edits, now unstaged
+   git restore phase-01-foundations/week-01/web/deployment.yaml
+   git status               # clean: both edits are gone for good
    ```
-4. Add gitleaks as a pre-commit hook. Look up the latest gitleaks release tag on its GitHub page and put it in `rev`:
+   Then bring back an old version of a file from history without moving any branch: run `git restore --source=HEAD~3 -- phase-01-foundations/week-01/web/`, read `git status` and `git diff`, and put it back with `git restore -- phase-01-foundations/week-01/web/`.
+4. Fix your last commit before pushing. Make a small note in `notes/week-01.md` and commit it with a deliberate typo in the message, then repair it:
    ```bash
-   cat > .pre-commit-config.yaml <<'EOF'
-   repos:
-     - repo: https://github.com/gitleaks/gitleaks
-       rev: v8.0.0   # replace with the current release tag
-       hooks:
-         - id: gitleaks
-   EOF
-   pre-commit install
-   pre-commit run --all-files
+   echo "- git: status, diff, restore" >> notes/week-01.md
+   git commit -am "notes: week 1 gitt notes"
+   git commit --amend -m "notes: week 1 git notes"
+   echo "- everyday git practised" >> notes/week-01.md
+   git commit -a --amend --no-edit          # fold a forgotten change into the same commit
+   git log --oneline -3
    ```
-5. Copy your week 1 manifests into `phase-01-foundations/week-01/`, one folder per app. Leave out any file with a real password in it.
-6. Write a short `README.md` (what the repo is, the two clusters, how to rebuild) and a first `notes/week-01.md` with what you learned and what broke. Start `notes/mistakes.md` too.
-7. Make the first commit, create a private repo on GitHub (or your git host) called `k8s-lab`, and push:
+5. Park work with stash. Start an edit, shelve it, check the tree is clean, and bring it back:
    ```bash
-   git add -A
-   git status            # read it: nothing secret should be listed
-   git commit -m "feat: repo skeleton and week 1 manifests"
-   git remote add origin git@github.com:you/k8s-lab.git
-   git push -u origin main
+   echo "# half-done idea" >> notes/week-01.md
+   git stash push -m "half-done idea"
+   git status               # clean again
+   git stash list
+   git stash pop
+   git restore notes/week-01.md
    ```
-8. Break it on purpose: create `test-secret.env` containing a fake AWS-style key such as `AKIAIOSFODNN7EXAMPLE` plus a 40-character secret, force-add it with `git add -f`, and try to commit. gitleaks should block the commit. Remove the file afterwards.
+6. Push, and break it on purpose. Push your note commit, then amend it and try to push again:
+   ```bash
+   git push
+   git commit --amend -m "notes: week 1 git notes, rewritten"
+   git push
+   ```
+   The second push is rejected, because you rewrote a commit that the remote already has. Recover using the solution below, without force-pushing.
+7. Finish with a real commit: add one more line to `notes/week-01.md`, then:
+   ```bash
+   git add notes && git commit -m "notes: everyday git practice" && git push
+   ```
 
-:::note
-If gitleaks does not catch your fake key, try a fake private key block (`-----BEGIN OPENSSH PRIVATE KEY-----` followed by base64 text). Different rules match different patterns, which is why the hook is a safety net, not a licence to be careless.
+:::details Stuck? Reference solution for step 6
+The remote has the original commit and your local branch now has a different one with the same parent, so the histories have diverged and git refuses a plain push. Do not use `--force` on `main`. Because the amend only changed the message, nothing is lost by throwing the amended commit away and going back to what the remote has:
+```bash
+git status                       # "have diverged"
+git reset --hard origin/main     # discards the amended commit; safe here because the original is on the remote
+git log --oneline -3
+```
+If the amend had also changed file contents, run `git reflog`, find the amended commit, and use `git cherry-pick <sha>` to bring its changes back as a new commit before you reset. Force-pushing (`--force-with-lease`) is only for your own short-lived branch that nobody else uses.
 :::
 
 ### Check yourself
-- Why must `.gitignore` exist before the first commit rather than after you notice a mistake?
-- If a kubeconfig was pushed last week and deleted today, is the credential safe? What do you do?
-- Which folder would a timed CKA task go in, and which folder would a Deployment you keep running go in?
+- You edited a file, ran `git add`, then edited it again. What do `git diff` and `git diff --staged` each show?
+- What is the difference between `git restore file` and `git restore --staged file`, and which one can lose work?
+- Why is `git commit --amend` fine before a push but a problem after it?
 
-Docs: grec gignore gleaks precommit gbook
+Docs: grec gstash gbook
 
 ## Day 2: Branch, merge, tag, revert
 Goal: Use the git operations you'll rely on every week, on real manifests, until they are muscle memory.

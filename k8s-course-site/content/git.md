@@ -71,8 +71,8 @@ Docs: gleaks precommit
 - Never leave `main` in a state you couldn't rebuild a cluster from.
 
 ### Commits
-- Commit at the end of every session, even if it's small.
-- Prefix messages so history is searchable: `feat:` something new, `fix:` a repair, `drill:` exam practice, `notes:` write-ups.
+- Create the repo on week 1 day 0, before any manifest exists, and commit at the end of every session, even if it's small.
+- Prefix messages so history is searchable: `feat:` something new, `fix:` a repair, `drill:` exam practice, `notes:` write-ups. A scope is fine too, as in `feat(week-01): nginx deployment and service`.
 - Commit your failures too. Keep a running `notes/mistakes.md` of what broke and why.
 
 ### Keep secrets out
@@ -81,7 +81,7 @@ Docs: gleaks precommit
 - Real secrets come back in phase 7, encrypted with SOPS or Sealed Secrets.
 
 ## Checklist: Skills to practise
-- git-create: Create k8s-lab with the layout, .gitignore and gitleaks
+- git-create: Create k8s-lab with the layout, .gitignore and gitleaks (week 1 day 0)
 - git-branch: Branch, PR to yourself, merge and tag a week
 - git-revert: Undo a pushed commit with git revert
 - git-reset: Throw away local commits with git reset
@@ -101,8 +101,12 @@ kubeconfig*
 k3s.yaml
 *.key
 *.pem
+*.crt
 .env
 secrets/
+*-secret.yaml
+!*-sealed-secret.yaml
+*.tfstate
 EOF
 
 # .pre-commit-config.yaml  (then: pip install pre-commit && pre-commit install)
