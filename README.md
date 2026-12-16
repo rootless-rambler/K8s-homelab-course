@@ -45,6 +45,9 @@ k8s-course-site/
     style.css         styles, light and dark themes
     app.js            routing, progress, timer, quizzes, diagrams
     git-art.svg       git branch diagram
+  static/
+    _headers          Cloudflare Pages response headers (CSP filled in by build.py)
+  wrangler.toml       Cloudflare Pages project settings
 ```
 
 ## Editing
@@ -55,6 +58,7 @@ Edit the Markdown in `k8s-course-site/content/` (or the files in `src/`), then r
 cd k8s-course-site
 python3 build.py            # write index.html; fails on missing weeks or unknown link keys
 python3 build.py --check    # build in memory only and report problems
+python3 build.py --out dist # build into dist/ with static/ files, for a static host
 ```
 
 The build is deterministic: the same inputs give a byte-identical `index.html`.
@@ -92,7 +96,30 @@ Keep existing ids stable when editing, or ticked progress is lost.
 
 ## Publishing
 
-`index.html` loads nothing remote except Google Fonts. It works from `file://`, on GitHub Pages, or as a hosted artifact.
+`index.html` loads nothing remote except Google Fonts. It works from `file://`, on any static host, or as a hosted artifact.
+
+### Cloudflare Pages
+
+Connect the repo under **Workers & Pages → Create → Pages → Connect to Git**, then use these build settings:
+
+| Setting | Value |
+|---|---|
+| Framework preset | None |
+| Root directory | `k8s-course-site` |
+| Build command | `python3 build.py --out dist` |
+| Build output directory | `dist` |
+
+The build needs only the Python 3 that comes with the Pages build image; there is nothing to install. Every push to `main` deploys to production, and other branches get preview URLs.
+
+`static/_headers` becomes the site's response headers, including a Content-Security-Policy. The build fills in the sha256 hash of each inline script, so only the page's own scripts run. If you add an outside resource, add its host to the policy there.
+
+To upload by hand instead of connecting git:
+
+```bash
+cd k8s-course-site
+python3 build.py --out dist
+npx wrangler pages deploy
+```
 
 ## Caveats
 
