@@ -4,9 +4,9 @@ phase: 1
 title: K3s basics, day by day
 short: K3s basics
 cluster: lab-k3s
-summary: Follow the separate K3s week 1 lesson plan: install K3s, then work through pods, Deployments, Services, Ingress, config, probes, storage and a small app with a database.
+summary: Install K3s on Rocky Linux 10, then work through pods, Deployments, Services, Ingress, config, probes, storage and a small app with a database.
 lede: By day 7 you'll have a single-node K3s cluster on Rocky Linux 10 running a small web app with a database, all defined in a git repo you can rebuild from scratch in minutes.
-links: w1doc labdoc k3s kdocs
+links: labdoc k3s kdocs
 ---
 About 1.5 hours an evening. Assumes you know Linux and Podman, and that K3s goes straight onto the Rocky server as one node. Each day: learn, do, then check yourself.
 
@@ -22,6 +22,12 @@ Goal: A working single-node cluster, and a clear picture of what is running insi
 ### Learn (20 min)
 - The control plane (API server, scheduler, controller manager, datastore) decides what should run. The node components (kubelet, container runtime, kube-proxy) run it.
 - K3s bundles all of this into one binary and one systemd service, and uses containerd rather than Podman. Your rootless Podman setup stays separate and untouched.
+- **How to learn this:**
+  - **Anchor:** The control plane decides what should run; the node components run it. K3s packs both into one binary and one systemd service.
+  - **Break it:** Run `sudo systemctl stop k3s`, watch `kubectl get nodes` fail, start it again and time the recovery. Read `sudo journalctl -u k3s -n 50` as you do.
+  - **Recall:** With no notes, name the six components and say which side of the line each sits on.
+  - **Log in `notes/mistakes.md`:** Any firewall or SELinux step you missed, and the symptom it caused.
+  - **Next:** Day 2 runs your first workload on this cluster, so know where the logs are before you break things.
 
 ### Do
 1. Open the firewall ports K3s needs. If you keep firewalld on, allow the API server and trust the pod and service networks:
@@ -66,6 +72,12 @@ Goal: Run a pod, inspect it, break it, and read the error. This is the debugging
 - A pod is one or more containers sharing a network namespace and storage. If you've used `podman pod`, the idea is the same.
 - Labels and selectors: how Kubernetes groups and finds objects.
 - Namespaces: a way to partition one cluster.
+- **How to learn this:**
+  - **Anchor:** A pod is the smallest runnable unit, and the `Events` block in `kubectl describe` is your first debugging tool.
+  - **Break it:** Besides the bad image, give a pod a label, then delete the label with `kubectl label pod web app-` and see what still finds it.
+  - **Recall:** Write `kubectl run ... --dry-run=client -o yaml` and name five fields of a pod spec without looking.
+  - **Log in `notes/mistakes.md`:** The exact error text (`ImagePullBackOff`, `ErrImagePull`) and the event line that explained it.
+  - **Next:** A deleted bare pod stays gone, which is the problem Day 3's Deployment solves.
 
 ### Do
 1. Run a pod the quick way, then inspect it:
@@ -104,6 +116,12 @@ Goal: Understand that you declare what you want and Kubernetes keeps reality mat
 - Deployment, ReplicaSet and Pod: a Deployment manages ReplicaSets, and a ReplicaSet manages pods.
 - Declarative vs imperative: you describe the desired state, and controllers reconcile towards it.
 - Rolling updates and rollbacks.
+- **How to learn this:**
+  - **Anchor:** Deployment owns ReplicaSet owns pods, and controllers reconcile reality towards the spec ([rolling update](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment)).
+  - **Break it:** Roll out a bad tag and watch old pods keep serving. Then edit the selector so it no longer matches the template labels and read the rejection.
+  - **Recall:** Draw the Deployment, ReplicaSet and pod chain, including how the pod names are built, then check against `kubectl get deploy,rs,pods`.
+  - **Log in `notes/mistakes.md`:** Whether you reached for `scale` or edited the YAML, and what happened to the file and the cluster when they disagreed.
+  - **Next:** Pod IPs change on every replacement, so Day 4 puts a stable Service in front of them.
 
 ### Do
 1. Write `deployment.yaml` by hand for nginx with 3 replicas, labels `app: web`, and a matching selector. Apply it.
@@ -152,6 +170,12 @@ Goal: Reach your app from inside the cluster by name, and from your network thro
 - Service types: ClusterIP (internal), NodePort (a port on the host), LoadBalancer (K3s handles this with its built-in ServiceLB).
 - Ingress: HTTP routing by hostname and path. K3s ships Traefik as the ingress controller.
 - Cluster DNS: services resolve as `name.namespace.svc.cluster.local`.
+- **How to learn this:**
+  - **Anchor:** A Service is a label selector that becomes a list of endpoints; an Ingress is routing rules that Traefik reads and turns into proxy config.
+  - **Break it:** Beyond the selector break in step 7, set `targetPort` to the wrong number and compare the symptom (connection refused or 502) with the empty-endpoints 503.
+  - **Recall:** On paper, trace a browser request to a pod hop by hop (DNS, node port, Traefik, Service, pod) with no notes.
+  - **Log in `notes/mistakes.md`:** Each symptom with the hop it pointed at, for example "503, empty endpoints, selector typo".
+  - **Next:** Day 5 adds probes, and a failing readiness probe removes a pod from exactly the endpoints list you inspected today.
 
 ### Do
 1. Write a ClusterIP Service for your Day 3 Deployment. Check that `kubectl get endpoints web` lists the pod IPs.
@@ -215,6 +239,12 @@ Goal: Make an app configurable and self-healing, and see how Kubernetes enforces
 - Both can be injected as environment variables or mounted as files.
 - Requests are what the scheduler reserves. Limits are the cap the kernel enforces.
 - Liveness probes restart a stuck container. Readiness probes keep traffic away until it's ready.
+- **How to learn this:**
+  - **Anchor:** Requests are for the scheduler, limits are for the kernel, readiness controls traffic and liveness controls restarts.
+  - **Break it:** Trigger one `OOMKilled`, one `Pending` from an oversized request, and one restart loop from a bad liveness path. Read `Last State` and the events for each.
+  - **Recall:** Say out loud which probe removes a pod from a Service and which restarts it, then which of env vars and mounted files update live.
+  - **Log in `notes/mistakes.md`:** Each failure's status word and the one field that caused it.
+  - **Next:** Day 6 moves to data that must survive all these restarts.
 
 ### Do
 1. Put a custom `index.html` in a ConfigMap and mount it into your nginx pods at `/usr/share/nginx/html`. Edit the ConfigMap, then see how long the change takes to appear.
@@ -270,6 +300,12 @@ Goal: Run a stateful app and prove its data survives the pod being destroyed.
 - PersistentVolumeClaim (PVC): a request for storage. PersistentVolume (PV): the storage that satisfies it. StorageClass: how storage is provisioned.
 - K3s includes the local-path provisioner as the default StorageClass, which creates directories on the node's disk. It's simple and fine for a lab, but it isn't replicated.
 - A reclaim policy of `Delete` means deleting the PVC deletes the data.
+- **How to learn this:**
+  - **Anchor:** Container storage is disposable; a PersistentVolumeClaim ties data to a claim, not to a pod.
+  - **Break it:** Delete the pod and check the row survives; then delete the Deployment and PVC and look in `/var/lib/rancher/k3s/storage/` to see the data go.
+  - **Recall:** Write a PVC and the volume mount for a database from memory, then name the access mode and reclaim policy you got.
+  - **Log in `notes/mistakes.md`:** Anything that stayed `Pending` and the reason local-path gave.
+  - **Next:** Day 7 combines every object from this week into one app you can rebuild from git.
 
 ### Do
 1. Run `kubectl get storageclass` and note the default.
@@ -331,6 +367,16 @@ Docs: pv sc k3sst sts
 ## Day 7: Mini project, rebuild and review
 Goal: Combine everything into one small app, then prove you can destroy the cluster and rebuild it from git. Allow about 2 hours.
 
+### Learn (15 min)
+- This project is the proof that you can build, break and rebuild with nothing but the repo.
+- Every object you have met this week appears again here, so each one you cannot explain is the next thing to revise.
+- **How to learn this:**
+  - **Anchor:** The week's objects are one chain: Deployment, Service, Ingress, config, storage. Each one exists because the previous one has a gap.
+  - **Break it:** Delete the app pod, then the database pod, and watch the recovery. Wipe K3s and rebuild from the repo, noting every manual fix you needed.
+  - **Recall:** Without notes, explain what happens between `kubectl apply -f deployment.yaml` and a container starting.
+  - **Log in `notes/mistakes.md`:** Every step the rebuild needed that was not in git; each is a gap in the repo.
+  - **Next:** Week 2 puts this work into a proper git repo, so the rebuild becomes one command.
+
 ### Do
 1. Pick a small app with a database. Good options are a wiki, a link shortener, or a simple note-taking app that publishes a container image.
 2. Deploy it using what you've learned: a Deployment, a database with a PVC, a Secret for credentials, a ConfigMap for settings, a Service, an Ingress with a hostname, and probes and resource limits on every container.
@@ -347,7 +393,7 @@ Goal: Combine everything into one small app, then prove you can destroy the clus
 4. Keep any real Secret out of git. Create it by hand or with a script that isn't committed.
 5. Tear down the cluster, reinstall K3s, and redeploy from the repo. Time how long it takes.
    ```bash
-   /usr/local/bin/k3s-uninstall.sh
+   sudo /usr/local/bin/k3s-uninstall.sh
    curl -sfL https://get.k3s.io | sudo sh -
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config
    ./create-secrets.sh          # not committed

@@ -24,6 +24,12 @@ Goal: A private repo with the course layout, secrets kept out from the first com
 - `.gitignore` stops files from being staged, but it only works for files that were never committed. That is why kubeconfigs, keys and real Secret manifests go into it before the first commit.
 - gitleaks scans staged changes for anything that looks like a credential. Run as a pre-commit hook, it refuses the commit before a secret ever reaches history.
 - The layout splits work by purpose: `apps/` holds things that run, `clusters/` holds per-cluster settings, `phase-*` folders hold exercises, `drills/` holds exam practice, and `notes/` is your write-up.
+- **How to learn this:**
+  - **Anchor:** A commit is a snapshot with a parent; `.gitignore` only affects files git has never tracked.
+  - **Break it:** Create a fake `kubeconfig-test` file and a fake `password=hunter2` line, try to commit them, and see which guard (ignore rule or gitleaks) stops each.
+  - **Recall:** Sketch the repo layout and say what lives in each top-level folder.
+  - **Log in `notes/mistakes.md`:** Anything that nearly got committed, and which guard caught it.
+  - **Next:** Day 2 puts branches on top of this repo.
 
 ### Do
 1. Install git and the pre-commit framework on the Rocky host, and set your identity:
@@ -37,7 +43,7 @@ Goal: A private repo with the course layout, secrets kept out from the first com
 2. Create the repo and the folders from the course layout:
    ```bash
    mkdir ~/k8s-lab && cd ~/k8s-lab && git init
-   mkdir -p notes clusters/lab-k3s clusters/lab-kubeadm apps infra drills \
+   mkdir -p notes clusters/lab-k3s clusters/lab-kubeadm apps infra drills/breakfix drills/solutions \
      phase-01-foundations/week-01 phase-01-foundations/week-02
    ```
 3. Write `.gitignore` before anything else:
@@ -99,6 +105,12 @@ Goal: Use the git operations you'll rely on every week, on real manifests, until
 - A merge joins two lines of history. If `main` hasn't moved, git fast-forwards; otherwise it makes a merge commit with two parents. A pull request is the same merge, done through your git host so there is a written record.
 - An annotated tag (`git tag -a`) is a permanent named pointer with a message. You'll tag every phase gate so you can always rebuild what passed.
 - `git revert <sha>` creates a new commit that undoes an old one. History stays intact, which is why it is the safe way to undo anything already pushed.
+- **How to learn this:**
+  - **Anchor:** A branch is a movable pointer, a merge joins histories, and `revert` adds a new commit instead of rewriting.
+  - **Break it:** Change the same line on two branches and resolve the conflict. Revert a commit you have already pushed and read the new log.
+  - **Recall:** List the commands for branch, commit, push, pull request, merge and tag without checking.
+  - **Log in `notes/mistakes.md`:** Any lost work, detached HEAD or confusing merge, plus how you got out.
+  - **Next:** Day 3 uses a trail of small commits like these to bisect a break.
 
 ### Do
 1. Start the week's branch:
@@ -157,6 +169,12 @@ Goal: Use `git bisect` to find which of many commits broke a deployment, by hand
 - `git bisect` is a binary search through history. You mark one commit good and one bad; git checks out the midpoint and you test it. Each answer halves the range, so 64 commits take about 6 tests.
 - `git bisect run <script>` automates it. The script's exit code is the verdict: 0 means good, 1 to 127 (except 125) means bad, and 125 means "can't test this one, skip it".
 - Small commits make bisect precise. One giant commit tells you only that "something in here" broke it.
+- **How to learn this:**
+  - **Anchor:** Bisect is a binary search over commits, and the check script's exit code is the verdict.
+  - **Break it:** Make the script return 125 on a commit you cannot test, and see bisect skip it. Put the bad change in the middle of a long history.
+  - **Recall:** State how many tests 100 commits need (about 7) and what exit codes 0, 1 and 125 mean.
+  - **Log in `notes/mistakes.md`:** The commit bisect found and whether it was the one you expected.
+  - **Next:** Day 4 is about speed with `kubectl`, which makes the check scripts quicker to write.
 
 ### Do
 1. Make a scratch branch with a run of small commits, one of which quietly breaks the readiness probe:
@@ -210,6 +228,12 @@ Goal: Generate any common manifest in seconds, find any field's documentation fr
 - `kubectl explain` reads the API schema from your cluster, so it is always correct for your version. `--recursive` shows the whole tree of a field.
 - Output formats: `-o wide` adds columns, `-o yaml` shows everything, `-o jsonpath` and `-o custom-columns` extract fields, and `--sort-by` orders by any field path.
 - Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `sa`, `ing`, `netpol`. `kubectl api-resources` lists them all.
+- **How to learn this:**
+  - **Anchor:** `--dry-run=client -o yaml` turns any imperative command into a generator, and `explain` plus `jsonpath` find any field.
+  - **Break it:** Run `kubectl explain` on a wrong path and `-o jsonpath` with a bad index, and read the errors until you can predict them.
+  - **Recall:** Generate a Deployment, Service and ConfigMap manifest in under two minutes with no docs open.
+  - **Log in `notes/mistakes.md`:** The command you had to look up most, with the correct form.
+  - **Next:** Day 5 makes you quick at editing the YAML you have just generated.
 
 ### Do
 1. Put the speed setup in your shell for good:
@@ -279,6 +303,12 @@ Goal: Edit YAML quickly in vim without breaking indentation, then install, upgra
 - `kubectl edit` opens the live object in `$KUBE_EDITOR` or `$EDITOR`. If your edit is invalid, kubectl refuses it and saves a copy in `/tmp` so you don't lose the work.
 - Helm packages a set of templated manifests as a chart. `helm install` renders the templates with your values and applies them as a release; each upgrade becomes a numbered revision you can roll back to.
 - `helm template` renders without installing, which is the best way to see what a chart will actually create.
+- **How to learn this:**
+  - **Anchor:** YAML indentation is structure, and a Helm release is a rendered chart plus a numbered revision.
+  - **Break it:** Put a tab into a manifest and read the parse error. Upgrade with a bad value, then `helm rollback` and check `helm history`.
+  - **Recall:** List the Helm commands for install, upgrade, rollback, list, template and uninstall from memory.
+  - **Log in `notes/mistakes.md`:** Each editing slip (indent, tab, wrong key) and the error it produced.
+  - **Next:** Day 6 shows Kustomize, which reaches the same goal without templates.
 
 ### Do
 1. Set up vim for YAML:
@@ -334,6 +364,12 @@ Goal: Restructure your web app into a Kustomize base and overlay, wipe K3s, and 
 - A base holds the shared manifests. An overlay points at the base and adds only what differs for one cluster. Later you'll have `overlays/lab-k3s` and `overlays/lab-kubeadm` for the same app.
 - `configMapGenerator` builds a ConfigMap from files or literals and appends a hash of the content to its name. When the content changes, the name changes, so the Deployment rolls automatically.
 - `kubectl kustomize dir` prints the result and `kubectl apply -k dir` applies it. Always preview before you apply.
+- **How to learn this:**
+  - **Anchor:** A base is plain YAML shared by all clusters; an overlay patches only what differs; generators add a content hash to names.
+  - **Break it:** Change the `configMapGenerator` input and watch the name hash change and the pods roll. Preview with `kubectl kustomize` before every apply.
+  - **Recall:** Write a `kustomization.yaml` with a namespace, an image change and one patch from memory.
+  - **Log in `notes/mistakes.md`:** Every manual fix the rebuild needed; each is a gap to close before the gate.
+  - **Next:** Phase 2 starts with Deployments in depth, using the repo habit you have just built.
 
 ### Do
 1. Create the structure for the web app and move its manifests into the base:

@@ -24,6 +24,12 @@ Goal: A repeatable drill setup (context, namespace reset, timer, task files) and
 - The exam is a list of independent tasks, each on a named cluster and often a named namespace. Getting the context or namespace wrong scores zero however good the work is.
 - A drill file needs four parts: the task text, the time budget, how to check it, and your solution. Keep the solution in a separate file so you can't glance at it.
 - Imperative commands plus `$do` are the fast path for anything with a generator. Know the ones without a generator (PV, PVC, NetworkPolicy, StorageClass, DaemonSet, HPA with `behavior`) and where their docs examples are.
+- **How to learn this:**
+  - **Anchor:** Exam scoring depends on the right context and namespace first, then the right object; a drill kit removes that risk.
+  - **Break it:** Run a task in the wrong namespace on purpose, and see how the check misses it. Then build the reset script and use it each time.
+  - **Recall:** Recite the four parts of a drill file and the generator commands you can use.
+  - **Log in `notes/mistakes.md`:** Each task that went over budget and the reason.
+  - **Next:** Day 2 applies the kit to scheduling and resources.
 
 ### Do
 1. Start the branch, name the K3s context like an exam cluster, and create the drill folders:
@@ -32,7 +38,7 @@ Goal: A repeatable drill setup (context, namespace reset, timer, task files) and
    git switch -c phase-02/week-07-drills
    kubectl config rename-context default lab-k3s
    kubectl config get-contexts
-   mkdir -p drills/cka-core drills/solutions/cka-core
+   mkdir -p drills/cka-core drills/solutions/cka-core drills/gates
    ```
 2. Write a small reset helper that gives each task a clean namespace:
    ```bash
@@ -95,6 +101,12 @@ Goal: Five scheduling and resource tasks inside their budgets.
 ### Learn (10 min)
 - Scheduling tasks reward knowing the exact YAML path: `spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[].matchExpressions[]`. Use `kubectl explain pod.spec.affinity --recursive` if your memory slips.
 - Read every task twice for the hidden requirement: "only on", "must not", "at most one per node" each map to a different construct.
+- **How to learn this:**
+  - **Anchor:** Each phrase in a task ("only on", "must not", "at most one per node") maps to a single construct.
+  - **Break it:** Rewrite a task so it has the opposite meaning and see which construct changes.
+  - **Recall:** Write the full YAML path for a node affinity rule from memory.
+  - **Log in `notes/mistakes.md`:** The wording you misread and the construct you chose instead.
+  - **Next:** Day 3 does the same for networking.
 
 ### Do
 1. Run `export NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')`, then do tasks 6 to 10 with a reset and timer each.
@@ -166,6 +178,12 @@ Goal: Five networking tasks inside their budgets.
 ### Learn (10 min)
 - Networking tasks are verified from a throwaway pod: `k run tmp --rm -it --image=busybox:stable --restart=Never -- wget -qO- -T 2 http://svc.ns`. Keep that line in muscle memory.
 - For NetworkPolicy tasks, write the test for "allowed" and the test for "blocked" before you write the policy, so you know what done looks like.
+- **How to learn this:**
+  - **Anchor:** Verify every networking task from a throwaway pod, with the test written before the fix.
+  - **Break it:** Write the blocked-and-allowed tests first, then run them before and after your policy.
+  - **Recall:** Type the throwaway-pod test command with no notes.
+  - **Log in `notes/mistakes.md`:** Any task where the test passed but the setup was wrong, and why.
+  - **Next:** Day 4 moves to storage and the 30% troubleshooting domain.
 
 ### Do
 1. Do tasks 11 to 15 with a reset and timer each.
@@ -231,6 +249,12 @@ Goal: Five storage and troubleshooting tasks inside their budgets, including two
 ### Learn (10 min)
 - Troubleshooting is 30% of the exam. The loop is always the same: `get` to see the state, `describe` for events, `logs` (with `--previous` for a crashed container), then fix the object that's actually wrong.
 - Exit codes help: 1 is an application error, 137 is a kill (often OOM), 143 is SIGTERM. `kubectl get pod -o jsonpath='{.status.containerStatuses[0].lastState}'` shows the last one.
+- **How to learn this:**
+  - **Anchor:** Troubleshooting is one loop: `get`, `describe`, `logs --previous`, then fix the object that is actually wrong ([debug pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/)).
+  - **Break it:** Break something yourself first, then solve it as if it were someone else's, using only the loop.
+  - **Recall:** Say what exit codes 1, 137 and 143 mean.
+  - **Log in `notes/mistakes.md`:** Each fault as symptom, command that revealed it, then fix.
+  - **Next:** Day 5 reduces your slowest tasks.
 
 ### Do
 1. Do tasks 16 to 20 with a reset and timer each. For 18 to 20, run the setup line first, then start the timer.
@@ -277,6 +301,12 @@ Goal: Bring every task inside its budget, and find any docs page in under 30 sec
 ### Learn (10 min)
 - Speed comes from removing hesitation, not typing faster. For each slow task, find the specific pause (which field, which page) and fix that one thing.
 - The kubernetes.io search works best with object names and short phrases: "networkpolicy", "persistent volume", "taint", "configure liveness", "assign pods nodes".
+- **How to learn this:**
+  - **Anchor:** Speed is removing hesitation at a specific step, not typing faster.
+  - **Break it:** Redo your slowest five tasks and time each pause separately.
+  - **Recall:** Open the right docs page for any object in under 30 seconds.
+  - **Log in `notes/mistakes.md`:** The pause that cost the most time on each redo.
+  - **Next:** Day 6 is the gate, so the log is your final review list.
 
 ### Do
 1. Re-run every task you missed or finished over budget this week, in random order: `ls drills/cka-core | shuf`.
@@ -292,11 +322,17 @@ Goal: Bring every task inside its budget, and find any docs page in under 30 sec
 Docs: kdocs qref cur
 
 ## Day 6 (weekend): The phase 2 gate
-Goal: Pass a mixed set of timed tasks from all four areas using only `kubectl` and the official docs, then merge the week and tag `phase-02-complete`. Allow about 3 hours.
+Goal: Pass a mixed set of timed tasks from all five areas using only `kubectl` and the official docs, then merge the week and tag `phase-02-complete`. Allow about 3 hours.
 
 ### Learn (10 min)
 - The gate: complete a mixed set of tasks from these domains using only `kubectl` and the official docs, and finish each one inside the time you gave it.
 - Pick tasks you haven't done in exactly this form: reword them, change names and numbers, or ask someone to choose them for you.
+- **How to learn this:**
+  - **Anchor:** The gate repeats the exam conditions: mixed tasks, strict budgets, only the docs.
+  - **Break it:** Run tasks you have not seen in exactly this form, reworded with new names and numbers.
+  - **Recall:** Complete the whole set without notes and compare each time with its budget.
+  - **Log in `notes/mistakes.md`:** The tasks that fail the gate and why, as the list for phase 3.
+  - **Next:** Phase 3 starts the multi-node kubeadm lab with this foundation.
 
 ### Do
 1. Prepare a fresh cluster state so nothing from the week helps you: delete all `t*` namespaces (`kubectl get ns -o name | grep '/t[0-9]' | xargs kubectl delete`).
@@ -313,7 +349,7 @@ Goal: Pass a mixed set of timed tasks from all four areas using only `kubectl` a
    git tag -a phase-02-complete -m "Phase 2 gate: timed tasks, no notes"
    git push origin phase-02-complete
    ```
-7. Next week moves to lab-kubeadm. Check the Rocky host has room: at least 40 GB RAM and 10 CPU threads free for three VMs (more later), and confirm virtualization with `sudo virt-host-validate qemu`.
+7. Next week moves to lab-kubeadm. Check the Rocky host has room: at least 40 GB RAM and 10 CPU threads free for three VMs (more later), and confirm virtualisation with `sudo virt-host-validate qemu`.
 
 ### Check yourself
 - Which area had the most failed or slow tasks, and what's your plan for it in week 13?

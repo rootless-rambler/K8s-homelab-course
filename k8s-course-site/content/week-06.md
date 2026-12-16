@@ -25,6 +25,12 @@ Goal: Use the ephemeral volume types confidently, and know which data survives w
 - `hostPath` mounts a path from the node. It ties the pod to that node's files, is a security risk, and is mostly for system agents and static pods. kubeadm's control plane uses it for certificates and etcd data.
 - `configMap`, `secret`, `downwardAPI` and `projected` volumes present API data as files. `projected` combines several sources in one directory.
 - The persistent kind is `persistentVolumeClaim`: the pod names a claim, and storage outlives the pod entirely.
+- **How to learn this:**
+  - **Anchor:** Pod-level volumes outlive containers; only a claim outlives the pod ([volumes](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir)).
+  - **Break it:** Kill a container and then delete a pod, with an `emptyDir` and with a claim, and see which data remains.
+  - **Recall:** Make a table of volume types against what survives a container restart, a pod delete and a node loss.
+  - **Log in `notes/mistakes.md`:** Any data you lost and which volume type it was on.
+  - **Next:** Day 2 builds the persistent kind by hand.
 
 ### Do
 1. Start the branch and folder:
@@ -98,6 +104,12 @@ Goal: Create a PersistentVolume yourself, bind a claim to it, and watch the recl
 - Binding matches `storageClassName`, access modes, capacity (the PV must be at least as big) and any `selector`. To bind to a hand-made PV, set the same `storageClassName` on both, or `""` on both to opt out of dynamic provisioning.
 - PV phases: `Available`, `Bound`, `Released` (claim deleted, data still there), `Failed`. A `Released` PV is not reused automatically: its `claimRef` still points at the old claim.
 - Reclaim policies: `Retain` keeps the volume and data for an admin to deal with; `Delete` removes the backing storage with the claim. (`Recycle` is deprecated.)
+- **How to learn this:**
+  - **Anchor:** A PV is cluster storage, a PVC is a request, and binding is one to one by class, size and mode ([reclaiming](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming)).
+  - **Break it:** Delete a bound claim and watch the PV go `Released`, then clear its `claimRef` to reuse it. Mismatch the `storageClassName` and read why it stays Pending.
+  - **Recall:** Name the PV phases and the difference between `Retain` and `Delete` without looking.
+  - **Log in `notes/mistakes.md`:** Each binding failure and which of class, mode or size caused it.
+  - **Next:** Day 3 removes the hand work with a StorageClass.
 
 ### Do
 1. Create the backing directory on the host and write `pv.yaml`: a PV `manual-1g` of `1Gi`, `ReadWriteOnce`, `persistentVolumeReclaimPolicy: Retain`, `storageClassName: manual`, `hostPath` `/srv/k8s-pv/manual-1g`:
@@ -174,6 +186,12 @@ Goal: Understand dynamic provisioning, then give lab-k3s an NFS-backed StorageCl
 - `volumeBindingMode: Immediate` provisions as soon as the claim exists. `WaitForFirstConsumer` waits until a pod uses the claim, so the volume is created where the pod lands. K3s's `local-path` uses the second, which is why week 1's claim stayed Pending.
 - CSI (Container Storage Interface) is how storage drivers plug into Kubernetes. A CSI driver usually has a controller Deployment (create, delete, expand volumes) and a node DaemonSet (mount them on each node). `kubectl get csidrivers` lists what's installed.
 - NFS gives you storage that many nodes can mount at once (ReadWriteMany), which you need for shared data and later for KubeVirt live migration.
+- **How to learn this:**
+  - **Anchor:** A StorageClass makes PVs on demand, and `volumeBindingMode` decides when ([binding mode](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode)).
+  - **Break it:** Create a claim on `local-path` and on the NFS class, and compare when each binds. Make your own class the default and then restore it.
+  - **Recall:** Write a StorageClass and say what the default-class annotation does.
+  - **Log in `notes/mistakes.md`:** Each mount or provisioning error, with the driver pod's log line.
+  - **Next:** Day 4 tests what the new storage can and cannot do.
 
 ### Do
 1. Look at what K3s gives you: `kubectl get storageclass` and `kubectl get sc local-path -o yaml`. Note the provisioner, binding mode and reclaim policy.
@@ -252,6 +270,12 @@ Goal: See ReadWriteOnce and ReadWriteMany behave differently in practice, and gr
 - Which modes you can use depends on the backend. Block-style disks and `local-path` are RWO; NFS can do RWX. RWOP is only for CSI volumes, and the driver must support it.
 - To grow a claim, edit `spec.resources.requests.storage` upwards. It only works if the StorageClass has `allowVolumeExpansion: true` and the driver supports it. Claims can't shrink.
 - The claim's `status.capacity` shows the size actually provisioned; conditions such as `FileSystemResizePending` show expansion in progress.
+- **How to learn this:**
+  - **Anchor:** Access mode describes how many nodes or pods may mount a volume; it is limited by the backend ([access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)).
+  - **Break it:** Mount an RWO volume from two pods on different nodes, then on one node. Try expanding on `local-path` and on NFS, and read each result.
+  - **Recall:** Name RWO, ROX, RWX and RWOP and which backend supports each.
+  - **Log in `notes/mistakes.md`:** Which expansion attempt failed and the condition on the claim.
+  - **Next:** Day 5 gives each replica its own claim.
 
 ### Do
 1. Run a Deployment `share` with 3 replicas that all mount the `shared` RWX claim and each append their hostname to `/data/who` every 10 seconds. Check that every pod sees every other pod's lines:
@@ -311,6 +335,12 @@ Goal: Run a StatefulSet with a volume per replica and stable names, and know wha
 - Pods start in order (0, then 1, then 2) and stop in reverse, unless you set `podManagementPolicy: Parallel`. A replacement `db-1` always reattaches to `data-db-1`.
 - By default, scaling down or deleting a StatefulSet leaves its PVCs in place, so data isn't lost by accident. `persistentVolumeClaimRetentionPolicy` lets you choose `Delete` for scale-down or deletion.
 - StatefulSets fix the identity problem from week 1 day 6, but they don't replicate data. The application (PostgreSQL replication, for example) still has to do that.
+- **How to learn this:**
+  - **Anchor:** A StatefulSet gives each replica a name, DNS entry and claim of its own ([stable network ID](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-network-id), [volume claim templates](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#volume-claim-templates)).
+  - **Break it:** Delete `db-1` and see it return attached to `data-db-1`. Scale down and check the claims remain.
+  - **Recall:** Write a StatefulSet with `volumeClaimTemplates` and its headless Service, and give the DNS name of pod 0.
+  - **Log in `notes/mistakes.md`:** Any claim left behind or pod stuck waiting for an earlier one.
+  - **Next:** Day 6 times these tasks and rebuilds your week 1 database properly.
 
 ### Do
 1. Write `sts.yaml`: a headless Service `db` and a StatefulSet `db` with 3 replicas of `nginx:stable`, each with a `1Gi` `local-path` claim from a `volumeClaimTemplates` entry named `data`, mounted at `/usr/share/nginx/html`. Apply it and watch the ordered start:
@@ -387,6 +417,12 @@ Goal: Do storage tasks against the clock, then move your week 1 database onto a 
 ### Learn (10 min)
 - PV, PVC and StorageClass have no `kubectl create` shortcut. In the exam you copy the example from the "Persistent Volumes" page and trim it, so know where on that page each example sits.
 - Always verify storage tasks from inside a pod: write a file, delete the pod, and read it back.
+- **How to learn this:**
+  - **Anchor:** Storage objects have no generators, so speed is knowing which docs example to copy and trim.
+  - **Break it:** Do a task, delete the pod and read the file back from a new pod. Make a claim Pending on purpose and fix it from events alone.
+  - **Recall:** Write a PV, PVC and pod that mounts it from the docs example in under 6 minutes.
+  - **Log in `notes/mistakes.md`:** The slowest lookup in each task and the page that answered it.
+  - **Next:** Week 7 mixes every area into timed drills.
 
 ### Do
 1. Timed drills, docs only, in a fresh namespace each:
@@ -397,7 +433,7 @@ Goal: Do storage tasks against the clock, then move your week 1 database onto a 
    - A claim is Pending. Find out why and fix it (set one up yourself first with a mismatched access mode). (5 min)
 2. Put your week 1 database into the app structure as a StatefulSet: `apps/db/base` (headless Service, StatefulSet with `volumeClaimTemplates`, password from a Secret named `db-secret` that is not committed) and `apps/db/overlays/lab-k3s`. Apply it with `kubectl apply -k`, create a table, delete the pod, and check the row is still there.
 3. Make the default class change from the drill reversible: restore `local-path` as the only default and check with `kubectl get sc`.
-4. Write the drills into `drills/storage/`, add a break/fix scenario for next week (`drills/breakfix/04-released-pv.md`), and fix last week's scenario from memory.
+4. Write the tasks into `drills/storage/` and the solutions into `drills/solutions/storage/`, add a break/fix scenario for next week (`drills/breakfix/04-released-pv.md`), and fix last week's scenario from memory.
 5. Write `notes/week-06.md`, commit, push, open a pull request with what you learned, and merge it:
    ```bash
    cd ~/k8s-lab

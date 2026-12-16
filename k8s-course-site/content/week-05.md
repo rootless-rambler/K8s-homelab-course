@@ -25,6 +25,12 @@ Goal: Create every Service type, see the endpoints behind each, and know which o
 - `port` is what clients connect to, `targetPort` is the container port (a number or a named port), and `nodePort` is the port on the node.
 - A headless Service (`clusterIP: None`) has no virtual IP. DNS returns the pod IPs directly, which is what StatefulSets use for stable per-pod names. An `ExternalName` Service is just a DNS CNAME to an outside name.
 - Only Ready pods appear as endpoints, so a failing readiness probe silently removes a pod from its Service.
+- **How to learn this:**
+  - **Anchor:** A Service is a selector that becomes EndpointSlices, and kube-proxy turns those into node rules ([ClusterIP](https://kubernetes.io/docs/concepts/services-networking/service/#type-clusterip), [NodePort](https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport), [headless](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services)).
+  - **Break it:** Make each Service type, then break the selector and the readiness probe in turn and compare the endpoint lists.
+  - **Recall:** Say what `port`, `targetPort` and `nodePort` each mean, and which Service type has no virtual IP.
+  - **Log in `notes/mistakes.md`:** Every case where a Service existed but traffic failed, with the endpoint state.
+  - **Next:** Day 2 covers the names that resolve to these Services.
 
 ### Do
 1. Start the branch and a namespace with a small backend:
@@ -108,6 +114,12 @@ Goal: Know exactly which names resolve from a pod and why, debug DNS from a thro
 - CoreDNS runs as a Deployment in `kube-system` behind a Service named `kube-dns`, configured by a Corefile in a ConfigMap. Its `kubernetes` plugin answers cluster names and `forward` sends everything else to the node's resolvers.
 - K3s manages its own CoreDNS manifest and overwrites edits to it. To customise it, create a ConfigMap named `coredns-custom` in `kube-system`: keys ending `.server` add new server blocks, and keys ending `.override` add lines inside the default block.
 - A pod's `dnsPolicy` and `dnsConfig` change its resolver. `dnsPolicy: Default` uses the node's resolver and can't resolve Services at all.
+- **How to learn this:**
+  - **Anchor:** Cluster DNS is CoreDNS plus the search list in each pod's `resolv.conf` ([Services and Pods DNS](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#services)).
+  - **Break it:** From a throwaway pod, resolve short, namespaced and fully qualified names. Set `dnsPolicy: Default` and watch Services stop resolving.
+  - **Recall:** Write the full DNS name for a Service in another namespace, and explain what `ndots:5` does.
+  - **Log in `notes/mistakes.md`:** Which name form worked from which namespace, and the CoreDNS customisation you made.
+  - **Next:** Day 3 puts HTTP routing in front of these Services.
 
 ### Do
 1. Look at DNS from a pod's point of view:
@@ -164,6 +176,12 @@ Goal: Route HTTP and HTTPS by host and path through Traefik, terminate TLS, and 
 - `pathType: Prefix` matches path segments (`/api` matches `/api/v1` but not `/apiv1`); `Exact` matches one path only. `ingressClassName` picks the controller when there's more than one.
 - TLS: list hosts and a `secretName` under `spec.tls`. The Secret must be type `kubernetes.io/tls` in the same namespace as the Ingress.
 - A 404 from the controller usually means no rule matched the host or path. A 503 or 502 usually means the rule matched but the backend Service has no ready endpoints or the wrong port.
+- **How to learn this:**
+  - **Anchor:** Ingress objects do nothing without a controller; on K3s that is Traefik, and its response code tells you which layer failed ([TLS](https://kubernetes.io/docs/concepts/services-networking/ingress/#tls)).
+  - **Break it:** Provoke a 404 (wrong host) and a 503 (no ready endpoints) and note how the two look from `curl -v`. Add TLS with a self-made Secret.
+  - **Recall:** Write an Ingress with host, path, `pathType` and TLS from memory.
+  - **Log in `notes/mistakes.md`:** Each 404 and 503 with the actual cause.
+  - **Next:** Day 4 shows the newer API that splits these roles.
 
 ### Do
 1. Deploy two small apps to route to:
@@ -214,6 +232,12 @@ Goal: Install a Gateway API implementation on K3s, and route traffic with a Gate
 - A route attaches to a Gateway through `parentRefs`. The Gateway's `allowedRoutes` decides which namespaces may attach. Status conditions on both objects (`Accepted`, `Programmed`, `ResolvedRefs`) tell you whether it worked.
 - The Gateway API is part of the CKA. Istio in phase 5 uses the same `HTTPRoute` type, so this week's practice carries straight over.
 - This lab uses Envoy Gateway, because it installs cleanly with Helm next to Traefik. Its listener goes on port 8080 so it doesn't clash with Traefik's 80 and 443 on the same node.
+- **How to learn this:**
+  - **Anchor:** Gateway API separates roles: GatewayClass (platform), Gateway (operator) and HTTPRoute (app team), linked by `parentRefs`.
+  - **Break it:** Point a route at a missing Service or the wrong Gateway and read the `Accepted` and `ResolvedRefs` conditions.
+  - **Recall:** Name the three objects, who owns each, and write an HTTPRoute with a 90/10 weighted split.
+  - **Log in `notes/mistakes.md`:** Which status condition told you the problem, and its message.
+  - **Next:** Day 5 restricts who may speak to whom once routing works.
 
 ### Do
 1. Check whether Gateway API CRDs already exist, then install Envoy Gateway. Look up the current release on the Envoy Gateway site and use that version:
@@ -314,6 +338,12 @@ Goal: Deny all traffic in a namespace, open exactly one path, and prove both wit
 - In a rule, `from` lists peers. Items in the list are ORed. Inside one item, a `namespaceSelector` and a `podSelector` together are ANDed ("pods with this label in namespaces with that label"). Getting a dash wrong turns AND into OR, which is a favourite exam trap.
 - Blocking egress blocks DNS too. Every default-deny-egress needs a matching allow to `kube-dns` on UDP and TCP port 53.
 - NetworkPolicy needs a CNI or controller that enforces it. K3s ships an embedded controller (based on kube-router), so policies work out of the box.
+- **How to learn this:**
+  - **Anchor:** Policies only allow, and a pod is open until some policy selects it ([selector behaviour](https://kubernetes.io/docs/concepts/services-networking/network-policies/#behavior-of-to-and-from-selectors)).
+  - **Break it:** Apply default-deny, test with a labelled and an unlabelled pod, then add egress deny and watch DNS fail. Move one dash to turn AND into OR.
+  - **Recall:** Write default-deny plus a single allow rule, and explain the AND versus OR dash difference.
+  - **Log in `notes/mistakes.md`:** Every case where a policy blocked something you meant to allow.
+  - **Next:** Day 6 combines routing, DNS and policy into one traced request.
 
 ### Do
 1. Set up a three-tier namespace and a test pod outside it:
@@ -423,6 +453,12 @@ Goal: Follow one request from a hostname to a container through every layer, fix
 ### Learn (15 min)
 - The path of a browser request on lab-k3s: DNS on your desktop gives the node IP, ServiceLB's port on the node hands it to Traefik, Traefik matches an Ingress rule and picks an endpoint of the Service, and the packet goes to the pod IP through the CNI (Flannel on K3s).
 - When something fails, test each hop from the inside out: the pod itself (`kubectl exec ... wget localhost`), the pod IP, the Service name, then the Ingress. The first hop that fails is where the problem is.
+- **How to learn this:**
+  - **Anchor:** A request crosses DNS, node port, Traefik, Service, endpoint and pod; the first failing hop is the problem.
+  - **Break it:** Break one layer at a time (host, Ingress backend, selector, policy) and locate each from the inside out.
+  - **Recall:** Name each hop in order without notes, then fix a chain someone else broke.
+  - **Log in `notes/mistakes.md`:** The hop and the test command that exposed it, for each break.
+  - **Next:** Week 6 covers where the data lives when the pod goes away.
 
 ### Do
 1. Build a chain to break: in namespace `chain`, a Deployment `app` (agnhost on 8080, 2 replicas), a Service `app`, an Ingress for `chain.lab.test`, and a NetworkPolicy that allows ingress to `app` only from the Traefik pods in `kube-system`. Check it works with `curl -H 'Host: chain.lab.test' http://127.0.0.1/hostname`.
@@ -441,7 +477,7 @@ Goal: Follow one request from a hostname to a container through every layer, fix
    - Create a Gateway and an HTTPRoute that sends 90% to `api` and 10% to `api-next`. (8 min)
    - Deny all ingress in the namespace except to pods labelled `role=public` on port 80. (6 min)
    - From a pod, find the full DNS name of the Service `api` and the IP it resolves to. (2 min)
-5. Write the drills and your solutions into `drills/networking/`, add a break/fix scenario for next week (`drills/breakfix/03-ingress-503.md`), and fix last week's scenario from memory.
+5. Write the drills and your solutions into `drills/networking/` (tasks) and `drills/solutions/networking/` (solutions), add a break/fix scenario for next week (`drills/breakfix/03-ingress-503.md`), and fix last week's scenario from memory.
 6. Write `notes/week-05.md`, commit, push, open a pull request with what you learned, and merge it:
    ```bash
    cd ~/k8s-lab

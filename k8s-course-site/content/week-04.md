@@ -24,6 +24,12 @@ Goal: Know the scheduler's two phases, place pods with labels and `nodeSelector`
 - If no node survives filtering, the pod stays Pending and the scheduler records a `FailedScheduling` event such as `0/1 nodes are available: 1 node(s) didn't match Pod's node affinity/selector`.
 - `nodeSelector` is the simplest rule: the node must carry every listed label. Nodes come with built-in labels such as `kubernetes.io/hostname`, `kubernetes.io/os` and `kubernetes.io/arch`.
 - Setting `spec.nodeName` skips the scheduler completely. The kubelet on that node runs the pod even if it doesn't fit, which is why you almost never do it.
+- **How to learn this:**
+  - **Anchor:** The scheduler filters nodes out, then scores what remains; a Pending pod's `FailedScheduling` event names the filter that failed ([kube-scheduler](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/)).
+  - **Break it:** Give a pod a `nodeSelector` that matches nothing and read the event. Then set `nodeName` directly and see the scheduler bypassed.
+  - **Recall:** Name the two phases and four things that can filter a node out, with no notes.
+  - **Log in `notes/mistakes.md`:** Each `FailedScheduling` message and which filter produced it.
+  - **Next:** Day 2 replaces the simple selector with richer rules.
 
 ### Do
 1. Start the branch and folder, and look at your node's labels:
@@ -68,6 +74,12 @@ Goal: Express hard and soft placement rules, and see on one node exactly how req
 - Pod affinity places a pod near pods with certain labels; pod anti-affinity keeps it away from them. "Near" is defined by `topologyKey`: `kubernetes.io/hostname` means the same node, a zone label means the same zone.
 - Required anti-affinity on hostname means "at most one of these per node". On a one-node cluster, replica two and onwards stay Pending, which is a perfect way to see the rule work.
 - `topologySpreadConstraints` spread pods evenly across a topology with a `maxSkew`, and are usually a better tool than anti-affinity for "spread my replicas".
+- **How to learn this:**
+  - **Anchor:** Required rules filter, preferred rules only add score, and `topologyKey` defines what "near" means ([affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#affinity-and-anti-affinity)).
+  - **Break it:** Use required pod anti-affinity on hostname with 3 replicas on one node and watch two stay Pending. Switch it to preferred and watch them run.
+  - **Recall:** Write a node affinity block with both a required and a preferred term from memory.
+  - **Log in `notes/mistakes.md`:** The wrong nesting or operator that failed validation, with the correct path.
+  - **Next:** Day 3 adds the opposite tool: nodes that push pods away.
 
 ### Do
 1. Write `affinity.yaml`: a Deployment `front` with 3 replicas and a required node affinity rule that the node's `kubernetes.io/os` is `In` `[linux]`. Apply it; all 3 run.
@@ -145,6 +157,12 @@ Goal: Repel pods from a node with a taint, let chosen pods back in with a tolera
 - Effects: `NoSchedule` blocks new pods. `PreferNoSchedule` is a soft version. `NoExecute` also evicts running pods that don't tolerate it, optionally after `tolerationSeconds`.
 - Kubernetes taints nodes itself: `node.kubernetes.io/not-ready`, `unreachable`, `disk-pressure` and others. kubeadm taints control plane nodes with `node-role.kubernetes.io/control-plane:NoSchedule`, which is why ordinary pods never land there.
 - A toleration with `operator: Exists` and no key tolerates everything. DaemonSets for networking and logging use that so they run on every node.
+- **How to learn this:**
+  - **Anchor:** A taint repels; a toleration permits but does not attract. Pair it with a selector to reserve a node ([taints](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/#concepts)).
+  - **Break it:** Taint the node with each of the three effects and see new pods blocked, then a running pod evicted by `NoExecute`.
+  - **Recall:** Write a taint, remove it (trailing dash), and write the matching toleration without notes.
+  - **Log in `notes/mistakes.md`:** Which effect did what, and any tolerations that silently did not match.
+  - **Next:** Day 4 shows pods that ignore taints by design.
 
 ### Do
 1. Look at existing taints and the tolerations Kubernetes adds by default:
@@ -207,6 +225,12 @@ Goal: Run one pod per node with a DaemonSet, and run a pod straight from the kub
 - DaemonSets support rolling updates (`maxUnavailable`) like Deployments, but they have no `replicas`: the node count decides.
 - A static pod is a manifest file in the kubelet's static pod folder. The kubelet runs it directly, with no scheduler or controller involved, and creates a read-only "mirror pod" in the API so you can see it. Deleting the mirror pod does nothing; deleting the file stops the pod.
 - On kubeadm the folder is `/etc/kubernetes/manifests` (set by `staticPodPath` in the kubelet config). K3s uses `/var/lib/rancher/k3s/agent/pod-manifests`.
+- **How to learn this:**
+  - **Anchor:** A DaemonSet's replica count is the node count, and a static pod is run by the kubelet from a file, no scheduler involved.
+  - **Break it:** Delete a static pod's mirror object and see it return, then delete the file and see it go. Add a node taint and see whether the DaemonSet pod survives.
+  - **Recall:** Say where static pod manifests live on kubeadm and on K3s without looking.
+  - **Log in `notes/mistakes.md`:** Confusion between mirror pod and manifest file, and which one you actually edited.
+  - **Next:** Day 5 looks at what the scheduler does when a node is full.
 
 ### Do
 1. Generate a DaemonSet. There is no `kubectl create daemonset`, so start from a Deployment and edit it:
@@ -274,6 +298,12 @@ Goal: See how requests drive placement, read `Insufficient cpu` failures, and us
 - Allocatable is capacity minus what's reserved for the system and the kubelet. `kubectl describe node` shows both, plus a table of requests and limits per pod.
 - A PriorityClass gives pods a priority number. When a high-priority pod can't fit, the scheduler can preempt (evict) lower-priority pods to make room. `preemptionPolicy: Never` gives a pod queue priority without the right to evict.
 - Two built-in classes, `system-cluster-critical` and `system-node-critical`, protect components such as CoreDNS. Don't use them for your own apps.
+- **How to learn this:**
+  - **Anchor:** Placement uses requests, not actual usage, so an idle node can be full ([requests](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#resource-requests-and-limits-of-pod-and-container)).
+  - **Break it:** Request more CPU than allocatable, read `Insufficient cpu`, then add a high PriorityClass pod and watch preemption.
+  - **Recall:** Compare allocatable and requested totals in `kubectl describe node` and predict whether a new pod fits.
+  - **Log in `notes/mistakes.md`:** Any surprise between the real usage from `kubectl top` and what the scheduler thought.
+  - **Next:** Day 6 times all of this against the clock.
 
 ### Do
 1. Read the node's numbers: `kubectl describe node $NODE | sed -n '/Capacity/,/System Info/p;/Allocated resources/,/Events/p'`. Work out how much CPU is left to request.
@@ -328,6 +358,12 @@ Goal: Do scheduling tasks against the clock with only the docs open, and add a s
 - Scheduling tasks are mostly about knowing where the YAML goes. Bookmark the "Assigning Pods to Nodes" and "Taints and Tolerations" pages: they contain copy-ready examples of every block you need.
 - When a pod is Pending, `kubectl describe pod` and the `FailedScheduling` event are always the first stop. The message lists every filter that failed and how many nodes it ruled out.
 - Verify outcomes, not commands: `-o wide` shows the node, `describe` shows the events.
+- **How to learn this:**
+  - **Anchor:** Scheduling tasks are about finding the right YAML path quickly, then verifying the outcome, not the command.
+  - **Break it:** Create a pod that is Pending for two stacked reasons (taint plus selector) and fix both from the events alone.
+  - **Recall:** Do two tasks with only the docs open and no notes, then compare times with the budget.
+  - **Log in `notes/mistakes.md`:** The slowest hesitation per task (which page, which field).
+  - **Next:** Week 5 turns to how traffic gets to those pods.
 
 ### Do
 1. Reset: `kubectl delete ns sched && kubectl create ns drills && kubectl config set-context --current --namespace=drills`. Start a timer for each task and write your time down.
@@ -337,7 +373,7 @@ Goal: Do scheduling tasks against the clock with only the docs open, and add a s
 5. Task D (6 min): create a DaemonSet `agent` (image `busybox:stable`, command `sleep infinity`) that also runs on nodes tainted with anything.
 6. Task E (5 min): create a static pod `audit` (image `busybox:stable`, command `sleep 3600`) on the node, then remove it again.
 7. Task F (4 min): a pod `stuck` is Pending (create it yourself first with `nodeSelector: {zone: mars}`). Make it run without deleting or editing it.
-8. Write each task and your solution as a file in `drills/scheduling/`, using the format from week 3. Then write a break/fix scenario for next week (`drills/breakfix/02-pending.md`: someone else's pod is Pending for two stacked reasons, a taint and a selector).
+8. Write each task and your solution as a task file in `drills/scheduling/` and a solution file in `drills/solutions/scheduling/`, using the format from week 3. Then write a break/fix scenario for next week (`drills/breakfix/02-pending.md`: someone else's pod is Pending for two stacked reasons, a taint and a selector).
 9. Fix the week 3 break/fix scenario from memory. Write `notes/week-04.md` with your times, commit, push, open a pull request with what you learned, and merge it:
    ```bash
    cd ~/k8s-lab

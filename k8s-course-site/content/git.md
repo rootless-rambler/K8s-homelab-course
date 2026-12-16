@@ -9,34 +9,58 @@ links: gbook grevert gbisect
 
 ### A commit is a snapshot
 Each commit records the whole tree plus a message and a parent. Small, frequent commits make history readable and make `bisect` precise.
+
+- **How to learn this:** Anchor on snapshot plus parent. Run `git show` and `git cat-file -p HEAD` on a commit and read what is stored; recall why small commits help later.
+
 Docs: grec
 
 ### A branch is just a pointer
 Creating `phase-02/week-05-networking` costs nothing: it is a movable label on a commit. Merging joins its work back into `main`.
+
+- **How to learn this:** Anchor on the label moving. Create a branch, commit, and look at `git log --oneline --graph --all`; recall the switch, push and merge sequence.
+
 Docs: gbr
 
 ### Tags mark milestones
 An annotated tag such as `phase-03-complete` pins a commit forever. Later you can rebuild exactly what passed a gate.
+
+- **How to learn this:** Anchor on a fixed pointer. Create an annotated tag, check it out in a detached state, then return; log any detached-HEAD confusion.
+
 Docs: gtag
 
 ### revert versus reset
 `git revert` adds a new commit that undoes an old one, so shared history stays intact: this is your GitOps rollback. `git reset` moves the branch pointer and rewrites history: only for local, unpushed work.
+
+- **How to learn this:** Anchor on shared versus local. Revert one commit and reset another on a scratch branch and compare logs; state which one is safe after pushing.
+
 Docs: grevert greset
 
 ### bisect finds the breaking commit
 Mark one commit good and one bad; git checks out the midpoint each time you test, so 100 commits take about 7 tests.
+
+- **How to learn this:** Anchor on halving the range. Plant a bad commit in a scratch history and find it by hand, then with `bisect run`; recall the exit codes.
+
 Docs: gbisect
 
 ### rebase -i tidies a branch
 Squash "wip" commits and reword messages before the pull request, so `main` reads as a clean story. Never rebase commits already on `main`.
+
+- **How to learn this:** Anchor on rewriting your own unpushed history. Squash three wip commits on a scratch branch and read the log; recall which commits you must never rebase.
+
 Docs: grebase grw
 
 ### stash and worktree
 `git stash` shelves uncommitted changes for a moment. `git worktree` checks out a second branch in another folder, so you can fix `main` without disturbing half-done work.
+
+- **How to learn this:** Anchor on parking work. Stash a half edit, switch away, return and pop; add a worktree and remove it. Recall when each fits.
+
 Docs: gstash gwt
 
 ### Secrets never enter history
 Deleting a file later does not remove it from old commits. Ignore kubeconfigs and keys from the start and let gitleaks block mistakes at commit time.
+
+- **How to learn this:** Anchor on history keeping everything. Commit a fake token to a scratch repo, delete it, and find it with `git log -p`; recall the rotate-then-ignore steps.
+
 Docs: gleaks precommit
 
 ## Rules: House rules for k8s-lab
@@ -69,11 +93,12 @@ Docs: gleaks precommit
 
 ```yaml Create the repo with secrets kept out
 mkdir k8s-lab && cd k8s-lab && git init -b main
-mkdir -p notes clusters apps infra drills phase-01-foundations
+mkdir -p notes clusters/lab-k3s clusters/lab-kubeadm apps infra drills/breakfix drills/solutions phase-01-foundations
 
 cat > .gitignore <<'EOF'
 kubeconfig*
 *.kubeconfig
+k3s.yaml
 *.key
 *.pem
 .env
@@ -84,7 +109,7 @@ EOF
 cat > .pre-commit-config.yaml <<'EOF'
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.24.2   # use the latest release tag
+    rev: v8.30.1   # or the latest release tag
     hooks:
       - id: gitleaks
 EOF
@@ -121,7 +146,7 @@ kubectl apply -k apps/shop/overlays/lab-k3s && kubectl rollout status deploy/web
 git bisect good             # or: git bisect bad
 # repeat until git names the first bad commit, then
 git bisect reset
-# or automate: git bisect run ./drills/check.sh
+# or automate: git bisect run ./drills/check-web.sh
 ```
 
 ```bash Tidy a branch before merging

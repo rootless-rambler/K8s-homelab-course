@@ -18,30 +18,51 @@ The exam was updated in February 2025 to add Helm, Kustomize, operators, extensi
 
 ### Rolling updates and rollbacks
 Changing a Deployment's Pod template creates a new ReplicaSet and shifts Pods over within `maxSurge` and `maxUnavailable`. `kubectl rollout undo` scales the previous ReplicaSet back up.
+
+- **How to learn this:** Anchor on the ReplicaSet swap. Roll out a bad image, undo it, and say from memory how `maxSurge` and `maxUnavailable` shape the pace.
+
 Docs: deploy
 
 ### Requests, limits and the HPA
 The scheduler places Pods by *requests*; *limits* cap usage (exceed memory and the container is OOM-killed). The HPA scales replicas on observed use against requests, so it needs metrics-server, which K3s includes.
+
+- **How to learn this:** Anchor on requests for placement and limits for enforcement. Cause an OOM kill and an HPA `<unknown>` by removing the request; compute a desired replica count by hand.
+
 Docs: res hpa
 
 ### How the scheduler decides
 It filters nodes (resources, `nodeSelector`, affinity, taints) then scores the survivors. A taint repels Pods; only Pods with a matching toleration may land there. A Pending Pod's events in `kubectl describe` say which filter failed.
+
+- **How to learn this:** Anchor on filter then score. Make a pod Pending three ways and read each event; name the filters without notes.
+
 Docs: assign taint sched
 
 ### DaemonSets and static pods
 A DaemonSet runs one Pod per eligible node, like a log agent. A static pod is a manifest the kubelet runs straight from disk, which is how kubeadm runs the control plane.
+
+- **How to learn this:** Anchor on who owns the pod: a controller or the kubelet. Delete each kind and see what returns; recall both manifest folders.
+
 Docs: ds static
 
 ### Services, DNS, Ingress, Gateway API
 ClusterIP is internal, NodePort opens a port on every node, LoadBalancer asks for an external IP. CoreDNS resolves Service names. Gateway API splits Ingress into GatewayClass, Gateway and HTTPRoute so platform and app teams own separate parts.
+
+- **How to learn this:** Anchor on the request path. Break one hop at a time and test from the inside out; name each hop in order without notes.
+
 Docs: svc dns gw
 
 ### NetworkPolicy is additive
 Pods accept all traffic until a policy selects them; then only what some policy allows gets in. Policies never deny explicitly, they only allow. Deny egress and DNS breaks too, so allow port 53 to kube-dns.
+
+- **How to learn this:** Anchor on allow-only. Apply default-deny, then egress deny, and see DNS fail; write both policies from memory.
+
 Docs: np
 
 ### PVs, PVCs and StorageClasses
 Access modes are RWO (one node), ROX, RWX (many nodes) and RWOP (one Pod). Reclaim policy `Delete` removes the volume with its claim; `Retain` keeps it. Expansion needs `allowVolumeExpansion: true`, which `local-path` does not support.
+
+- **How to learn this:** Anchor on binding and lifecycle. Delete a claim under `Retain` and `Delete`, and try expanding on `local-path`; recall the four access modes.
+
 Docs: pv sc
 
 ## Checklist: Every week
@@ -131,7 +152,7 @@ Task (6 min): In namespace shop, block all ingress to every pod,
 then allow only pods labelled app=web to reach app=db on TCP 5432.
 Context: kubectl config use-context lab-k3s
 Check: a pod labelled app=web connects; an unlabelled pod times out.
-Solution: ../solutions/networking/03-deny-all.yaml
+Solution: drills/solutions/networking/03-deny-all.yaml
 ```
 
 ## Gate: Timed tasks, no notes

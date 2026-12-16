@@ -25,6 +25,12 @@ Goal: Control exactly how a Deployment replaces its pods, and recover from a bad
 - `Recreate` kills every old pod before starting new ones. Use it when two versions must never run together, such as a database on one volume.
 - `progressDeadlineSeconds` (default 600) marks a stuck rollout as failed. It doesn't roll back by itself: you do that with `kubectl rollout undo`.
 - `kubectl rollout history` lists revisions. The `kubernetes.io/change-cause` annotation fills in the CHANGE-CAUSE column so you know what each one was.
+- **How to learn this:**
+  - **Anchor:** Only a pod template change makes a new ReplicaSet; `maxSurge` and `maxUnavailable` set the pace ([rolling update](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment)).
+  - **Break it:** Roll out a bad image with `progressDeadlineSeconds: 30` and watch the status. Then use `rollout undo` and time how long recovery takes.
+  - **Recall:** With 4 replicas, `maxSurge: 1` and `maxUnavailable: 0`, state the most and fewest ready pods during an update.
+  - **Log in `notes/mistakes.md`:** The rollout status message you saw and the field that explained it.
+  - **Next:** Day 2 changes the template in a different way, through config.
 
 ### Do
 1. Start the week's branch and a working folder:
@@ -114,6 +120,12 @@ Goal: Inject configuration as environment variables and as files, know which one
 - Secrets are base64-encoded, not encrypted. Anyone who can read the Secret object, or exec into the pod, can read the value. RBAC on Secrets and encryption at rest are what actually protect them.
 - `immutable: true` stops changes to a ConfigMap or Secret, protects you from accidental edits, and reduces load on the API server. To change one, you create a new one.
 - Secret types matter: `Opaque` for general data, `kubernetes.io/tls` for a certificate and key, `kubernetes.io/dockerconfigjson` for registry credentials.
+- **How to learn this:**
+  - **Anchor:** Environment variables are read once at start; mounted files refresh; `subPath` never refreshes ([ConfigMaps and Pods](https://kubernetes.io/docs/concepts/configuration/configmap/#configmaps-and-pods)).
+  - **Break it:** Edit one ConfigMap consumed three ways (env, volume, `subPath`) and watch which pods see the change and when.
+  - **Recall:** Say which of the three update live, then write an `envFrom` and a volume mount from memory.
+  - **Log in `notes/mistakes.md`:** Each place you expected a live update and did not get one.
+  - **Next:** Day 3 caps what these pods may consume.
 
 ### Do
 1. Create config three ways and compare the objects:
@@ -198,6 +210,12 @@ Goal: Predict how a pod will be scheduled, throttled or killed from its resource
 - Quality of Service classes follow from the numbers. Guaranteed: every container has requests equal to limits for CPU and memory. Burstable: some requests or limits set. BestEffort: none at all. Under memory pressure the kubelet evicts BestEffort first, Guaranteed last.
 - A LimitRange sets default requests and limits, plus minimums and maximums, for containers in a namespace. It is applied when a pod is created, not to pods already running.
 - A ResourceQuota caps the namespace total: CPU, memory, number of pods, Services, PVCs and more. Once a quota covers CPU or memory, every new pod must state requests (or get them from a LimitRange), or it is rejected.
+- **How to learn this:**
+  - **Anchor:** Requests drive scheduling and QoS; limits drive throttling and OOM kills; quotas cap the namespace ([QoS classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/#quality-of-service-classes)).
+  - **Break it:** Over-allocate memory to get an OOM kill, then fill a quota and read the ReplicaSet events, not the pod list.
+  - **Recall:** Classify three pod specs as Guaranteed, Burstable or BestEffort without notes.
+  - **Log in `notes/mistakes.md`:** Which object rejected you (LimitRange, quota or scheduler) and the message text.
+  - **Next:** Day 4's autoscaler divides usage by the requests you just learned to set.
 
 ### Do
 1. Create three pods that differ only in resources, and read their QoS class:
@@ -223,7 +241,7 @@ Goal: Predict how a pod will be scheduled, throttled or killed from its resource
 5. Break it on purpose: scale past the quota with `kubectl -n capped create deploy many --image=nginx:stable --replicas=8`. Only some pods appear. Find the reason in `kubectl -n capped describe rs`, not in the pod list.
 6. Ask for a container bigger than the LimitRange max (`cpu: 2`) and read the rejection message.
 7. Add one break/fix scenario to `drills/` (see the format below), then commit: `git add . ../../drills && git commit -m "feat: QoS, LimitRange and ResourceQuota lab"`.
-   ```markdown drills/workloads/01-quota.md
+   ```markdown drills/breakfix/01-quota.md
    # Task (5 min)
    Namespace capped: a Deployment "many" wants 8 replicas but only some run.
    Find why and make all 8 run without deleting the quota.
@@ -278,6 +296,12 @@ Goal: Scale a Deployment automatically on CPU, watch it scale up under load and 
 - Metrics come from metrics-server, which K3s includes. `kubectl top` uses the same source, so if `kubectl top pod` works, the HPA can see your pods.
 - `autoscaling/v2` supports several metrics and a `behavior` block. Scale-down is deliberately slow (a 300-second stabilisation window by default) to avoid flapping.
 - An HPA owns the replica count. If you also set `replicas` in a manifest you re-apply, you fight the HPA; leave `replicas` out of manifests for autoscaled workloads.
+- **How to learn this:**
+  - **Anchor:** Desired replicas are `ceil(current × usage ÷ target)`, with usage measured against requests ([algorithm](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/#algorithm-details)).
+  - **Break it:** Remove the CPU request and read the `<unknown>` target. Add it back, generate load and watch scale-up then the slow scale-down.
+  - **Recall:** Compute the replica count for 2 pods at 90% against a 50% target, then check it (4).
+  - **Log in `notes/mistakes.md`:** Why the HPA showed `<unknown>` and how long scale-down actually took.
+  - **Next:** Day 5 covers work that finishes, rather than work that scales.
 
 ### Do
 1. Deploy the sample app from the Kubernetes walkthrough, with a CPU request:
@@ -346,6 +370,12 @@ Goal: Run work to completion, on a schedule, and in the right order inside a pod
 - Job pods use `restartPolicy: Never` (a failed pod is replaced by a new pod) or `OnFailure` (the container restarts in place). `Always` is not allowed.
 - A CronJob creates a Job on a cron schedule. `concurrencyPolicy` decides what happens if the previous run is still going (`Allow`, `Forbid`, `Replace`); history limits control how many finished Jobs are kept.
 - Init containers run one after another to completion before the app containers start: good for waiting on a dependency or preparing files. A native sidecar is an init container with `restartPolicy: Always`: it starts first and keeps running beside the app, which is how log shippers and proxies are written now.
+- **How to learn this:**
+  - **Anchor:** A Job runs to completion, a CronJob makes Jobs on a schedule, init containers run in order, and a sidecar is an init container with `restartPolicy: Always`.
+  - **Break it:** Set `backoffLimit: 2` with a failing command and watch the retries. Set a CronJob to `Forbid` with a slow job and watch it skip runs.
+  - **Recall:** Say which `restartPolicy` values a Job allows (`Never`, `OnFailure`) and what `completions` and `parallelism` do.
+  - **Log in `notes/mistakes.md`:** Which field stopped or retried the job when you did not expect it.
+  - **Next:** Day 6 packages everything so far with Helm and Kustomize.
 
 ### Do
 1. A parallel Job: generate it, then add `completions: 6`, `parallelism: 2` and `backoffLimit: 2`:
@@ -418,6 +448,12 @@ Goal: Package your own app as a small Helm chart, layer Kustomize patches on an 
 - Use Helm when you install other people's software or need real templating logic. Use Kustomize when you own plain YAML and only need per-environment differences. You can combine them: `helm template` output can become a Kustomize resource.
 - Kustomize patches come in two forms: a strategic merge patch (a partial object that is merged in) and a JSON 6902 patch (a list of `op`/`path`/`value` operations). Strategic merge is easier to read; JSON patch is precise for lists.
 - For the exam, know `helm install`, `upgrade`, `rollback`, `list`, `uninstall`, `--set`, `-f values.yaml`, `-n` with `--create-namespace`, and `kubectl apply -k`.
+- **How to learn this:**
+  - **Anchor:** Use Helm to install other people's software or when you need logic; use Kustomize to vary plain YAML you own.
+  - **Break it:** Break a chart value and read the `helm template` error. Point a Kustomize patch at the wrong target name and read what it says.
+  - **Recall:** List the Helm commands from memory, including `--set`, `-f`, `-n` and `--create-namespace`, plus `kubectl apply -k`.
+  - **Log in `notes/mistakes.md`:** Each template or patch error and the line that caused it.
+  - **Next:** Week 4 moves from what a pod needs to where it lands.
 
 ### Do
 1. Create a chart and strip it down to understand it:
