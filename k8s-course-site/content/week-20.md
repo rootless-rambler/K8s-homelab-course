@@ -187,7 +187,7 @@ Goal: Learn what each `istioctl` diagnostic command shows, and what healthy outp
   - **Anchor:** istioctl answers three questions: is config valid (`analyze`), what does the proxy know (`proxy-config`, `ztunnel-config`), and is it in sync (`proxy-status`).
   - **Inspect or break:** Run each command on a healthy mesh first, so you know what normal looks like.
   - **Recall:** Match each command to the question it answers without notes.
-  - **Log and link:** Log analyzer codes you met in `notes/mistakes.md`. Day 5 tests you with faults.
+  - **Log and link:** Log analyser codes you met in `notes/mistakes.md`. Day 5 tests you with faults.
 
 ### Do
 1. Run each command against healthy Bookinfo and save a short sample of good output to `notes/mesh-runbook.md`:

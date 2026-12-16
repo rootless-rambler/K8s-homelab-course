@@ -516,7 +516,7 @@ Goal: Ship a module change through dev to prod with a tag bump, then destroy and
    git push && gh pr create --fill --base main && gh pr checks --watch && gh pr merge --merge
    ```
 
-:::details Stuck? Reference solution for the color input (write yours first)
+:::details Stuck? Reference solution for the `color` input (write yours first)
 ```hcl
 variable "color" {
   type    = string
