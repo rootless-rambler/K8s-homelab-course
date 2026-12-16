@@ -28,6 +28,7 @@ Goal: Move traffic from `reviews-v1` to `reviews-v3` in steps with HTTPRoute wei
   - **Inspect or break:** Count responses per version with a loop at each weight, and read `kubectl get httproute -o yaml` status.
   - **Recall:** Say what the weights mean when they do not sum to 100.
   - **Log and link:** Log your measured split versus the configured one in `notes/mistakes.md`. Day 2 redoes this with Istio's own API.
+- **Tutorial (optional):** [Manage traffic](https://istio.io/latest/docs/ambient/getting-started/manage-traffic/). Go to: Split traffic between services. Why: shows the project's own weighted HTTPRoute split on Bookinfo, to compare with yours. About 10 min.
 
 ### Do
 1. Start the branch and confirm the waypoint is in place:
@@ -102,6 +103,7 @@ Goal: Redo the canary and header routing with Istio's own API, and record what's
   - **Inspect or break:** `istioctl analyze`, `istioctl proxy-config routes` against the waypoint, and a route naming a subset that does not exist.
   - **Recall:** Map each HTTPRoute field to its VirtualService twin without notes.
   - **Log and link:** Log differences between the two APIs in `notes/routing-apis.md`. Day 3 adds failure behaviour.
+- **Tutorial (optional):** [Request Routing](https://istio.io/latest/docs/tasks/traffic-management/request-routing/). Go to: Route based on user identity. Why: gives the official VirtualService and DestinationRule subsets example with a header match. About 15 min.
 
 ### Do
 1. Remove the HTTPRoute and apply DestinationRules with subsets for all Bookinfo services:
@@ -174,6 +176,7 @@ Goal: Inject delays and errors into Bookinfo, watch how the app copes, and fix t
   - **Inspect or break:** Time requests with `curl -w '%{time_total}'` and watch the product page degrade with and without the timeout.
   - **Recall:** State which API injects delays and which only sets timeouts.
   - **Log and link:** Log timings in `notes/mistakes.md`. Day 4 adds retries, which can make a slow service worse.
+- **Tutorial (optional):** [Fault Injection](https://istio.io/latest/docs/tasks/traffic-management/fault-injection/). Go to: Fixing the bug. Why: walks through the Bookinfo timeout mismatch that a delay fault exposes. About 15 min.
 
 ### Do
 1. Inject a 7-second delay on `ratings` for Jason only:
@@ -233,6 +236,7 @@ Goal: Configure retries, then trip a circuit breaker under load and watch it pro
   - **Inspect or break:** fortio output, waypoint stats for `upstream_rq_pending_overflow`, and the response flags in the access log.
   - **Recall:** Explain how retries and a short timeout combine into extra load.
   - **Log and link:** Log the settings that tripped the breaker in `notes/mistakes.md`. Day 5 moves to the edge of the mesh.
+- **Tutorial (optional):** [Circuit Breaking](https://istio.io/latest/docs/tasks/traffic-management/circuit-breaking/). Go to: Tripping the circuit breaker. Why: shows the expected load-test output as the breaker opens, so you know what a correct trip looks like. About 15 min.
 
 ### Do
 1. Deploy `httpbin` and the `fortio` load generator from the Istio samples:
@@ -316,6 +320,7 @@ Goal: Route north-south traffic at the ingress Gateway: HTTPS termination, an HT
   - **Inspect or break:** `curl -v` for the certificate and redirect, `kubectl get gateway,httproute`, and the Secret referenced by the listener.
   - **Recall:** Say where TLS ends and mTLS begins on the request path.
   - **Log and link:** Log certificate or Secret mistakes in `notes/mistakes.md`. Day 6 ties the week together from git.
+- **Tutorial (optional):** [HTTP path redirects and rewrites](https://gateway-api.sigs.k8s.io/guides/user-guides/http-redirect-rewrite/). Go to: HTTP-to-HTTPS redirects. Why: gives the Gateway API authors' own redirect filter example and status codes. About 10 min.
 
 ### Do
 1. Get a certificate for `bookinfo.lab.test` from cert-manager's self-signed ClusterIssuer:

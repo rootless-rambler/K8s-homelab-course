@@ -29,6 +29,7 @@ Goal: Replace rocky1's hand-written CPU and memory with an instance type and a p
   - **Inspect or break:** `kubectl get virtualmachineclusterinstancetype,virtualmachinepreference` and the `instancetype` reference in the VM spec.
   - **Recall:** Say what a preference sets.
   - **Log and link:** Log revision surprises in `notes/mistakes.md`. Day 2 drains.
+- **Tutorial (optional):** [Instance types and preferences - KubeVirt user guide](https://kubevirt.io/user-guide/user_workloads/instancetypes/). Go to: Versioning. Why: explains how instance type revisions are stored and referenced. About 10 min.
 
 ### Do
 1. Start the branch on lab-k3s and see what exists:
@@ -117,6 +118,7 @@ Goal: See what each eviction strategy does to a VM when its node is drained, on 
   - **Inspect or break:** `kubectl drain` on single-node lab-k3s and `kubectl get vmi`.
   - **Recall:** State what each strategy does.
   - **Log and link:** Log the hang in `notes/mistakes.md`. Day 3 prepares lab-kubeadm.
+- **Tutorial (optional):** [Node maintenance - KubeVirt user guide](https://kubevirt.io/user-guide/cluster_admin/node_maintenance/). Go to: VirtualMachineInstance Eviction Behavior. Why: explains how each eviction strategy treats a VM during a drain. About 10 min.
 
 ### Do
 1. Check rocky1's strategy and the cluster default:
@@ -164,6 +166,7 @@ Goal: Bring lab-kubeadm back, confirm nested virtualisation works on the workers
   - **Inspect or break:** `kubectl get nodes -o yaml` for KVM resources and `virt-handler` logs.
   - **Recall:** List the three prerequisites.
   - **Log and link:** Log node problems in `notes/mistakes.md`. Day 4 migrates.
+- **Tutorial (optional):** [Live Migration - KubeVirt user guide](https://kubevirt.io/user-guide/compute/live_migration/). Go to: Enabling the live-migration support. Why: lists the prerequisites and limitations to check before you migrate. About 10 min.
 
 ### Do
 1. On the host, check nesting and start lab-kubeadm:
@@ -220,6 +223,7 @@ Goal: Live-migrate a VM between workers while it serves traffic, with `virtctl m
   - **Inspect or break:** `kubectl get vmim`, `virtctl migrate`, and a ping loop during it.
   - **Recall:** Describe the migration phases.
   - **Log and link:** Log failures in `notes/mistakes.md`. Day 5 pairs VM and pod.
+- **Tutorial (optional):** [Live Migration](https://kubevirt.io/labs/kubernetes/migration). Go to: Migrate VM. Why: shows a service running in the VM while it migrates, which is a second way to check for downtime. About 20 min.
 
 ### Do
 1. Create namespace `vms` on lab-kubeadm and a migratable VM `mig1`: a DataVolume template importing the Rocky 10 image into 12Gi of `nfs-csi` with `ReadWriteMany`, `evictionStrategy: LiveMigrate`, masquerade networking, nginx from cloud-init, and a Service `mig1-web`. Save it in `clusters/lab-kubeadm/vms/mig1.yaml`.

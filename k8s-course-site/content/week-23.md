@@ -30,6 +30,7 @@ Goal: Write a VirtualMachine manifest from the API reference, with a container d
   - **Inspect or break:** `kubectl get vm,vmi,pod`, `kubectl describe vmi`, and the conditions on the VM.
   - **Recall:** Write a minimal VM manifest from memory.
   - **Log and link:** Log schema errors in `notes/mistakes.md`. Day 2 drives the lifecycle.
+- **Tutorial (optional):** [Use KubeVirt](https://kubevirt.io/labs/kubernetes/lab1). Go to: Create a Virtual Machine. Why: is a second, minimal container-disk VM manifest to compare with yours. About 15 min.
 
 ### Do
 1. Start the branch and make sure you have an SSH key pair on the host:
@@ -131,6 +132,7 @@ Goal: Drive the VM through its lifecycle and see how each run strategy reacts to
   - **Inspect or break:** Shutdown from inside the guest and kill the launcher pod under each strategy; record in a table.
   - **Recall:** State which strategies restart after a guest poweroff.
   - **Log and link:** Log your table in `notes/week-23.md`. Day 3 connects to the VM.
+- **Tutorial (optional):** [Run Strategies - KubeVirt user guide](https://kubevirt.io/user-guide/compute/run_strategies/). Go to: RunStrategy. Why: lists what each run strategy does, to check your observations. About 10 min.
 
 ### Do
 1. Prove the container disk is ephemeral. Log in with SSH (Day 3 covers it properly): `virtctl -n vms ssh lab@vm/fedora1 -i ~/.ssh/id_ed25519`. Create a file in `/home/lab`, log out, run `virtctl -n vms restart fedora1`, log in again and see it's gone.
@@ -172,6 +174,7 @@ Goal: Connect to the VM four ways (serial console, VNC, `virtctl ssh`, and plain
   - **Inspect or break:** Remove your key then compare each route's error.
   - **Recall:** Say which route works when networking is broken.
   - **Log and link:** Log the access failures in `notes/mistakes.md`. Day 4 looks inside the pod.
+- **Tutorial (optional):** [Accessing Virtual Machines - KubeVirt user guide](https://kubevirt.io/user-guide/user_workloads/accessing_virtual_machines/). Go to: SSH Access. Why: contrasts static key injection through cloud-init with dynamic injection through the guest agent. About 10 min.
 
 ### Do
 1. Serial console: run `virtctl -n vms restart fedora1` and open `virtctl -n vms console fedora1` straight after to watch the boot messages and cloud-init's output. You can't log in here yet, because `lab` has no password; Day 5 adds one.
@@ -276,6 +279,7 @@ Goal: Use the guest agent to read information from inside the VM, and debug a cl
   - **Inspect or break:** `virtctl guestosinfo`, `cloud-init status --long` and `/var/log/cloud-init.log` in the guest.
   - **Recall:** Say what happens if cloud-init YAML is wrong.
   - **Log and link:** Log cloud-init mistakes in `notes/mistakes.md`. Day 6 moves VMs to git.
+- **Tutorial (optional):** [Startup Scripts - KubeVirt user guide](https://kubevirt.io/user-guide/user_workloads/startup_scripts/). Go to: Debugging. Why: covers how to read cloud-init problems from inside a KubeVirt guest. About 10 min.
 
 ### Do
 1. Check the agent is connected and read what it reports:

@@ -29,6 +29,7 @@ Goal: Install Prometheus and find the L4 and L7 metrics the ambient data plane p
   - **Inspect or break:** Port-forward to Prometheus and query `istio_tcp_connections_opened_total` and `istio_requests_total`.
   - **Recall:** Say which component produces which metric family.
   - **Log and link:** Log queries that returned nothing in `notes/mistakes.md`. Day 2 turns metrics into pictures.
+- **Tutorial (optional):** [Querying Metrics from Prometheus](https://istio.io/latest/docs/tasks/observability/metrics/querying-metrics/). Go to: Querying Istio metrics. Why: shows example PromQL queries against the standard Istio request metrics. About 10 min.
 
 ### Do
 1. Start the branch, copy the addon manifests into the repo, and install Prometheus:
@@ -81,6 +82,7 @@ Goal: Read the mesh through Grafana's Istio dashboards and Kiali's service graph
   - **Inspect or break:** Kiali graph while `ratings-v1` is scaled to zero, plus Kiali's Istio Config validations.
   - **Recall:** Describe what a red edge tells you and what it does not.
   - **Log and link:** Log the symptom-to-cause mapping in `notes/mistakes.md`. Day 3 adds traces.
+- **Tutorial (optional):** [Visualizing Your Mesh](https://istio.io/latest/docs/tasks/observability/kiali/). Go to: Generating a graph. Why: is a guided tour of the Kiali graph and its display options. About 15 min.
 
 ### Do
 1. Install Grafana and Kiali and open them:
@@ -122,6 +124,7 @@ Goal: Send traces from the waypoint and gateway to Jaeger, and follow one produc
   - **Inspect or break:** Jaeger UI for a slow trace after a 2-second delay and the spans' parent links.
   - **Recall:** Name the headers that must be propagated.
   - **Log and link:** Log any broken trace in `notes/mistakes.md`. Day 4 covers the diagnostic CLI.
+- **Tutorial (optional):** [Jaeger](https://istio.io/latest/docs/tasks/observability/distributed-tracing/jaeger/). Go to: Enable tracing. Why: explains the default 1% sampling rate and how to find a trace in the dashboard. About 15 min.
 
 ### Do
 1. Install Jaeger: `kubectl apply -f clusters/lab-kubeadm/istio/addons/jaeger.yaml`, then `kubectl -n istio-system get svc | grep -E 'jaeger|tracing|zipkin'` and note the collector Service and its OTLP gRPC port (4317).
@@ -188,6 +191,7 @@ Goal: Learn what each `istioctl` diagnostic command shows, and what healthy outp
   - **Inspect or break:** Run each command on a healthy mesh first, so you know what normal looks like.
   - **Recall:** Match each command to the question it answers without notes.
   - **Log and link:** Log analyser codes you met in `notes/mistakes.md`. Day 5 tests you with faults.
+- **Tutorial (optional):** [Troubleshoot connectivity issues with ztunnel](https://istio.io/latest/docs/ambient/usage/troubleshoot-ztunnel/). Go to: Viewing ztunnel proxy state. Why: shows what healthy ztunnel state and logs look like, using the commands this day teaches. About 15 min.
 
 ### Do
 1. Run each command against healthy Bookinfo and save a short sample of good output to `notes/mesh-runbook.md`:

@@ -30,6 +30,7 @@ Goal: Deploy Bookinfo with sidecars, see how injection works, and break it by de
   - **Inspect or break:** `kubectl get pod -o jsonpath='{.spec.containers[*].name}'`, `istioctl proxy-status`, and a deploy that happens before you label the namespace.
   - **Recall:** Say why labelling a namespace does nothing to running pods.
   - **Log and link:** Log the ordering mistake in `notes/mistakes.md`. Day 2 re-runs the security labs.
+- **Tutorial (optional):** [Installing the Sidecar](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/). Go to: Automatic sidecar injection. Why: is the official explanation of when injection happens and the ways to control it. About 10 min.
 
 ### Do
 1. Start the branch and create the namespace with the injection label:
@@ -103,6 +104,7 @@ Goal: Repeat the week 17 mTLS and authorisation labs in sidecar mode, and find o
   - **Inspect or break:** `istioctl proxy-config listeners`, sidecar access logs, and a selector-based AuthorizationPolicy.
   - **Recall:** Name where L4 and L7 policy run in each mode.
   - **Log and link:** Log the differences in `notes/sidecar-vs-ambient.md`. Day 3 does the same for routing.
+- **Tutorial (optional):** [Mutual TLS Migration](https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/). Go to: Lock down to mutual TLS by namespace. Why: gives the sidecar-mode steps from permissive to strict, the counterpart of week 17. About 15 min.
 
 ### Do
 1. Show the workload certificate and identity of the `reviews-v1` sidecar:
@@ -210,6 +212,7 @@ Goal: Repeat the week 18 canary, header routing, timeout and fault labs in sidec
   - **Inspect or break:** `istioctl proxy-config routes` from the productpage sidecar and the response flag from a missing subset.
   - **Recall:** Explain who makes the routing decision in each mode.
   - **Log and link:** Log the subset error in `notes/mistakes.md`. Day 4 measures what this costs.
+- **Tutorial (optional):** [Traffic Shifting](https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/). Go to: Apply weight-based routing. Why: gives the official sidecar-mode weighted VirtualService to compare with your week 18 canary. About 10 min.
 
 ### Do
 1. Remove Day 2's authorisation policies for the routing labs (they're in git and come back on Day 5), then apply the DestinationRules and week 18's VirtualService to the sidecar namespace:
@@ -304,6 +307,7 @@ Goal: Move `bookinfo-sc` from sidecars to ambient following the official sequenc
   - **Inspect or break:** `istioctl ztunnel-config workloads`, `istioctl waypoint list` and your matrix before and after each step.
   - **Recall:** List the migration steps in order and name the gap.
   - **Log and link:** Log the gap you measured in `notes/mistakes.md`. Day 6 makes it repeatable.
+- **Tutorial (optional):** [Migrate from Sidecar to Ambient](https://istio.io/latest/docs/ambient/migrate/). Go to: Migration strategy. Why: maps each sidecar resource to its ambient equivalent, which checks your migration order. About 15 min.
 
 ### Do
 1. Read the migration guide for your exact release and list any differences from the steps below in `notes/week-19.md` before you start. Then put the namespace back in its Day 2 state, so there are real L7 policies to migrate: `kubectl apply -f apps/bookinfo-sc/authz.yaml`, and run `drills/istio/matrix-sc.sh`.

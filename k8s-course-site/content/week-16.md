@@ -30,6 +30,7 @@ Goal: Know what each Istio component does before you install it, and give lab-ku
   - **Inspect or break:** `kubectl get svc lbtest` sits at `<pending>` until the pool exists; `istioctl x precheck` shows what your cluster lacks.
   - **Recall:** Close the page and draw the four pieces with one job under each.
   - **Log and link:** Log any firewall or address-range surprise in `notes/mistakes.md`. Day 2 installs the pieces you have just named.
+- **Tutorial (optional):** [Overview](https://istio.io/latest/docs/ambient/overview/). Go to: How it works. Why: gives the project's own short account of ztunnel, waypoints and HBONE to set beside your component notes. About 10 min.
 
 ### Do
 1. Start the branch and check the cluster is healthy:
@@ -164,6 +165,7 @@ Goal: Add Bookinfo to the ambient mesh with one label, and prove its traffic is 
   - **Inspect or break:** `istioctl ztunnel-config workloads` (HBONE or TCP per workload) before and after the label, and `istioctl ztunnel-config certificates`.
   - **Recall:** Say what a SPIFFE ID looks like and where its three parts come from.
   - **Log and link:** Log any pod you expected to be captured that stayed `TCP`. Day 4 reinstalls the same mesh from Helm.
+- **Tutorial (optional):** [Secure and visualize the application](https://istio.io/latest/docs/ambient/getting-started/secure-and-visualize/). Go to: Add Bookinfo to the mesh. Why: shows the same one-label enrolment and then the Kiali view of the secured traffic. About 15 min.
 
 ### Do
 1. Deploy a client outside the mesh and one inside, using the sample `curl` app:
@@ -218,6 +220,7 @@ Goal: Remove the istioctl install and reinstall the same thing with Helm, from v
   - **Inspect or break:** `helm list -n istio-system`, `helm get values`, and the pod states when ztunnel starts before istio-cni.
   - **Recall:** List the Helm releases in install order and why that order matters.
   - **Log and link:** Log the order mistake in `notes/mistakes.md`. Day 5 adds the first L7 piece on top of this install.
+- **Tutorial (optional):** [Install with Helm](https://istio.io/latest/docs/ambient/install/helm/). Go to: Verify the installation. Why: gives the project's chart order and its checks, to compare with your values files. About 15 min.
 
 ### Do
 1. Uninstall and confirm the namespace is clean (the Bookinfo pods stay up):
@@ -277,6 +280,7 @@ Goal: Add a waypoint proxy for the Bookinfo namespace and see L7 behaviour appea
   - **Inspect or break:** `istioctl waypoint list`, `kubectl logs deploy/waypoint`, and `istioctl analyze` after you remove `istio.io/use-waypoint`.
   - **Recall:** Explain without notes why an HTTPRoute silently does nothing when no waypoint is attached.
   - **Log and link:** Log the silent no-op in `notes/mistakes.md`. Day 6 rebuilds everything from git.
+- **Tutorial (optional):** [Configure waypoint proxies](https://istio.io/latest/docs/ambient/usage/waypoint/). Go to: Deploy a waypoint proxy. Why: covers the traffic types a waypoint handles and how services and pods are attached to one. About 20 min.
 
 ### Do
 1. Create the waypoint and enrol the namespace in it:
