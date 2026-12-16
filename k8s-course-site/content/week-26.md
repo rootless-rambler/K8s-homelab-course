@@ -5,11 +5,11 @@ title: VM operations
 short: Operations
 cluster: lab-k3s and lab-kubeadm
 branch: phase-06/week-26-vm-operations
-summary: Set CPU and memory sizing with instance types, and watch what happens to VMs when you drain a node. For live migration you need more than one node and shared ReadWriteMany storage, so build that on lab-kubeadm with nested virtualization enabled. Finish by running a VM and a containerized app side by side and connecting them.
-lede: You size VMs with instance types instead of hand-written CPU and memory, see what a drain does to a VM on a single node, then bring lab-kubeadm back with nested virtualization and live-migrate a VM between workers while it serves traffic. You finish by connecting a containerized app to a database in a VM and passing the phase 6 gate.
+summary: Set CPU and memory sizing with instance types, and watch what happens to VMs when you drain a node. For live migration you need more than one node and shared ReadWriteMany storage, so build that on lab-kubeadm with nested virtualisation enabled. Finish by running a VM and a containerized app side by side and connecting them.
+lede: You size VMs with instance types instead of hand-written CPU and memory, see what a drain does to a VM on a single node, then bring lab-kubeadm back with nested virtualisation and live-migrate a VM between workers while it serves traffic. You finish by connecting a containerized app to a database in a VM and passing the phase 6 gate.
 links: kvit lm kvmaint kvsnap
 ---
-Days 1, 2, 5 and 6 run on lab-k3s. Days 3 and 4 run on lab-kubeadm, because live migration needs at least two nodes and shared ReadWriteMany storage; lab-kubeadm's workers are KVM guests, so KubeVirt there needs nested virtualization. You shut lab-kubeadm down in week 22; it comes back this week.
+Days 1, 2, 5 and 6 run on lab-k3s. Days 3 and 4 run on lab-kubeadm, because live migration needs at least two nodes and shared ReadWriteMany storage; lab-kubeadm's workers are KVM guests, so KubeVirt there needs nested virtualisation. You shut lab-kubeadm down in week 22; it comes back this week.
 
 ### What you'll have by Sunday
 - Instance types and a preference in `apps/vms/sizing/`, used by rocky1.
@@ -24,6 +24,11 @@ Goal: Replace rocky1's hand-written CPU and memory with an instance type and a p
 - Values in an instance type can't be overridden in the VM: if the VM sets CPU or memory as well, it's rejected. That's the point: sizes are chosen from a list, not hand-tuned per VM.
 - When a VM starts using an instance type, KubeVirt stores a copy of it in a `ControllerRevision`, so later edits to the instance type don't change running VMs unexpectedly.
 - KubeVirt can deploy a set of common instance types (such as the `u1` series) and preferences cluster-wide. Check the served API version and what's installed with `kubectl api-resources` before writing your own.
+- **How to learn this:**
+  - **Anchor:** Instance types and preferences separate size and guest defaults from the VM definition.
+  - **Inspect or break:** `kubectl get virtualmachineclusterinstancetype,virtualmachinepreference` and the `instancetype` reference in the VM spec.
+  - **Recall:** Say what a preference sets.
+  - **Log and link:** Log revision surprises in `notes/mistakes.md`. Day 2 drains.
 
 ### Do
 1. Start the branch on lab-k3s and see what exists:
@@ -107,6 +112,11 @@ Goal: See what each eviction strategy does to a VM when its node is drained, on 
 - A VM's `evictionStrategy` decides: `LiveMigrate` (KubeVirt creates a PDB so the eviction is blocked and migrates the VM instead), `LiveMigrateIfPossible` (migrate if the VM can be migrated, otherwise allow the shutdown), `External` (block and leave it to an outside tool), or `None` (allow the eviction; the VM stops). A cluster-wide default can be set in the KubeVirt resource.
 - On a single node, a VM with `LiveMigrate` blocks the drain, because there's no other node to migrate to. With `None`, the VM is shut down and, with `runStrategy: Always`, waits as unschedulable until you uncordon.
 - The KubeVirt docs show draining only VM pods with `--pod-selector=kubevirt.io=virt-launcher`.
+- **How to learn this:**
+  - **Anchor:** `evictionStrategy` decides what a drain does to a VM: LiveMigrate needs somewhere to go.
+  - **Inspect or break:** `kubectl drain` on single-node lab-k3s and `kubectl get vmi`.
+  - **Recall:** State what each strategy does.
+  - **Log and link:** Log the hang in `notes/mistakes.md`. Day 3 prepares lab-kubeadm.
 
 ### Do
 1. Check rocky1's strategy and the cluster default:
@@ -128,6 +138,12 @@ Goal: See what each eviction strategy does to a VM when its node is drained, on 
 5. Write a table in `notes/week-26.md`: strategy, what the drain did, what happened to the VM, and when you'd use each. Set rocky1 back to the strategy you want for the gate (`None` on a single node is honest) and commit.
 6. Break it on purpose, safely: run a full `kubectl drain $NODE --ignore-daemonsets --delete-emptydir-data` on lab-k3s with a `LiveMigrate` VM and watch it hang. Then `kubectl uncordon $NODE`. This is what a node upgrade would do to you.
 
+**Break/fix.** Step 6 above: drain a single-node cluster with a LiveMigrate VM.
+
+:::details Break/fix answer (try it first)
+The drain hangs, because the VM cannot migrate with nowhere to go and the eviction is refused. Uncordon to recover.
+:::
+
 ### Check yourself
 - Why does a `LiveMigrate` VM block a drain on a single-node cluster?
 - What does KubeVirt create to block the eviction?
@@ -136,13 +152,18 @@ Goal: See what each eviction strategy does to a VM when its node is drained, on 
 Docs: kvmaint drain pdb
 
 ## Day 3: Prepare lab-kubeadm for live migration
-Goal: Bring lab-kubeadm back, confirm nested virtualization works on the workers, and install KubeVirt and CDI there from the pinned manifests.
+Goal: Bring lab-kubeadm back, confirm nested virtualisation works on the workers, and install KubeVirt and CDI there from the pinned manifests.
 
 ### Learn (25 min)
-- Nested virtualization lets a KVM guest run its own KVM guests. The host's KVM module must allow it (`nested` parameter), and the guest must see the CPU's virtualization flag, which `--cpu host-passthrough` from week 8 gives it.
+- Nested virtualisation lets a KVM guest run its own KVM guests. The host's KVM module must allow it (`nested` parameter), and the guest must see the CPU's virtualisation flag, which `--cpu host-passthrough` from week 8 gives it.
 - Live migration copies a running VM's memory to a launcher pod on another node while it keeps running, then switches over. Disks aren't copied, so every disk must be on storage both nodes can use at once: ReadWriteMany. lab-kubeadm's default `nfs-csi` StorageClass provides it.
 - lab-kubeadm has Istio ambient. Keep the `vms` namespace out of the mesh this week, so you're only testing KubeVirt.
 - Keep the same KubeVirt version on both clusters by reusing the pinned manifests; check that lab-kubeadm's Kubernetes version is supported.
+- **How to learn this:**
+  - **Anchor:** Live migration needs two nodes, KVM on both and RWX storage.
+  - **Inspect or break:** `kubectl get nodes -o yaml` for KVM resources and `virt-handler` logs.
+  - **Recall:** List the three prerequisites.
+  - **Log and link:** Log node problems in `notes/mistakes.md`. Day 4 migrates.
 
 ### Do
 1. On the host, check nesting and start lab-kubeadm:
@@ -173,6 +194,12 @@ Goal: Bring lab-kubeadm back, confirm nested virtualization works on the workers
 5. Break it on purpose (read-only): look at `virt-handler`'s logs on a control plane node, or check what the node resources say about KVM on a node without `/dev/kvm`, and write down how KubeVirt tells you a node can't run VMs.
 6. Commit: `git add . && git commit -m "feat: kubevirt and cdi on lab-kubeadm"`.
 
+**Break/fix.** Step 5 above: find how KubeVirt reports a node that cannot run VMs.
+
+:::details Break/fix answer (try it first)
+The node lacks the `devices.kubevirt.io/kvm` resource and virt-handler logs explain why, so VMs do not schedule there.
+:::
+
 ### Check yourself
 - What two things must be true for a KVM guest to run its own KVM guests?
 - Why does live migration need ReadWriteMany storage?
@@ -188,6 +215,11 @@ Goal: Live-migrate a VM between workers while it serves traffic, with `virtctl m
 - Status shows progress in the VMI's `status.migrationState` and in the VMIM's phase. A new launcher pod appears on the target node; when it finishes, the old one completes.
 - With masquerade, the VM keeps its in-guest IP, but its pod IP changes. Clients using a Service follow the new pod automatically; long-lived TCP connections to the old pod IP can break.
 - `evictionStrategy: LiveMigrate` makes `kubectl drain` migrate VMs off a node rather than stop them.
+- **How to learn this:**
+  - **Anchor:** A migration is a VirtualMachineInstanceMigration object; source and target launcher pods overlap.
+  - **Inspect or break:** `kubectl get vmim`, `virtctl migrate`, and a ping loop during it.
+  - **Recall:** Describe the migration phases.
+  - **Log and link:** Log failures in `notes/mistakes.md`. Day 5 pairs VM and pod.
 
 ### Do
 1. Create namespace `vms` on lab-kubeadm and a migratable VM `mig1`: a DataVolume template importing the Rocky 10 image into 12Gi of `nfs-csi` with `ReadWriteMany`, `evictionStrategy: LiveMigrate`, masquerade networking, nginx from cloud-init, and a Service `mig1-web`. Save it in `clusters/lab-kubeadm/vms/mig1.yaml`.
@@ -314,6 +346,11 @@ Goal: Run PostgreSQL in rocky1 on its data disk, and connect a containerized app
 - A common reason to run VMs on Kubernetes is a service that isn't ready for containers, such as a database on a particular OS, next to new containerized apps. Both are on the same network, use the same Services and DNS, and the same NetworkPolicies.
 - The database's data belongs on the data disk, so it survives a rebuild of the root disk. SELinux in the guest needs the right file context on the new data directory.
 - Keep the guest setup in a script in git that's safe to run twice, so the VM's software is as reproducible as its manifest.
+- **How to learn this:**
+  - **Anchor:** A VM is just another Service backend, so pods reach it by name.
+  - **Inspect or break:** `kubectl exec` from an app pod and `psql` through the Service.
+  - **Recall:** Say how the app finds the database.
+  - **Log and link:** Log connection errors in `notes/mistakes.md`. Day 6 is the gate.
 
 ### Do
 1. Switch back to lab-k3s and write `apps/vms/rocky1/pg-setup.sh`, a script you run in the guest that installs `postgresql-server`, puts the data directory on `/data/pgsql` with the right SELinux context, listens on all addresses, allows password logins from the pod network, and creates a database and user `app`:
@@ -406,6 +443,11 @@ Goal: Pass the VM beside a pod gate from git, tag it, and leave both clusters in
 ### Learn (10 min)
 - Gate: "A VM with an imported root disk and a data disk, reachable by name through a Service from a normal pod, defined entirely in git manifests, and recoverable after you delete and recreate it."
 - "Recoverable" means more than the VM object coming back: the data must too, which is why the root and data DataVolumes are standalone and the guest setup is a script in git.
+- **How to learn this:**
+  - **Anchor:** The gate proves the VM, its disks and its Services rebuild from git.
+  - **Inspect or break:** Delete the VM object and re-apply; confirm the app's count continues.
+  - **Recall:** Say each gate requirement and the file behind it.
+  - **Log and link:** Log remaining gaps in `notes/mistakes.md`. Week 27 builds on this.
 
 ### Do
 1. Check that `apps/vms/` holds everything: sizing, rocky1 (DataVolumes, VM, Services, Ingress), netpol, notes app. Run `kubectl diff -k apps/vms` and resolve any difference between the cluster and git.
@@ -419,6 +461,12 @@ Goal: Pass the VM beside a pod gate from git, tag it, and leave both clusters in
    git switch main && git pull
    git tag -a phase-06-complete -m "Phase 6: VM beside a pod gate passed" && git push origin phase-06-complete
    ```
+
+**Break/fix.** Delete rocky1's VM, Services and Ingress and re-apply; compare with the gate list.
+
+:::details Break/fix answer (try it first)
+Anything missing after the re-apply was never committed. Commit it, repeat, and check the app's count continues.
+:::
 
 ### Check yourself
 - Could you recover rocky1 and its data from the repo and the NFS server if the VM object were deleted?

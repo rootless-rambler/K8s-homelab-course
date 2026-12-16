@@ -25,6 +25,13 @@ Goal: Install Terraform on the Rocky host, understand what it's for, and take on
 - `init` writes `.terraform.lock.hcl`, which records the exact provider versions and checksums it chose. Commit it, like a package lock file, so every machine uses the same providers. The `.terraform/` folder (provider binaries) and `terraform.tfstate` stay out of git.
 - Licensing: HashiCorp moved Terraform to the Business Source License in 2023. **OpenTofu** is the open-source fork under the Linux Foundation; its `tofu` command is a drop-in replacement and reads the same `.tf` files. This course works with either. They are drifting apart slowly at the edges (OpenTofu has state encryption, for example), so check the docs for the tool you use.
 
+- **How to learn this:**
+  - Anchor: Terraform compares three things: your configuration, its state and the real world. Plan is the diff; apply makes it true.
+  - Inspect or break: Run `terraform plan`, `terraform show` and `terraform state list`; delete the managed file by hand and plan again.
+  - Recall: Write the init, plan, apply, destroy loop and what each stage touches, from memory.
+  - Log: every init, provider or syntax error and its cause.
+  - Next: Day 2 makes the configuration reusable with variables, locals and outputs.
+
 ### Do
 1. Start the branch and install Terraform from HashiCorp's RHEL repository (Rocky uses the same packages):
    ```bash
@@ -108,6 +115,13 @@ Goal: Make a configuration reusable with typed, validated variables, derive valu
 - **Locals** are named expressions inside a module: build a name prefix once, use it everywhere. **Outputs** print values after apply and let other configurations read them.
 - References make the dependency graph: if resource B uses `A.id`, Terraform creates A first. You rarely need `depends_on`.
 - The random provider makes values once and stores them in state, so they stay the same until you replace the resource. `random_password` marks its result sensitive, so plans show `(sensitive value)`, but the value is still stored in the state file in plain text.
+
+- **How to learn this:**
+  - Anchor: Variables are inputs, locals are private intermediate values, outputs are what other code reads.
+  - Inspect or break: Use `terraform console` to evaluate expressions and `terraform output`; pass a bad `-var` value to trigger a validation message.
+  - Recall: Say the difference between variable, local and output, without notes.
+  - Log: validation or type errors.
+  - Next: Day 3 creates many resources from one value with `count` and `for_each`.
 
 ### Do
 1. Write `iac/learn/02-values/` with three files: `variables.tf` (an `env` string that only allows `dev` or `prod`, a `teams` list of strings, a `length` number defaulting to 2), `main.tf` (the local and random providers, a `random_pet` named from `local.prefix`, a `random_password`, and a `local_file` that writes a summary), and `outputs.tf`.
@@ -205,6 +219,13 @@ Goal: Create many similar resources safely, and read existing data into a config
 - A **data source** reads something Terraform doesn't manage (a file, an existing namespace) and makes its attributes available. It's read during every plan.
 - `terraform fmt` rewrites files into the canonical style and `terraform validate` checks syntax and references without touching any API. Run both before every commit.
 
+- **How to learn this:**
+  - Anchor: `for_each` keys become resource addresses, so they are stable; `count` indexes shift when you remove from the middle.
+  - Inspect or break: Run `terraform state list` before and after removing an item from each style; test expressions in `terraform console`.
+  - Recall: Explain why `for_each` is safer, without notes.
+  - Log: plans that proposed unexpected destroys and why.
+  - Next: Day 4 points the same ideas at lab-k3s with the kubernetes provider.
+
 ### Do
 1. In `iac/learn/02-values`, add a `local_file` with `count = length(var.teams)` that writes one file per team, named from `var.teams[count.index]`. Apply it.
 2. Change `teams` to drop the first entry and run `terraform plan`. Count how many files Terraform wants to replace. Don't apply.
@@ -271,6 +292,13 @@ Goal: Manage a namespace and a ConfigMap on lab-k3s with Terraform, read existin
 - Resources have versioned names (`kubernetes_namespace_v1`, `kubernetes_config_map_v1`); the unversioned names are deprecated. Most use `metadata` and `spec` blocks, and blocks are lists, so you reference `kubernetes_namespace_v1.demo.metadata[0].name`.
 - Terraform only manages what's in its state. It doesn't see other objects in the namespace, and it notices changes only to attributes it tracks.
 - One owner per object: lab-k3s apps belong to Argo CD since week 27. Keep Terraform to namespaces of its own (`tf-*` here), or the two tools will keep undoing each other.
+
+- **How to learn this:**
+  - Anchor: The provider is a client for an API. Terraform owns what it created and sees changes made behind its back at the next plan.
+  - Inspect or break: Run `kubectl edit` on a managed ConfigMap, then `terraform plan` and `terraform state show <address>`.
+  - Recall: Say the difference between a resource and a data source, without notes.
+  - Log: each drift you caused and how the plan described it.
+  - Next: Day 5 adds Helm releases, where the provider's view of the world ends.
 
 ### Do
 1. Write `iac/learn/03-lab-k3s/` with providers pinned to the current major versions and configured for lab-k3s:
@@ -388,6 +416,13 @@ Goal: Install, upgrade and remove a Helm release with Terraform, and learn where
 - Pass values with `values = [yamlencode({...})]` for structured data and `set` for single keys. Pin `version` so a new chart release never arrives without a plan.
 - The provider compares the release's chart, version and values. With its default settings it doesn't diff the live Deployment, so `kubectl scale` goes unnoticed. That's one reason apps are better left to Argo CD, whose self-heal watches the live objects.
 
+- **How to learn this:**
+  - Anchor: A `helm_release` tracks the release and its inputs, not the objects inside the chart.
+  - Inspect or break: Compare `terraform state show helm_release.<name>` with `helm list -A` and `helm get values`; change a value and read the plan.
+  - Recall: Explain what Terraform can and cannot see inside a release.
+  - Log: chart-version and values mistakes.
+  - Next: Day 6 combines everything into one realistic configuration.
+
 ### Do
 1. Find the current podinfo chart version (you added this repo in week 2):
    ```bash
@@ -448,7 +483,7 @@ With default settings, `terraform plan` reports no changes after `kubectl scale`
 - Why pin the chart `version` instead of taking the latest?
 - What changed between version 2 and version 3 of the helm provider syntax?
 
-Docs: tfhelmprov tfhelmrel helmv3 tfhelmtut
+Docs: tfhelmprov tfhelmrel helmv3
 
 ## Day 6 (weekend): Team namespaces from one map, saved plans, rebuild
 Goal: Build a small but realistic configuration that creates namespaces with quotas for several teams from one variable, apply it from a saved plan, and prove you can destroy and rebuild it. Allow about 3 hours.
@@ -457,6 +492,13 @@ Goal: Build a small but realistic configuration that creates namespaces with quo
 - A map of objects is the usual shape for "many similar things with different settings": `map(object({ cpu = string, memory = string }))`. `for_each` over it gives you `each.key` and `each.value.cpu`.
 - `terraform plan -out=tfplan` saves the exact plan; `terraform apply tfplan` applies that plan and nothing else, with no second prompt. CI pipelines and reviews use this so what was reviewed is what gets applied. A saved plan can contain sensitive values, so it's ignored by git.
 - `terraform destroy` followed by `terraform apply` is the cheapest test that your code, not your memory, describes the system.
+
+- **How to learn this:**
+  - Anchor: A saved plan is a reviewed artefact: what was approved is exactly what applies.
+  - Inspect or break: Run `terraform plan -out=tfplan`, `terraform show tfplan`, then change an input and try applying the stale plan.
+  - Recall: Describe the full loop and why `-out` matters in team workflows.
+  - Log: every surprise in the plan output.
+  - Next: Week 32 explains state itself: the thing every plan reads.
 
 ### Do
 1. Destroy the Day 4 and 5 objects (`terraform destroy` in `iac/learn/03-lab-k3s`) and check `tf-demo` is gone.

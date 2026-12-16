@@ -25,6 +25,13 @@ Goal: Install the current Terragrunt release, learn its vocabulary, and run one 
 - `terraform { source = "..." }` tells Terragrunt which module to run. Terragrunt copies the module and the unit into `.terragrunt-cache/`, writes any generated files there, sets `inputs` as `TF_VAR_` variables, and runs `init` for you when it's needed (auto-init).
 - Which binary: Terragrunt runs `tofu` if it's on your `PATH`, otherwise `terraform`. If you have both and want Terraform, set `TG_TF_PATH=terraform`.
 
+- **How to learn this:**
+  - Anchor: A unit is a folder with a `terragrunt.hcl`, one Terraform root module with its own state. Terragrunt wraps Terraform; it does not replace it.
+  - Inspect or break: Run `terragrunt --version`, `terragrunt plan` and `terragrunt render`; look inside `.terragrunt-cache`.
+  - Recall: Define unit, stack and root configuration, without notes.
+  - Log: CLI-version surprises and old-docs forms.
+  - Next: Day 2 moves shared settings into `root.hcl`.
+
 ### Do
 1. Start the branch and install the latest release binary after checking its checksum (the docs also offer an install script):
    ```bash
@@ -94,6 +101,13 @@ Goal: Move the backend and provider settings into shared files that every unit i
 - `remote_state` with a `generate` attribute writes a `backend.tf` into each unit's working directory. Unlike a plain backend block, it can use functions: `path_relative_to_include()` returns the unit's path relative to `root.hcl` (`dev/namespace`), which makes a unique state name per unit.
 - A unit can include several files. `_common/k8s-providers.hcl` with a `generate "providers"` block gives every Kubernetes unit the same provider configuration. `expose = true` on an include makes its locals readable as `include.root.locals.NAME`.
 - Per-environment settings go in `env.hcl` in each environment folder, read with `read_terragrunt_config(find_in_parent_folders("env.hcl"))`.
+
+- **How to learn this:**
+  - Anchor: `root.hcl` holds what every unit shares; `include` brings it in; `generate` writes files so modules stay clean.
+  - Inspect or break: Use `terragrunt render` and `terragrunt info print` to see the merged config; read the generated `backend.tf`.
+  - Recall: Say what `find_in_parent_folders("root.hcl")` finds, without notes.
+  - Log: include-path and generate mistakes.
+  - Next: Day 3 connects units with `dependency` blocks.
 
 ### Do
 1. Write the shared files:
@@ -194,6 +208,13 @@ Goal: Add a second unit that consumes the first unit's outputs, and run the whol
 - Before the other unit has been applied there are no outputs, so a plan of the dependent unit would fail. `mock_outputs` supplies stand-in values, and `mock_outputs_allowed_terraform_commands = ["validate", "plan"]` makes sure they can never reach an `apply`.
 - `terragrunt run --all -- plan` runs `plan` in every unit below the current folder; `run --all -- apply` applies them in dependency order and adds `-auto-approve` to each unit, because the units share one terminal. Read the `run --all` plan before you apply. `run --all -- destroy` goes in reverse order.
 - `terragrunt list --dag --tree` and `terragrunt dag graph` show the order without running anything.
+
+- **How to learn this:**
+  - Anchor: A `dependency` block is a typed link: output of one unit becomes input of another, and sets the run order.
+  - Inspect or break: Run `terragrunt list --dag --tree`, `terragrunt dag graph` and `terragrunt output` in the upstream unit.
+  - Recall: Explain `mock_outputs` and when they are allowed.
+  - Log: ordering and mock-output mistakes.
+  - Next: Day 4 removes copy-paste between environments.
 
 ### Do
 1. Write `iac/modules/podinfo`: inputs `namespace`, `chart_version`, `replicas` (default 1) and `message`; one `helm_release` like week 31's; outputs `release` and `namespace`. Commit it.
@@ -309,6 +330,13 @@ Goal: Remove the copy-paste between dev and prod with a shared unit include, and
 - The usual pattern: dev uses the local path (or `main`) so changes show up at once; prod pins a tag. Promoting a change to prod is a one-line pull request that bumps the `ref`.
 - `--source-update` makes Terragrunt download a git source again, and `--source` points a unit at a local checkout for one run while you debug.
 
+- **How to learn this:**
+  - Anchor: DRY means the environment folder only holds what differs. Prod pins module tags; dev follows your working copy.
+  - Inspect or break: Compare `terragrunt render` output for dev and prod.
+  - Recall: Say what differs between dev and prod, and where each difference lives.
+  - Log: duplicated settings you missed.
+  - Next: Day 5 controls which units a run touches.
+
 ### Do
 1. Write `_common/podinfo.hcl` with the `terraform` source, the `dependency` block and the shared inputs, and shrink both environment units to their includes (`root`, `k8s`, `podinfo`) plus their own inputs (`replicas`, and for prod a pinned source).
 2. Tag the modules and push the tags:
@@ -407,6 +435,13 @@ Goal: Control which units a `run --all` touches, add a hook, and recognise the o
 - Hooks run commands around Terraform: `before_hook` and `after_hook` inside the `terraform` block, with `commands` (which Terraform commands trigger them), `execute` (the command) and `run_on_error`.
 - Translating old docs: `run-all plan` is now `run --all -- plan`; `--terragrunt-non-interactive` is `--non-interactive`; `hclfmt` is `hcl fmt`; `graph-dependencies` is `dag graph`; `TERRAGRUNT_` environment variables are `TG_`.
 
+- **How to learn this:**
+  - Anchor: `run --all` is the stack-level command; `--filter` narrows it; hooks run around Terraform. Old flags are renamed.
+  - Inspect or break: Run `terragrunt run --all --filter './prod/**' -- plan` and its negation; try an old flag to read the message.
+  - Recall: Translate `run-all apply --terragrunt-non-interactive` into the current CLI without notes.
+  - Log: old-doc forms and their new equivalents.
+  - Next: Day 6 promotes a change from dev to prod.
+
 ### Do
 1. From `iac/live`, plan only prod, then everything except prod:
    ```bash
@@ -455,6 +490,13 @@ Goal: Ship a module change through dev to prod with a tag bump, then destroy and
 - Destroying and rebuilding with `run --all` tests the dependency graph as well as the code: if an output is missing or a mock leaks, it shows up here.
 - Terragrunt also has explicit stacks (`terragrunt.stack.hcl`) that generate units from a catalog. This course keeps plain folders of units; read the stacks docs to see when generation pays off.
 
+- **How to learn this:**
+  - Anchor: A change moves by tag: dev proves it, prod adopts it by bumping a ref.
+  - Inspect or break: Run `terragrunt run --all -- plan`; destroy and rebuild both environments.
+  - Recall: Describe the promotion path, without notes.
+  - Log: everything that was not idempotent.
+  - Next: Week 34 uses the whole toolchain to build lab-iac.
+
 ### Do
 1. Change the podinfo module: add a `color` input mapped to the chart's `ui.color` value, default `"#34577c"`. Update its README changelog, commit, and see dev change: `cd ~/k8s-lab/iac/live/dev && terragrunt run --all -- plan`, then apply and check the page with a port-forward.
 2. Tag `podinfo-v0.2.0`, push the tag, bump prod's ref, and plan prod: only the podinfo release should change. Apply it.
@@ -474,7 +516,7 @@ Goal: Ship a module change through dev to prod with a tag bump, then destroy and
    git push && gh pr create --fill --base main && gh pr checks --watch && gh pr merge --merge
    ```
 
-:::details Stuck? Reference solution for the color input (write yours first)
+:::details Stuck? Reference solution for the `color` input (write yours first)
 ```hcl
 variable "color" {
   type    = string

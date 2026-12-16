@@ -239,6 +239,20 @@ function route() {
   document.querySelectorAll('#nav a').forEach(a => { const on = a.getAttribute('href') === navOn; a.classList.toggle('on', on); if (on) a.scrollIntoView({block:'nearest', inline:'nearest'}); });
   pick.value = w ? v : '';
   window.scrollTo(0, 0);
+  const sec = document.querySelector('[data-view].show'), h1 = sec && sec.querySelector('h1');
+  if (h1) document.title = h1.textContent.trim().replace(/\s+/g, ' ') + ' | Kubernetes course';
+  const jump = pendingJump; pendingJump = null;
+  if (jump && sec && sec.contains(jump)) landOn(jump);
+  else if (h1 && routed) { h1.tabIndex = -1; h1.focus({preventScroll: true}); }
+  routed = true;
+}
+let pendingJump = null, routed = false;
+function landOn(el) {
+  el.scrollIntoView({block: 'start'});
+  if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+  el.focus({preventScroll: true});
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1800);
 }
 window.addEventListener('hashchange', route);
 
@@ -306,6 +320,331 @@ document.getElementById('tReset').addEventListener('click', () => {
 });
 
 const hdr = document.querySelector('header.top');
+/* ---------- study controls: modals, search, progress backup, badges, solutions ---------- */
+const el = (tag, attrs, ...kids) => {
+  const n = document.createElement(tag);
+  for (const k in (attrs || {})) { if (k === 'class') n.className = attrs[k]; else if (k === 'text') n.textContent = attrs[k]; else n.setAttribute(k, attrs[k]); }
+  kids.flat().forEach(c => n.append(c));
+  return n;
+};
+let modal = null, lastFocus = null;
+function openModal(ovl, focusEl) {
+  if (modal) closeModal(true);
+  lastFocus = document.activeElement;
+  ovl.hidden = false; modal = ovl;
+  document.documentElement.classList.add('lock');
+  (focusEl || ovl.querySelector('.dlg')).focus();
+}
+function closeModal(keepFocus) {
+  if (!modal) return;
+  modal.hidden = true; modal = null;
+  document.documentElement.classList.remove('lock');
+  if (!keepFocus && lastFocus && document.contains(lastFocus) && lastFocus.focus) lastFocus.focus({preventScroll: true});
+}
+function makeModal(id, title, body) {
+  const h = el('h2', {id: id + 'T', text: title});
+  const x = el('button', {class: 'btn ghost sm dx', type: 'button', 'aria-label': 'Close'}, 'Close');
+  const dlg = el('div', {class: 'dlg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': id + 'T', tabindex: '-1'}, el('div', {class: 'dh2'}, h, x), body);
+  const ovl = el('div', {class: 'ovl', id, hidden: ''}, dlg);
+  ovl.addEventListener('mousedown', e => { if (e.target === ovl) closeModal(); });
+  x.addEventListener('click', () => closeModal());
+  document.body.append(ovl);
+  return ovl;
+}
+document.addEventListener('keydown', e => {
+  if (modal && e.key === 'Escape') { e.preventDefault(); closeModal(); return; }
+  if (modal && e.key === 'Tab') {
+    const f = [...modal.querySelectorAll('button,input,textarea,select,a[href],[tabindex="0"]')].filter(n => !n.disabled && n.offsetParent !== null);
+    if (!f.length) return;
+    const a = document.activeElement, first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (a === first || a === modal.querySelector('.dlg'))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+    else if (!modal.contains(a)) { e.preventDefault(); first.focus(); }
+    return;
+  }
+  const t = e.target, typing = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+  const k = e.key.toLowerCase();
+  if ((k === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey) || (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+    if (typing) return;
+    e.preventDefault();
+    if (modal === srch.ovl) closeModal(); else srch.open();
+  }
+});
+
+/* search */
+const srch = (() => {
+  let index = null, results = [], active = -1, tokens = [];
+  const input = el('input', {id: 'srchIn', type: 'text', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'srchList', 'aria-autocomplete': 'list', 'aria-label': 'Search phases, weeks, days, concepts and commands', placeholder: 'Search phases, weeks, days, commands…', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off'});
+  const list = el('ul', {id: 'srchList', role: 'listbox', 'aria-label': 'Search results', class: 'sres'});
+  const stat = el('p', {class: 'small', role: 'status', 'aria-live': 'polite'});
+  const body = el('div', {}, input, stat, list, el('p', {class: 'small hint'}, 'Up and down to choose, Enter to jump, Esc to close. Press / or Ctrl+K any time.'));
+  const ovl = makeModal('srchOvl', 'Search the course', body);
+  ovl.classList.add('top');
+  ovl.querySelector('.dh2 h2').classList.add('vh');
+
+  const clip = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+  const norm = s => s.replace(/\s+/g, ' ').trim();
+  function build() {
+    const out = [];
+    const add = (kind, title, ctx, hay, view, node, extra) => out.push(Object.assign({kind, title, ctx, hay: (title + ' ' + hay).toLowerCase(), tl: title.toLowerCase(), view, node}, extra || {}));
+    document.querySelectorAll('[data-view]').forEach(sec => {
+      const view = sec.dataset.view, h1 = sec.querySelector('h1'), wl = sec.querySelector('.wl');
+      const wk = /^week-(\d+)$/.exec(view), ph = /^phase-(\d+)$/.exec(view);
+      let title = h1 ? norm(h1.textContent) : view, kind = 'Page';
+      if (wk) { kind = 'Week'; title = 'Week ' + wk[1] + ': ' + title; }
+      else if (ph) { kind = 'Phase'; title = 'Phase ' + ph[1] + ': ' + title; }
+      const lede = sec.querySelector('.lede');
+      add(kind, title, wl ? norm(wl.textContent) : '', lede ? norm(lede.textContent) : '', view, null);
+      const where = n => { const d = n.closest('.day'), h = (d || n.closest('.band')) && (d || n.closest('.band')).querySelector('h2'); return h ? norm(h.textContent) : title; };
+      sec.querySelectorAll('.day').forEach(d => {
+        const h2 = d.querySelector('h2'), goal = d.querySelector('.goal');
+        add('Day', norm(h2 ? h2.textContent : d.id), (wk ? 'Week ' + wk[1] : title), goal ? norm(goal.textContent.replace(/^Goal:\s*/, '')) : '', view, d);
+        d.querySelectorAll('h3').forEach(h3 => {
+          if (!/^Learn/.test(h3.textContent)) return;
+          const ul = h3.nextElementSibling;
+          if (ul) ul.querySelectorAll(':scope > li').forEach(li => { const t = norm(li.textContent); add('Learn', clip(t, 110), norm(h2.textContent), t, view, li); });
+        });
+        d.querySelectorAll('ol.do > li').forEach(li => {
+          const p = li.querySelector(':scope > p') || li, t = norm(p.textContent); if (t) add('Step', clip(t, 110), norm(h2.textContent), '', view, li);
+        });
+      });
+      sec.querySelectorAll('.card').forEach(c => {
+        const h3 = c.querySelector('h3'); if (h3) add('Concept', norm(h3.textContent), where(c), norm(c.textContent), view, c);
+      });
+      sec.querySelectorAll('.code').forEach(c => {
+        const code = c.querySelector('code'); if (!code) return;
+        const txt = code.textContent, lines = txt.split('\n').map(l => l.trim()).filter(Boolean);
+        const first = lines.find(l => !/^#/.test(l)) || lines[0] || '';
+        add('Command', clip(first, 110), where(c), txt, view, c, {lines});
+      });
+    });
+    return out;
+  }
+  const KIND_W = {Phase: 0, Week: 0, Page: 1, Day: 2, Concept: 4, Learn: 5, Step: 6, Command: 6};
+  function score(e, toks, q) {
+    let s = KIND_W[e.kind] || 0;
+    if (e.tl === q) s -= 60; else if (e.tl.startsWith(q)) s -= 40;
+    for (const t of toks) {
+      const i = e.hay.indexOf(t); if (i < 0) return null;
+      const ti = e.tl.indexOf(t);
+      s += ti >= 0 ? ti / 20 - 6 : 14 + Math.min(i, 400) / 40;
+      if (i === 0 || /[\s\-\/:._]/.test(e.hay[i - 1])) s -= 3;
+    }
+    return s;
+  }
+  function fuzzy(e, q) {
+    let j = 0; const t = e.tl;
+    for (let i = 0; i < t.length && j < q.length; i++) if (t[i] === q[j]) j++;
+    return j === q.length ? 100 + t.length / 10 : null;
+  }
+  function hl(text) {
+    const f = document.createDocumentFragment(); if (!tokens.length) { f.append(text); return f; }
+    const re = new RegExp('(' + tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'ig');
+    text.split(re).forEach((p, i) => f.append(i % 2 ? el('mark', {text: p}) : p));
+    return f;
+  }
+  function run() {
+    const q = input.value.trim().toLowerCase();
+    tokens = q.split(/\s+/).filter(Boolean); results = []; active = -1;
+    if (!q) { render(); return; }
+    if (!index) index = build();
+    let r = [];
+    index.forEach(e => { const s = score(e, tokens, q); if (s !== null) r.push([s, e]); });
+    if (!r.length && q.length > 1) index.forEach(e => { const s = fuzzy(e, q.replace(/\s+/g, '')); if (s !== null) r.push([s, e]); });
+    r.sort((a, b) => a[0] - b[0]);
+    results = r.slice(0, 40).map(x => x[1]);
+    render();
+  }
+  function render() {
+    list.textContent = '';
+    input.setAttribute('aria-expanded', results.length ? 'true' : 'false');
+    input.removeAttribute('aria-activedescendant');
+    if (!input.value.trim()) stat.textContent = 'Type to search.';
+    else stat.textContent = results.length ? results.length + (results.length === 40 ? '+' : '') + ' results' : 'No matches.';
+    results.forEach((e, i) => {
+      let line = e.title;
+      if (e.kind === 'Command' && e.lines) line = e.lines.find(l => tokens.every(t => l.toLowerCase().includes(t))) || e.lines.find(l => tokens.some(t => l.toLowerCase().includes(t))) || e.title;
+      const li = el('li', {id: 'sr' + i, role: 'option', 'aria-selected': 'false', class: 'sr'},
+        el('span', {class: 'sk k-' + e.kind.toLowerCase()}, e.kind),
+        el('span', {class: 'st' + (e.kind === 'Command' ? ' mono' : '')}, hl(clip(line, 140))),
+        e.ctx ? el('span', {class: 'sc small'}, e.ctx) : '');
+      li.addEventListener('mousemove', () => { if (active !== i) setActive(i, true); });
+      li.addEventListener('click', () => go(i));
+      list.append(li);
+    });
+  }
+  function setActive(i, noScroll) {
+    const old = list.children[active]; if (old) old.setAttribute('aria-selected', 'false');
+    active = i;
+    const n = list.children[i];
+    if (!n) { input.removeAttribute('aria-activedescendant'); return; }
+    n.setAttribute('aria-selected', 'true'); input.setAttribute('aria-activedescendant', n.id);
+    if (!noScroll) n.scrollIntoView({block: 'nearest'});
+  }
+  function go(i) {
+    const e = results[i]; if (!e) return;
+    closeModal(true);
+    const cur = views.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+    pendingJump = e.node;
+    if (cur === e.view) route(); else location.hash = '#' + e.view;
+  }
+  input.addEventListener('input', run);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (results.length) setActive((active + 1) % results.length); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (results.length) setActive((active - 1 + results.length) % results.length); }
+    else if (e.key === 'Enter') { e.preventDefault(); go(active >= 0 ? active : 0); }
+  });
+  function open() { openModal(ovl, input); input.select(); if (!input.value) render(); }
+  return {open, ovl};
+})();
+
+/* progress backup: export, import, reset */
+const prog = (() => {
+  const valid = new Set(Object.values(items).flat());
+  const FORMAT = 'k8s-course-progress';
+  const msg = el('p', {class: 'pmsg', role: 'status', 'aria-live': 'polite'});
+  const say = (t, bad) => { msg.textContent = t; msg.classList.toggle('bad', !!bad); };
+  const count = () => Object.keys(done).filter(k => valid.has(k)).length;
+  const payload = () => JSON.stringify({format: FORMAT, version: 1, exported: new Date().toISOString(), done}, null, 2);
+
+  const dl = el('button', {class: 'btn sm', type: 'button'}, 'Download JSON');
+  const cp = el('button', {class: 'btn ghost sm', type: 'button'}, 'Copy JSON');
+  dl.addEventListener('click', () => {
+    try {
+      const url = URL.createObjectURL(new Blob([payload()], {type: 'application/json'}));
+      const a = el('a', {href: url, download: 'k8s-course-progress-' + new Date().toISOString().slice(0, 10) + '.json'});
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      say('Exported ' + count() + ' items. If nothing downloaded, use Copy JSON instead.');
+    } catch (err) { say('The download was blocked here. Use Copy JSON instead.', true); }
+  });
+  cp.addEventListener('click', () => {
+    const fail = () => { paste.value = payload(); paste.select(); say('Copy was blocked: the JSON is in the box below, select and copy it by hand.', true); };
+    try { navigator.clipboard.writeText(payload()).then(() => say('Copied ' + count() + ' items to the clipboard.'), fail); } catch (err) { fail(); }
+  });
+
+  const file = el('input', {type: 'file', accept: 'application/json,.json', id: 'impFile'});
+  const paste = el('textarea', {id: 'impText', rows: '3', 'aria-label': 'Or paste progress JSON here', placeholder: 'Or paste progress JSON here', spellcheck: 'false'});
+  const load = el('button', {class: 'btn ghost sm', type: 'button'}, 'Check pasted JSON');
+  const mode = el('fieldset', {class: 'mode', hidden: ''}, el('legend', {text: 'How should it be applied?'}),
+    el('label', {}, el('input', {type: 'radio', name: 'impMode', value: 'merge', checked: ''}), ' Merge: keep what you have and add the imported ticks'),
+    el('label', {}, el('input', {type: 'radio', name: 'impMode', value: 'replace'}), ' Replace: discard current progress and use the imported file'));
+  const sum = el('p', {class: 'small', hidden: ''});
+  const apply = el('button', {class: 'btn sm', type: 'button', hidden: ''}, 'Apply import');
+  let pending = null, armed = 0;
+  const disarm = () => { clearTimeout(armed); apply.textContent = 'Apply import'; apply.classList.remove('arm'); };
+  mode.addEventListener('change', disarm);
+
+  function parse(text) {
+    let o; try { o = JSON.parse(text); } catch (e) { return {err: 'That is not valid JSON.'}; }
+    if (o && typeof o === 'object' && !Array.isArray(o) && o.done && typeof o.done === 'object' && !Array.isArray(o.done)) {
+      if (o.format && o.format !== FORMAT) return {err: 'This file is not a course progress export.'};
+      o = o.done;
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return {err: 'Expected an object of finished item ids.'};
+    const ok = {}; let skipped = 0, bad = 0;
+    for (const k of Object.keys(o)) {
+      const v = o[k];
+      if (!(v === true || (typeof v === 'number' && isFinite(v) && v > 0))) { bad++; continue; }
+      if (!valid.has(k)) { skipped++; continue; }
+      ok[k] = v === true ? Date.now() : v;
+    }
+    if (!Object.keys(ok).length) return {err: 'No known progress ids found in that file' + (skipped + bad ? ' (' + (skipped + bad) + ' entries ignored).' : '.')};
+    return {ok, skipped, bad};
+  }
+  function stage(text) {
+    disarm(); const r = parse(text);
+    if (r.err) { pending = null; mode.hidden = sum.hidden = apply.hidden = true; say(r.err, true); return; }
+    pending = r.ok;
+    const n = Object.keys(r.ok).length, fresh = Object.keys(r.ok).filter(k => !done[k]).length;
+    sum.textContent = n + ' finished items found, ' + fresh + ' not ticked yet here. You have ' + count() + ' now.' + (r.skipped + r.bad ? ' ' + (r.skipped + r.bad) + ' unrecognised entries will be ignored.' : '');
+    mode.hidden = sum.hidden = apply.hidden = false; say('');
+  }
+  file.addEventListener('change', () => {
+    const f = file.files[0]; if (!f) return;
+    if (f.size > 1e6) { say('That file is too large to be a progress export.', true); return; }
+    const r = new FileReader();
+    r.onload = () => stage(String(r.result)); r.onerror = () => say('Could not read that file.', true);
+    r.readAsText(f);
+  });
+  load.addEventListener('click', () => { if (paste.value.trim()) stage(paste.value); else say('Paste some JSON first.', true); });
+  apply.addEventListener('click', () => {
+    if (!pending) return;
+    const replace = mode.querySelector('input:checked').value === 'replace';
+    if (!armed) {
+      apply.textContent = replace ? 'Click again to replace everything' : 'Click again to merge';
+      apply.classList.add('arm'); armed = setTimeout(() => { armed = 0; disarm(); }, 6000); return;
+    }
+    clearTimeout(armed); armed = 0;
+    done = replace ? Object.assign({}, pending) : Object.assign({}, done, Object.fromEntries(Object.entries(pending).filter(([k]) => !done[k])));
+    save(); refresh();
+    say((replace ? 'Replaced: ' : 'Merged: ') + count() + ' items are now ticked.');
+    pending = null; mode.hidden = sum.hidden = apply.hidden = true; disarm(); file.value = ''; paste.value = '';
+  });
+
+  const word = el('input', {type: 'text', id: 'rstWord', 'aria-label': 'Type RESET to confirm', placeholder: 'RESET', autocomplete: 'off', spellcheck: 'false', class: 'rst'});
+  const rst = el('button', {class: 'btn sm danger', type: 'button', disabled: ''}, 'Reset all progress');
+  word.addEventListener('input', () => { rst.disabled = word.value.trim() !== 'RESET'; });
+  rst.addEventListener('click', () => {
+    if (word.value.trim() !== 'RESET') return;
+    done = {}; save(); refresh(); word.value = ''; rst.disabled = true;
+    say('Progress cleared. Import your backup if that was a mistake.');
+  });
+
+  const body = el('div', {class: 'pbody'},
+    el('p', {class: 'small'}, 'Progress lives in this browser only. Export a copy now and then, or to move it to another machine.'),
+    el('section', {}, el('h3', {text: 'Export'}), el('div', {class: 'btns'}, dl, cp)),
+    el('section', {}, el('h3', {text: 'Import'}), el('label', {class: 'small', for: 'impFile'}, 'Choose a progress JSON file'), file, paste, load, mode, sum, apply),
+    el('section', {}, el('h3', {text: 'Reset'}), el('p', {class: 'small'}, 'This clears every tick on this device. Export first. Type RESET to unlock the button.'), el('div', {class: 'btns'}, word, rst)),
+    msg);
+  const ovl = makeModal('progOvl', 'Progress backup', body);
+  return {open: () => { say(''); openModal(ovl, ovl.querySelector('.dlg')); }};
+})();
+
+/* header buttons, home link and skip link */
+(() => {
+  const ico = d => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 20 20'); s.setAttribute('width', '18'); s.setAttribute('height', '18'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = d; return s; };
+  const sb = el('button', {class: 'hbtn', type: 'button', 'aria-label': 'Search the course', 'aria-keyshortcuts': '/ Control+K Meta+K'}, ico('<circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2"/>'), el('span', {class: 'hl', text: 'Search'}), el('kbd', {text: '/'}));
+  const pb = el('button', {class: 'hbtn', type: 'button', 'aria-label': 'Progress backup: export, import or reset', 'aria-haspopup': 'dialog'}, ico('<path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M3 15h14" fill="none" stroke="currentColor" stroke-width="2"/>'), el('span', {class: 'hl', text: 'Backup'}));
+  sb.addEventListener('click', () => srch.open()); pb.addEventListener('click', () => prog.open());
+  hdr.querySelector('.wrap').insertBefore(el('div', {class: 'hbtns'}, sb, pb), pick);
+  const btns = document.querySelector('[data-view="home"] .hero .btns');
+  if (btns) { const b = el('button', {class: 'btn ghost', type: 'button'}, 'Back up progress'); b.addEventListener('click', () => prog.open()); btns.append(b); }
+  const main = document.querySelector('main'), skip = el('a', {class: 'skip', href: '#home'}, 'Skip to content');
+  main.tabIndex = -1;
+  skip.addEventListener('click', e => { e.preventDefault(); const h = document.querySelector('[data-view].show h1'); (h || main).tabIndex = -1; (h || main).focus(); });
+  document.body.prepend(skip);
+})();
+
+/* cluster badges: colour plus a shape and the words, never colour alone */
+document.querySelectorAll('.tag').forEach(t => {
+  const m = /^Cluster:\s*(.*)$/.exec(t.textContent.trim()); if (!m) return;
+  const names = [...new Set((m[1].match(/lab-(k3s|kubeadm|iac)/g) || []).map(x => x.slice(4)))];
+  if (/\bboth\b/i.test(m[1]) && !names.length) names.push('k3s', 'kubeadm');
+  if (!names.length) return;
+  t.classList.add('cl', 'cl-' + (names.length > 1 ? 'multi' : names[0]));
+  t.style.setProperty('--c1', `var(--cl-${names[0]})`); t.style.setProperty('--c2', `var(--cl-${names[1] || names[0]})`);
+  t.dataset.cluster = names.join('+');
+  t.title = 'Target cluster: ' + m[1];
+});
+
+/* expand / collapse all reference solutions */
+(() => {
+  const groups = [];
+  document.querySelectorAll('[data-view]').forEach(sec => {
+    const ds = [...sec.querySelectorAll('details')]; if (!ds.length) return;
+    const b = el('button', {class: 'solbtn', type: 'button'});
+    const sync = () => { const open = ds.filter(d => d.open).length; b.textContent = open === ds.length ? 'Collapse all solutions' : 'Expand all solutions'; b.setAttribute('aria-label', b.textContent + ' (' + ds.length + ' on this page)'); };
+    b.addEventListener('click', () => { const to = !ds.every(d => d.open); ds.forEach(d => { d.open = to; }); sync(); });
+    const bar = sec.querySelector('.sub .wrap');
+    if (bar) bar.append(b); else { const f = sec.querySelector('.day'); if (f) f.parentNode.insertBefore(el('div', {class: 'solbar'}, b), f); else return; }
+    groups.push(sync); sync();
+  });
+  document.addEventListener('toggle', e => { if (e.target.tagName === 'DETAILS') groups.forEach(f => f()); }, true);
+})();
+
+/* quiz answers announce themselves */
+document.querySelectorAll('.q .why').forEach(w => w.setAttribute('role', 'status'));
+
 const setH = () => document.documentElement.style.setProperty('--hh', hdr.offsetHeight + 'px');
 const hro = new ResizeObserver(setH); hro.observe(hdr);
 refresh();

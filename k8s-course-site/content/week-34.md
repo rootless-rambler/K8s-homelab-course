@@ -26,6 +26,13 @@ Goal: Prepare the host for the libvirt provider, and create the lab-iac network 
 - Fixed addresses come from DHCP host entries in the network (MAC to IP). The VMs unit must use the same MACs, so both units read one `nodes` map from `env.hcl`.
 - lab-iac gets its own network, `192.168.150.0/24`, so it can never collide with lab-kubeadm on `default` (`192.168.122.0/24`).
 
+- **How to learn this:**
+  - Anchor: The libvirt provider turns libvirt XML objects into resources: network, volume, domain. One `nodes` map feeds network and VMs.
+  - Inspect or break: Run `virsh net-list --all`, `virsh net-dumpxml lab-iac` and `virsh vol-list default`.
+  - Recall: Say why both units need the same `nodes` map.
+  - Log: provider-version and attribute-shape mistakes.
+  - Next: Day 2 boots VMs from the base image with cloud-init.
+
 ### Do
 1. Start the branch and add yourself to the `libvirt` group, then log out and back in so the group applies:
    ```bash
@@ -188,7 +195,15 @@ Goal: Boot two Rocky Linux 10 VMs from the base image with cloud-init, install K
 - Each node gets three things: a qcow2 overlay disk, a cloud-init ISO built from a template (`templatefile()`) and a domain with a fixed MAC on the lab-iac network. cloud-init creates the `lab` user with your key and installs K3s: the server first, the agent joining it with a shared token from `random_password`.
 - `memory` on a domain is in libvirt's default unit (KiB) unless you set `memory_unit = "MiB"`. The provider passes values straight into the XML, so a missing unit gives you a 4 MiB VM, not 4 GiB. `cpu = { mode = "host-passthrough" }` matters because Rocky Linux 10 needs x86-64-v3, as in week 8.
 - Terraform can't log into a VM by itself. A `terraform_data` resource with a `local-exec` provisioner runs a script on your host after the VMs exist: wait for K3s, copy its kubeconfig, rewrite the server address. Provisioners are a last resort; here they bridge to the next unit.
+- lab-iac's K3s server is installed with `--cluster-cidr 10.52.0.0/16 --service-cidr 10.53.0.0/16`, because K3s's defaults (`10.42.0.0/16` and `10.43.0.0/16`) are what lab-k3s already uses. Different pod and Service ranges keep the clusters distinct if you ever route between them.
 - The token and the kubeconfig end up in state. That's acceptable for a disposable lab whose state sits in an access-controlled namespace; write it down as a known trade-off.
+
+- **How to learn this:**
+  - Anchor: A node is a disk overlay, a cloud-init ISO and a domain. cloud-init installs K3s; a provisioner fetches the kubeconfig.
+  - Inspect or break: Run `virsh dumpxml iac-cp1`, `cloud-init status --long` over ssh and `kubectl --kubeconfig ~/.kube/lab-iac.yaml get nodes`.
+  - Recall: Explain `memory_unit` and why the kubeconfig comes from a provisioner.
+  - Log: each unit mistake and its symptom.
+  - Next: Day 3 installs Argo CD and hands apps over.
 
 ### Do
 1. Write `iac/modules/k3s-vms`: `versions.tf` (libvirt and random), `variables.tf`, the cloud-init template, the kubeconfig script, `main.tf` and `outputs.tf`. Use the reference solution if you get stuck on the v0.9 domain schema.
@@ -255,7 +270,7 @@ users:
 runcmd:
   - systemctl disable --now firewalld || true
 %{ if role == "server" ~}
-  - curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=${k3s_channel} K3S_TOKEN=${token} sh -s - server --node-ip ${ip} --tls-san ${ip} --write-kubeconfig-mode 0644
+  - curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=${k3s_channel} K3S_TOKEN=${token} sh -s - server --node-ip ${ip} --cluster-cidr 10.52.0.0/16 --service-cidr 10.53.0.0/16 --tls-san ${ip} --write-kubeconfig-mode 0644
 %{ else ~}
   - curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=${k3s_channel} K3S_URL=https://${server_ip}:6443 K3S_TOKEN=${token} sh -s - agent --node-ip ${ip}
 %{ endif ~}
@@ -409,6 +424,31 @@ Goal: Bootstrap Argo CD on lab-iac with the helm provider and hand the apps to i
 - The handoff on lab-iac: Terraform installs Argo CD with `helm_release`, then one more release of the `argocd-apps` chart creates the first Application. From then on Argo CD syncs apps from their sources, and Terraform never touches them. Week 27's app of apps works the same way.
 - Why a chart for the Application and not `kubernetes_manifest`: `kubernetes_manifest` needs the cluster and the Application CRD to exist at plan time, which is never true on a fresh cluster. A Helm release only needs them at apply time, after Argo CD is installed.
 - The add-ons module configures its helm provider itself, from the kubeconfig path the VMs unit outputs. That's acceptable because Terragrunt runs it as a root module, never as a child module. A reusable child module would leave provider configuration to its caller.
+- The ownership boundary, which you will copy into the README:
+
+  | Layer | Owner | Changes when |
+  |---|---|---|
+  | libvirt network, base image, VMs, cloud-init | Terraform (Terragrunt units `network`, `vms`) | you resize or rebuild the lab |
+  | K3s install and the kubeconfig | cloud-init, via the `vms` unit | you change the K3s channel or flags |
+  | Argo CD install and its first Application | Terraform (`addons` unit, two `helm_release`s) | you upgrade Argo CD or change the bootstrap |
+  | Everything the Application syncs | Argo CD, from git | any pull request |
+  | State of every unit | Secrets in the `tfstate` namespace on lab-k3s | every apply |
+
+  Rule: no object has two owners. If Terraform would have to change something Argo CD syncs, move that object to git; if git would have to create something Argo CD needs to start, move it to Terraform.
+- The bootstrap order from bare host to GitOps reconciling apps, with the unit that does each step:
+  1. Host ready: `libvirt` group, `default` pool, free memory, SSH key, and your `lab-k3s` context (holds the state).
+  2. `network` unit: libvirt network, DHCP reservations and the base image.
+  3. `vms` unit: overlays, cloud-init ISOs and domains; K3s starts; the script writes `~/.kube/lab-iac.yaml`.
+  4. `addons` unit: Argo CD chart, then the `argocd-apps` chart that creates the first Application.
+  5. Argo CD syncs apps from git. From here, only pull requests change what runs.
+  6. Rebuild or hand-off: to change infrastructure, edit `iac/` and run `terragrunt run --all -- apply`; to change an app, edit git; to start clean, `terragrunt run --all -- destroy` then `apply` again.
+
+- **How to learn this:**
+  - Anchor: Terraform builds what must exist before apps run; Argo CD owns everything it syncs. Nothing has two owners.
+  - Inspect or break: Run `kubectl -n argocd get applications`, `argocd app diff` and `terragrunt plan`; delete a managed app object and see who restores it.
+  - Recall: Fill in the ownership table without notes.
+  - Log: any object you found with two owners.
+  - Next: Day 4 destroys and rebuilds the whole stack.
 
 ### Do
 1. Find the current chart versions and pin them:
@@ -549,6 +589,13 @@ Goal: Build and destroy lab-iac with single commands, make the second plan empty
 - **Idempotent** means a second `plan` straight after an `apply` shows no changes. If a unit keeps showing the same change, find the attribute in the plan: it's either a real bug in your code or a provider quirk. For quirks, `lifecycle { ignore_changes = [...] }` with a comment that names the cause is the usual fix.
 - Drift on VMs looks like a stopped domain, a hand-edited XML or a deleted disk. The next plan tries to put the declared state back, or tells you it can't.
 
+- **How to learn this:**
+  - Anchor: Idempotent means a second plan is empty. Anything else is a bug or a provider quirk to explain.
+  - Inspect or break: Run `terragrunt run --all -- plan`, `terragrunt run --all -- state list` and break a disk behind Terraform's back.
+  - Recall: Describe destroy order and why.
+  - Log: each `ignore_changes` with its reason.
+  - Next: Day 5 catches mistakes before merge.
+
 ### Do
 1. Destroy and rebuild, timing both, then check idempotency:
    ```bash
@@ -579,7 +626,7 @@ Destroy removes, in order, the two Helm releases, the kubeconfig file, the domai
 - Did every unit plan clean after a rebuild? If you added an `ignore_changes`, what's the reason?
 - What did Terraform do about the stopped VM and the deleted disk?
 
-Docs: tgrun tfdestroy tflifecycle tfrefresh
+Docs: tgrun tfdestroy tflifecycle tfplan
 
 ## Day 5: Checks in pre-commit and CI
 Goal: Stop broken Terraform and Terragrunt code before it merges, with `fmt`, `validate` and `tflint` in pre-commit and CI, and a `plan` before every push.
@@ -589,6 +636,13 @@ Goal: Stop broken Terraform and Terragrunt code before it merges, with `fmt`, `v
 - `plan` needs the real backend and the real providers: lab-k3s for state, libvirt on your host, the lab-iac API. GitHub's runners can't reach any of them, so here `plan` runs locally in a pre-push hook. In a company, the same job runs on a runner inside the network, often posting the plan on the pull request.
 - As in week 29, keep the logic in one script, `ci/iac-check.sh`, and call it from both pre-commit and CI so they can't drift apart.
 - Reusable modules don't commit a `.terraform.lock.hcl`; the root configurations that use them pin providers. Ignore the lock files that `validate` creates in module folders.
+
+- **How to learn this:**
+  - Anchor: Static checks need no cluster; plans do. Keep the logic in one script called from hook and CI.
+  - Inspect or break: Run `pre-commit run iac-check --all-files`, `tflint --recursive` and `terragrunt hcl fmt --check`.
+  - Recall: Say which checks run in CI and which only locally, and why.
+  - Log: each finding from TFLint that validate missed.
+  - Next: Day 6 is the gate: rebuild from a clean clone.
 
 ### Do
 1. Install TFLint from its releases and configure it:
@@ -704,6 +758,13 @@ Goal: Pass the phase 8 gate by rebuilding lab-iac from a fresh clone with one co
 - Gate: "Destroy lab-iac completely, then rebuild it from a fresh clone of k8s-lab with one `terragrunt run --all -- apply`: the libvirt network, the VMs, K3s and the Argo CD bootstrap, with every unit's state and lock on lab-k3s. A second plan shows no changes, the checks pass in CI, and the README explains where Terraform stops and GitOps takes over."
 - A fresh clone proves the repo is enough: no forgotten local files, no `.terragrunt-cache` doing the work, no edits that were never committed. The only inputs from outside git are your SSH key, your kubeconfig for lab-k3s and the state Secrets on lab-k3s.
 
+- **How to learn this:**
+  - Anchor: A clean clone proves the repo is enough. The only external inputs are your SSH key, your kubeconfig and the state on lab-k3s.
+  - Inspect or break: Run the rebuild from `/tmp/k8s-lab-gate`, then `terragrunt run --all -- plan` and `kubectl get nodes`.
+  - Recall: List the external inputs without notes.
+  - Log: anything that only worked from your working copy.
+  - Next: Next: use lab-iac as a disposable cluster whenever you need one.
+
 ### Do
 1. Merge the week's branch first, so the clone has everything:
    ```bash
@@ -731,7 +792,8 @@ Goal: Pass the phase 8 gate by rebuilding lab-iac from a fresh clone with one co
    rm -rf /tmp/k8s-lab-gate
    ```
    Push the README commit through a pull request if `main` is protected.
-6. Decide what stays running. lab-iac is disposable: destroy it (`terragrunt run --all -- destroy`) to free memory, and rebuild it whenever you want a clean cluster. Keep lab-k3s running, because it holds the Terraform state.
+6. Break it on purpose: before the rebuild, rename `~/.ssh/id_ed25519.pub` aside and run `terragrunt plan` in `vms/`. Read the error from `file()`, then put it back. This is an input from outside git, and the README must name it.
+7. Decide what stays running. lab-iac is disposable: destroy it (`terragrunt run --all -- destroy`) to free memory, and rebuild it whenever you want a clean cluster. Keep lab-k3s running, because it holds the Terraform state.
 
 :::details Stuck? Common reasons the clean-clone rebuild fails
 - A module or include path that only worked from your working copy: a hard-coded `~/k8s-lab` instead of `get_repo_root()`.

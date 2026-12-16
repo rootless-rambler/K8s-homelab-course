@@ -4,7 +4,7 @@ Dec 14, 2026
 
 ## Overview
 
-This course takes you from your first K3s deployments to the CKA exam, then on to Istio and KubeVirt, in seven phases over about 30 weeks. Everything you do is committed to one git repo.
+This course takes you from your first K3s deployments to the CKA exam, then on to Istio and KubeVirt, in eight phases over about 34 weeks. Everything you do is committed to one git repo.
 
 The order is deliberate. The CKA comes first because it gives you the skills the other two build on (networking, storage, RBAC, troubleshooting) and a concrete exam to aim at. Istio comes next because it extends Kubernetes networking and security. KubeVirt follows because it leans on storage, networking and operators, which you'll have practised by then. A GitOps capstone ties the lot together.
 
@@ -14,24 +14,25 @@ Every phase has the same shape: what to learn, labs to build, drills to repeat, 
 
 ## At a glance
 
-*Diagram: Seven phases, with the CKA exam as the first big gate (roadmap · 7 phases, 7 gates)*
+*Diagram: Eight phases, with the CKA exam as the first big gate (roadmap · 8 phases, 8 gates)*
 
 Each phase ends at a gate, and the CKA exam in phase 4 is the first major one. Istio, KubeVirt and the GitOps capstone build on it.
 
 ## Lab layout
 
-Two clusters run on the Rocky Linux server. The K3s install from week 1 stays as a fast playground, and a kubeadm cluster in KVM virtual machines gives you the exam-style environment.
+Two clusters run on the Rocky Linux server for most of the course, and a third, disposable one joins them in phase 8. The K3s install from week 1 stays as a fast playground, and a kubeadm cluster in KVM virtual machines gives you the exam-style environment.
 
 | Cluster | Where it runs | Used for | Phases |
 | --- | --- | --- | --- |
 | lab-k3s | K3s directly on the Rocky host | Quick experiments, git and GitOps practice, KubeVirt | 1, 6, 7 |
 | lab-kubeadm | KVM/libvirt VMs: 1 control plane (2 vCPU, 4GB) and 2 workers (4 vCPU, 16GB each), later 3 control planes | CKA practice, Istio | 3 to 5, 7 |
+| lab-iac | KVM/libvirt VMs built by Terraform and Terragrunt: 1 server and 1 agent (2 vCPU, 4GB each), running K3s | Infrastructure as code; destroyed and rebuilt from code | 8 |
 
 The CKA is built around kubeadm-style clusters: etcd backups, cluster upgrades and node repairs. K3s uses SQLite by default instead of etcd and upgrades differently, so exam practice goes in the VMs, not on K3s.
 
-KubeVirt needs hardware virtualization on the node. The [KubeVirt install guide](https://kubevirt.io/user-guide/operations/installation) suggests checking with `virt-host-validate qemu`. Running it on lab-k3s uses the host's `/dev/kvm` directly. Live-migration labs need more than one node, so for those enable nested virtualization on the host and run KubeVirt on lab-kubeadm as well.
+KubeVirt needs hardware virtualisation on the node. The [KubeVirt install guide](https://kubevirt.io/user-guide/operations/installation) suggests checking with `virt-host-validate qemu`. Running it on lab-k3s uses the host's `/dev/kvm` directly. Live-migration labs need more than one node, so for those enable nested virtualisation on the host and run KubeVirt on lab-kubeadm as well.
 
-Keep the VM definitions (cloud-init files and an Ansible playbook or shell script) in the repo under `infra/`, so you can destroy and rebuild the VMs whenever you like.
+Keep the VM definitions (cloud-init files and an Ansible playbook or shell script) in the repo under `infra/`, so you can destroy and rebuild the VMs whenever you like. The course site has a homelab baseline page with the sizing, the CIDR and address plan, the NFS export and the nested virtualisation check.
 
 ## Git workflow
 
@@ -44,10 +45,12 @@ k8s-lab/
   README.md
   notes/        one markdown file per week: what you learned, mistakes, key commands
   phase-01-foundations/ ... phase-07-gitops/   labs and exercises, one folder per phase
-  clusters/     per-cluster config for lab-k3s and lab-kubeadm
+  clusters/     per-cluster config for lab-k3s, lab-kubeadm and lab-iac
   apps/         manifests per app, with Kustomize base and overlays
   infra/        cloud-init, Ansible or scripts that build the VMs
-  drills/       timed CKA tasks and break/fix scenarios, with your solutions
+  iac/          Terraform modules and Terragrunt units (phase 8)
+  drills/       tasks and break/fix scenarios, in drills/<domain>/
+    solutions/  your solutions, in drills/solutions/<domain>/
 ```
 
 **Branches and tags**
@@ -161,7 +164,7 @@ The exam is online and proctored, entirely hands-on at a command line, and gives
 
 **Week 13: speed.** Set up the exam shell habits: aliases, completion, an exported `$do` variable for `--dry-run=client -o yaml`, and your editor settings. Practise finding things quickly in the kubernetes.io docs search. Redo your weakest drills from phases 2 and 3.
 
-**Week 14: simulation.** Work through the Killercoda CKA scenarios, then take your first killer.sh session under exam conditions: one sitting, no notes, docs only. Spend a full day reviewing every task you missed or ran slowly on, and write the lessons into `notes/`.
+**Week 14: simulation.** Work through your own `drills/` bank again, then take your first killer.sh session under exam conditions: one sitting, no notes, docs only. Spend a full day reviewing every task you missed or ran slowly on, and write the lessons into `notes/`.
 
 **Week 15: final review and exam.** Take the second killer.sh session, fix remaining weak spots, then book and sit the exam.
 
@@ -206,7 +209,7 @@ KubeVirt adds VM types to the Kubernetes API. A `VirtualMachine` describes the d
 
 The latest release is KubeVirt v1.9.0 (22 July 2026), built for Kubernetes v1.36 and supported on the two versions before it. Check your cluster's Kubernetes version against the KubeVirt support matrix before installing. K3s is a certified Kubernetes distribution, so the standard install should apply, but if something differs, the KubeVirt docs and community notes are the place to look.
 
-**Week 22: prerequisites and install.** Run `virt-host-validate qemu` on the host. Install the KubeVirt operator and create the KubeVirt custom resource, then wait for it to report available. Know what the software emulation fallback is and why you should only use it when hardware virtualization is missing. Install `virtctl`.
+**Week 22: prerequisites and install.** Run `virt-host-validate qemu` on the host. Install the KubeVirt operator and create the KubeVirt custom resource, then wait for it to report available. Know what the software emulation fallback is and why you should only use it when hardware virtualisation is missing. Install `virtctl`.
 
 **Week 23: your first VMs.** Write a `VirtualMachine` manifest with a cloud-init user and SSH key. Start, stop and restart it, and connect with `virtctl console`, `virtctl vnc` and `virtctl ssh`. Watch the `virt-launcher` pod and see how the VM relates to it.
 
@@ -214,7 +217,7 @@ The latest release is KubeVirt v1.9.0 (22 July 2026), built for Kubernetes v1.36
 
 **Week 25: networking.** Reach a VM through the default pod network, expose its SSH and web ports with Services, and put a web app running in a VM behind an Ingress. Optionally add a secondary network with Multus and a bridge. Apply a NetworkPolicy to a VM.
 
-**Week 26: operations.** Set CPU and memory sizing with instance types, and watch what happens to VMs when you drain a node. For live migration you need more than one node and shared ReadWriteMany storage, so build that on lab-kubeadm with nested virtualization enabled, for example using NFS or Ceph for the shared storage. Finish by running a VM and a containerized app side by side and connecting them.
+**Week 26: operations.** Set CPU and memory sizing with instance types, and watch what happens to VMs when you drain a node. For live migration you need more than one node and shared ReadWriteMany storage, so build that on lab-kubeadm with nested virtualisation enabled, for example using NFS or Ceph for the shared storage. Finish by running a VM and a containerised app side by side and connecting them.
 
 **Gate: VM beside a pod.** A VM with an imported root disk and a data disk, reachable by name through a Service from a normal pod, defined entirely in git manifests, and recoverable after you delete and recreate it.
 
@@ -234,6 +237,22 @@ Start with Argo CD, because its UI shows what is happening while you learn, then
 
 **Gate: full rebuild from git.** Both clusters come back from the repo with one documented procedure, and a `git revert` rolls back a bad change. Tag `phase-07-complete` and write up the whole procedure in the README, because that is your portfolio piece.
 
+## Phase 8: Infrastructure as code (weeks 31 to 34)
+
+Goal: describe the VMs, the network and the cluster bootstrap in code, keep the state safely on lab-k3s, and build or destroy a whole cluster with one command.
+
+Phase 7 made git the source of truth for what runs inside the clusters. Phase 8 does the same for the layer underneath. You learn Terraform on things that cannot hurt (files on disk, then a namespace on lab-k3s), add remote state and modules, use Terragrunt to keep environments DRY, and finish with lab-iac, a disposable K3s cluster in KVM VMs. Everything works the same with OpenTofu: replace `terraform` with `tofu`.
+
+**Week 31: Terraform basics.** Providers, resources, variables, the plan and apply loop, and state, first with local files and then with a namespace on lab-k3s.
+
+**Week 32: state and modules.** Inspect and change state safely (`state mv`, `import`, `moved` blocks), keep it in a Kubernetes Secret with a Lease for locking, and write reusable modules.
+
+**Week 33: Terragrunt.** Units, `root.hcl`, `include`, `dependency` and `run --all`, to keep environments DRY.
+
+**Week 34: lab-iac.** Build the libvirt network, the base image and two Rocky Linux 10 VMs running K3s from Terragrunt units, then destroy and rebuild the lot from a clean clone.
+
+**Gate: rebuild lab-iac from a clean clone.** Destroy lab-iac completely, then rebuild it from a fresh clone of the repo with one `terragrunt run --all -- apply`, with every unit's state and lock on lab-k3s. A second plan shows no changes. Tag `iac-done`.
+
 ## Sources
 
 The CNCF CKA page was opened in full. The other figures come from search results, so confirm exam details on the official pages before booking.
@@ -247,5 +266,5 @@ The CNCF CKA page was opened in full. The other figures come from search results
 - [CNCF: Istio ambient multi-network GA](https://cncf.io/blog/2026/11/10/istio-enables-global-availability-for-all-workloads-traditional-agentic-and-beyond): ambient mode status
 - [Istio Certified Associate, CNCF](https://www.cncf.io/training/certification/ica/): ICA price
 - [ICA exam overview, KubeDojo](https://kube-dojo.github.io/k8s/ica): format, duration, passing score (third party)
-- [KubeVirt installation guide](https://kubevirt.io/user-guide/operations/installation): hardware virtualization check, operator install
+- [KubeVirt installation guide](https://kubevirt.io/user-guide/operations/installation): hardware virtualisation check, operator install
 - [KubeVirt release notes](https://kubevirt.io/user-guide/release_notes/): v1.9.0 and supported Kubernetes versions

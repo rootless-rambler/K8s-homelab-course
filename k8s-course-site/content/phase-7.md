@@ -44,11 +44,18 @@ Docs: sops age sealed
 A bad change is undone with `git revert` and the agent syncs the fix. Validation in a pre-commit hook or CI (kubeconform, `kubectl --dry-run`) stops most bad commits earlier.
 Docs: kubeconform grevert
 
+### How to learn this phase
+- **Mental model:** git is the only input, an agent in the cluster is the only writer, and a rebuild is the test.
+- **Inspect:** `argocd app list`, `argocd app diff <app>`, `flux get kustomizations`, `kubeconform -strict`.
+- **Recall:** each week, write the bootstrap steps from memory before opening your procedure.
+- **Log:** every improvised step in `notes/mistakes.md`, then fix the README.
+
 ## Commands: Commands and manifests
 
 ```bash Install Argo CD
 kubectl create namespace argocd
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl apply -n argocd --server-side --force-conflicts \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/<pinned-version>/manifests/install.yaml   # pin a release tag, not stable
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 kubectl -n argocd port-forward svc/argocd-server 8080:443
 ```

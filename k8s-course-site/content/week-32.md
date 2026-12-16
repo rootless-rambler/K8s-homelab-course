@@ -26,6 +26,13 @@ Goal: Know what the state records, read it with the right commands, and see what
 - State holds every attribute, sensitive ones included, in plain text. That's why it never goes into git and why access to it matters as much as access to the cluster.
 - Read state with `terraform state list`, `terraform state show ADDRESS`, `terraform show` and `terraform state pull`. Don't edit the JSON by hand.
 
+- **How to learn this:**
+  - Anchor: State is the memory: a map from resource address to real object ID, plus attributes. Without it Terraform forgets what it built.
+  - Inspect or break: Run `terraform state list`, `terraform state show <address>` and `terraform state pull | head`; move the state file and plan.
+  - Recall: Say what state holds, without notes, and why it never goes in git.
+  - Log: anything that surprised you inside state (secrets, defaults).
+  - Next: Day 2 moves state to a shared, locked backend on lab-k3s.
+
 ### Do
 1. Start the branch and look at the state from every angle:
    ```bash
@@ -70,6 +77,13 @@ Goal: Move the state into a Secret on lab-k3s with the kubernetes backend, and p
 - How it stores state: a Secret named `tfstate-<workspace>-<secret_suffix>` (`tfstate-default-teams` here) holds the gzipped state; recent versions split very large states across several Secrets. While a run holds the lock, a Lease named `lock-tfstate-default-teams` records who holds it.
 - The costs: anyone who can read Secrets in `tfstate` can read every state, the state is only as available as lab-k3s, and you back it up yourself. Keeping state on lab-k3s also means it lives outside lab-iac, the cluster you'll build in week 34, so destroying lab-iac can never take its own state with it.
 - `terraform init -migrate-state` copies local state into a new backend. Backend blocks can't use variables, which is one of the problems Terragrunt solves next week.
+
+- **How to learn this:**
+  - Anchor: Remote state is a shared copy; locking is a lease so only one run writes at a time.
+  - Inspect or break: Run `kubectl -n tfstate get secret,lease`; start an apply and plan from a second terminal to see the lock.
+  - Recall: Explain `terraform force-unlock` and when it is dangerous.
+  - Log: lock and backend errors with their cause.
+  - Next: Day 3 changes code shape without touching real infrastructure.
 
 ### Do
 1. Create the namespace from a committed manifest. Protect it from Argo CD pruning if you put it under your `lab-infra` Application:
@@ -150,6 +164,13 @@ Goal: Rename resources, adopt objects created outside Terraform and stop managin
 - A `removed` block with `lifecycle { destroy = false }` drops an object from state but leaves it running.
 - The older commands still exist: `terraform state mv`, `terraform state rm` and `terraform import`. They change state immediately, with no plan to review. Use them for one-off repairs; use blocks for anything a teammate should review.
 
+- **How to learn this:**
+  - Anchor: `moved`, `import` and `removed` are refactors you can review in a plan. State commands are the same changes without a review.
+  - Inspect or break: Read the plan after each block; use `terraform plan -generate-config-out=generated.tf` for an import.
+  - Recall: Say which block fits rename, adopt and stop-managing, without notes.
+  - Log: each plan that wanted to destroy and recreate, and the block that fixed it.
+  - Next: Day 4 handles changes made outside Terraform and protection rules.
+
 ### Do
 1. Rename the ConfigMap resource from `info` to `team_info` in `main.tf` and run `terraform plan` without a moved block: note the destroys. Then add the block and plan again:
    ```hcl iac/learn/04-teams/refactor.tf
@@ -221,6 +242,13 @@ Goal: Handle changes made outside Terraform on purpose, protect important object
 - `lifecycle` rules: `ignore_changes` for attributes another tool owns (annotations added by a controller, replicas owned by an HPA), `prevent_destroy` for things that must never be deleted by a plan, `create_before_destroy` for replacements without a gap, `replace_triggered_by` to replace one resource when another changes.
 - `sensitive = true` on a variable or output hides the value in plans and logs. It doesn't encrypt anything: the value is still in the state. Newer Terraform versions add ephemeral values and write-only arguments that are never stored; check your provider's docs to see whether a resource offers one.
 
+- **How to learn this:**
+  - Anchor: Drift is reality changing behind state. `ignore_changes` and `prevent_destroy` are explicit decisions about it.
+  - Inspect or break: Run `terraform plan -refresh-only`, and `terraform state pull | grep` for a sensitive value to see what `sensitive` hides.
+  - Recall: Say what `sensitive = true` hides and what it does not.
+  - Log: each ignored attribute with its reason.
+  - Next: Day 5 packages the code as a module.
+
 ### Do
 1. Make drift by hand: `kubectl label ns team-web owner=alice` and `kubectl annotate ns team-web note=manual`. Run `terraform plan -refresh-only`, then a normal `terraform plan`, and compare the two outputs.
 2. Decide per change: keep the label by adding it to the code, and let a controller's annotations alone with `ignore_changes`:
@@ -280,7 +308,7 @@ Add `random = { source = "hashicorp/random", version = "~> 3.6" }` to `required_
 - Which lifecycle rule would you use for replicas that an HPA owns?
 - Where can a `sensitive = true` value still be read?
 
-Docs: tfrefresh tflifecycle tfsensitive tfsenstut
+Docs: tfplan tflifecycle tfsensitive
 
 ## Day 5: Write a module
 Goal: Turn the team namespace code into a reusable module with clear inputs and outputs, and move the existing objects into it with no downtime.
@@ -290,6 +318,13 @@ Goal: Turn the team namespace code into a reusable module with clear inputs and 
 - The standard layout: `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf` (`required_providers` only) and a `README.md`. Child modules don't configure providers; the caller does and they're passed down.
 - Design the interface first: a few well-named inputs with types and defaults, `optional()` attributes for object fields, outputs for anything a caller might need. Use `count = condition ? 1 : 0` for optional resources.
 - Moving resources from the root into a module changes their addresses, so you need one `moved` block per instance. `moved` blocks can't loop, which is why you design modules early.
+
+- **How to learn this:**
+  - Anchor: A module is a function: variables in, resources inside, outputs out. Keep provider configuration in the caller.
+  - Inspect or break: Run `terraform state list` before and after the move to see addresses change with no resource changes; `terraform validate` per module.
+  - Recall: Write a module's file layout from memory.
+  - Log: address mismatches in `moved` blocks.
+  - Next: Day 6 versions the module with git tags.
 
 ### Do
 1. Write `iac/modules/app-namespace` with inputs `name`, `labels`, `quota` (an optional object of `cpu`, `memory` and `pods`), `config` (a map of strings) and `config_name` (default `app-config`), and outputs `name` and `quota_enabled`.
@@ -438,6 +473,13 @@ Goal: Publish the module as a versioned git tag, consume it by ref, ship a new v
 - Local paths are always "latest", which is fine inside one repo while you develop. Pinned refs let other configurations (and next week, prod) stay on a known version while you change the module.
 - `terraform init` downloads modules into `.terraform/modules`. After changing a `ref`, run `terraform init` (or `init -upgrade`) again; `plan` alone fails because the installed module no longer matches.
 - Version the module with semantic versioning in the tag name, and keep a short changelog in its README.
+
+- **How to learn this:**
+  - Anchor: A tag pins a module version, so a change reaches callers only when they upgrade.
+  - Inspect or break: Run `terraform init -upgrade` after changing `?ref=`; read the plan for each caller.
+  - Recall: Explain how two callers can be on different versions, without notes.
+  - Log: tag and ref errors.
+  - Next: Week 33 adds Terragrunt to keep many callers DRY.
 
 ### Do
 1. Add a `README.md` to the module (purpose, inputs, outputs, an example, a changelog with `v0.1.0`), commit, push the branch, and tag:

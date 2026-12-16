@@ -25,6 +25,11 @@ Goal: Deploy Bookinfo with sidecars, see how injection works, and break it by de
 - A pod label `sidecar.istio.io/inject: "false"` opts a single pod out. The namespace label and the pod label are both checked.
 - Traffic redirection inside the pod is set up either by an `istio-init` init container (which needs extra privileges) or, when Istio CNI is installed, by the CNI node agent. Your ambient install has Istio CNI, so look at which one your pods use rather than assuming.
 - Recent Istio releases can inject the proxy as a Kubernetes native sidecar (an init container with `restartPolicy: Always`), which fixes start-up and Job completion ordering. Check your pod spec to see which form you get.
+- **How to learn this:**
+  - **Anchor:** A sidecar is injected by a mutating webhook at pod creation, so pods created before the label stay unmeshed.
+  - **Inspect or break:** `kubectl get pod -o jsonpath='{.spec.containers[*].name}'`, `istioctl proxy-status`, and a deploy that happens before you label the namespace.
+  - **Recall:** Say why labelling a namespace does nothing to running pods.
+  - **Log and link:** Log the ordering mistake in `notes/mistakes.md`. Day 2 re-runs the security labs.
 
 ### Do
 1. Start the branch and create the namespace with the injection label:
@@ -36,7 +41,7 @@ Goal: Deploy Bookinfo with sidecars, see how injection works, and break it by de
    ```
 2. Deploy Bookinfo, the version Services, a client and a Gateway into it:
    ```bash
-   cd ~/istio-1.31.*
+   cd ~/istio-1.32.*
    kubectl -n bookinfo-sc apply -f samples/bookinfo/platform/kube/bookinfo.yaml
    kubectl -n bookinfo-sc apply -f samples/bookinfo/platform/kube/bookinfo-versions.yaml
    kubectl -n bookinfo-sc apply -f samples/curl/curl.yaml
@@ -86,13 +91,18 @@ metadata:
 Docs: side arch istiocni
 
 ## Day 2: Security with sidecars
-Goal: Repeat the week 17 mTLS and authorization labs in sidecar mode, and find out where each policy is enforced now.
+Goal: Repeat the week 17 mTLS and authorisation labs in sidecar mode, and find out where each policy is enforced now.
 
 ### Learn (25 min)
 - In sidecar mode each sidecar holds its workload's certificate and does the mTLS handshake itself. The mesh-wide `STRICT` PeerAuthentication from week 17 already applies to `bookinfo-sc`, because policies in the root namespace `istio-system` cover the whole mesh.
 - An AuthorizationPolicy with a `selector` is enforced by the sidecar of each selected pod, including L7 rules on paths and methods. There's no waypoint, because every pod already has an L7 proxy.
 - In ambient mode you attached L7 policies to the waypoint with `targetRefs`. A selector-based L7 policy on an ambient pod has nothing to run it, which is one of the things a migration has to change.
 - `istioctl proxy-config secret` shows the certificate a sidecar is using, with its SPIFFE identity.
+- **How to learn this:**
+  - **Anchor:** In sidecar mode every policy is enforced in the destination pod's Envoy, not in ztunnel or a waypoint.
+  - **Inspect or break:** `istioctl proxy-config listeners`, sidecar access logs, and a selector-based AuthorizationPolicy.
+  - **Recall:** Name where L4 and L7 policy run in each mode.
+  - **Log and link:** Log the differences in `notes/sidecar-vs-ambient.md`. Day 3 does the same for routing.
 
 ### Do
 1. Show the workload certificate and identity of the `reviews-v1` sidecar:
@@ -106,7 +116,7 @@ Goal: Repeat the week 17 mTLS and authorization labs in sidecar mode, and find o
 3. Write `apps/bookinfo-sc/authz.yaml`: a namespace default deny (`spec: {}`), plus allow rules that let the ingress Gateway reach `productpage`, let `productpage` call `details` and `reviews` with GET only, and let `reviews` call `ratings` with GET only. Use `selector`, not `targetRefs`.
 4. Adapt week 17's `drills/istio/matrix.sh` (copy it to `matrix-sc.sh` with the namespace changed) and run it: every allowed path 200, every other path 403 (L7 denial) or a connection failure.
 5. Break it on purpose: change the `ratings` policy's principal to `cluster.local/ns/bookinfo-sc/sa/bookinfo-reviewz`. Product pages show "Ratings service is currently unavailable". Read the denial in the `ratings` sidecar log after turning on access logs with the Telemetry resource below, then fix the typo.
-6. Commit: `git add . && git commit -m "feat: sidecar mode authorization for bookinfo-sc"`.
+6. Commit: `git add . && git commit -m "feat: sidecar mode authorisation for bookinfo-sc"`.
 
 ```yaml Mesh-wide access logs (apply once)
 apiVersion: telemetry.istio.io/v1
@@ -195,12 +205,17 @@ Goal: Repeat the week 18 canary, header routing, timeout and fault labs in sidec
 - In sidecar mode, routing is applied by the client's sidecar: when `productpage` calls `reviews`, the `productpage` sidecar picks the version. In ambient mode the `reviews` waypoint does it. This changes who must be in the mesh for a route to take effect.
 - Both APIs work in sidecar mode: VirtualService with DestinationRule subsets, and HTTPRoute with a Service `parentRef`. The rule from last week still applies: one API per service.
 - `istioctl proxy-config routes` and `clusters` show the configuration the client sidecar has received, which is the fastest way to see if a route is in effect.
+- **How to learn this:**
+  - **Anchor:** The routing decision is made in the client's sidecar, not at a waypoint, so source-side config matters.
+  - **Inspect or break:** `istioctl proxy-config routes` from the productpage sidecar and the response flag from a missing subset.
+  - **Recall:** Explain who makes the routing decision in each mode.
+  - **Log and link:** Log the subset error in `notes/mistakes.md`. Day 4 measures what this costs.
 
 ### Do
-1. Remove Day 2's authorization policies for the routing labs (they're in git and come back on Day 5), then apply the DestinationRules and week 18's VirtualService to the sidecar namespace:
+1. Remove Day 2's authorisation policies for the routing labs (they're in git and come back on Day 5), then apply the DestinationRules and week 18's VirtualService to the sidecar namespace:
    ```bash
    kubectl -n bookinfo-sc delete authorizationpolicy --all
-   cd ~/istio-1.31.*
+   cd ~/istio-1.32.*
    kubectl -n bookinfo-sc apply -f samples/bookinfo/networking/destination-rule-all.yaml
    cd ~/k8s-lab
    sed 's/namespace: default/namespace: bookinfo-sc/' apps/bookinfo/routing/reviews-vs.yaml | kubectl apply -f -
@@ -217,6 +232,12 @@ Goal: Repeat the week 18 canary, header routing, timeout and fault labs in sidec
 5. Break it on purpose: route `reviews` to a subset `v4` that no DestinationRule defines. Run `istioctl analyze -n bookinfo-sc` and read its message, then read the response flag in the `productpage` sidecar's access log (`kubectl -n bookinfo-sc logs deploy/productpage-v1 -c istio-proxy --tail 5`). Fix it.
 6. Save the sidecar routing to `apps/bookinfo-sc/routing/`, remove the fault, and commit: `git commit -am "feat: sidecar mode routing for bookinfo-sc"` (add new files first).
 
+**Break/fix.** Step 5 above: route reviews to a subset `v4` that no DestinationRule defines.
+
+:::details Break/fix answer (try it first)
+`istioctl analyze` reports a missing subset and the productpage sidecar log shows response flag `NR` (no route) or a 503. Add the subset, or point the route at a defined one.
+:::
+
 ### Check yourself
 - In sidecar mode, does a route on `reviews` apply to calls from a pod outside the mesh? Why?
 - Which `istioctl proxy-config` subcommand shows the weights the client will use?
@@ -231,6 +252,11 @@ Goal: Put numbers on what sidecars cost compared with ambient, and write the com
 - A sidecar is a full Envoy per pod, with its own memory, CPU and certificate. Ambient replaces that with one ztunnel per node, plus waypoints only where you need L7. For many small pods the difference adds up.
 - Sidecar mode has real advantages: every pod has L7 features without extra hops, it's the mode with the longest history, and some features (for example EnvoyFilter on the proxy and VM workloads) are only available there. Check the current list in the migration guide.
 - Operational differences matter as much as resources: upgrading a sidecar means restarting the pod, while ztunnel upgrades happen per node.
+- **How to learn this:**
+  - **Anchor:** Numbers beat opinions: per-pod Envoy memory and CPU versus one ztunnel per node plus waypoints.
+  - **Inspect or break:** `kubectl top pod`, fortio percentiles in both namespaces, and a Job that never completes.
+  - **Recall:** State the table's headline numbers without notes.
+  - **Log and link:** Log surprises in `notes/mistakes.md`. Day 5 moves the namespace across.
 
 ### Do
 1. Compare memory and CPU for the two copies of Bookinfo (metrics-server is already on lab-kubeadm):
@@ -242,7 +268,7 @@ Goal: Put numbers on what sidecars cost compared with ambient, and write the com
    Add up the `istio-proxy` containers and compare with ztunnel plus the waypoint.
 2. Measure latency for each mode with the same load from fortio (week 18's fortio pod is in `default`; deploy a second one in `bookinfo-sc`):
    ```bash
-   cd ~/istio-1.31.* && kubectl -n bookinfo-sc apply -f samples/httpbin/sample-client/fortio-deploy.yaml
+   cd ~/istio-1.32.* && kubectl -n bookinfo-sc apply -f samples/httpbin/sample-client/fortio-deploy.yaml
    kubectl -n bookinfo-sc exec deploy/fortio-deploy -c fortio -- fortio load -c 4 -qps 50 -t 30s http://productpage:9080/productpage
    kubectl exec deploy/fortio-deploy -c fortio -- fortio load -c 4 -qps 50 -t 30s http://productpage:9080/productpage
    ```
@@ -251,6 +277,12 @@ Goal: Put numbers on what sidecars cost compared with ambient, and write the com
 4. Run a Job in `bookinfo-sc` (`kubectl -n bookinfo-sc create job once --image=busybox -- sh -c 'echo done'`). Does it complete, or does the sidecar keep the pod running? Your answer tells you whether native sidecars are in use.
 5. Write `notes/sidecar-vs-ambient.md` with rows for: memory per pod, total memory, p99 latency, restart needed to join, where L4 and L7 policy run, which routing APIs are supported, upgrade impact, and Job behaviour.
 6. Commit: `git add notes && git commit -m "notes: sidecar vs ambient measurements"`.
+
+**Break/fix.** Run the Job from step 4 and decide why it does or does not complete.
+
+:::details Break/fix answer (try it first)
+Classic sidecars keep a Job pod running after the main container exits, unless native sidecars (Kubernetes sidecar containers) are enabled. Under ambient the Job completes normally, because there is no sidecar in the pod.
+:::
 
 ### Check yourself
 - Roughly how much memory did the sidecars in `bookinfo-sc` use in total, compared with ztunnel and the waypoint?
@@ -267,6 +299,11 @@ Goal: Move `bookinfo-sc` from sidecars to ambient following the official sequenc
 - Policy changes: L4 AuthorizationPolicies keep working (ztunnel enforces them); L7 AuthorizationPolicies and RequestAuthentication move to the waypoint with `targetRefs`; VirtualServices should become HTTPRoutes (VirtualService support in ambient is Alpha); DestinationRule traffic policies stay; subsets used for routing become per-version Services.
 - The guide warns that with L7 policies there is a window during which they aren't enforced: the old selector policies stop working when the sidecars go, and the new waypoint policies only apply once traffic flows through the waypoint. Plan for it.
 - During a partial migration, traffic from a sidecar pod to an ambient pod skips the waypoint, so waypoint L7 policies don't apply to it. Mixing VirtualService and HTTPRoute for the same workload is not supported.
+- **How to learn this:**
+  - **Anchor:** Migration is ordered: turn on ambient, add the waypoint, then move policy; L7 policy has a gap in between.
+  - **Inspect or break:** `istioctl ztunnel-config workloads`, `istioctl waypoint list` and your matrix before and after each step.
+  - **Recall:** List the migration steps in order and name the gap.
+  - **Log and link:** Log the gap you measured in `notes/mistakes.md`. Day 6 makes it repeatable.
 
 ### Do
 1. Read the migration guide for your exact release and list any differences from the steps below in `notes/week-19.md` before you start. Then put the namespace back in its Day 2 state, so there are real L7 policies to migrate: `kubectl apply -f apps/bookinfo-sc/authz.yaml`, and run `drills/istio/matrix-sc.sh`.
@@ -372,6 +409,11 @@ Goal: Make the migration repeatable from the repo, reverse it, redo it, and clea
 ### Learn (10 min)
 - A migration you can only do once by hand is risky. Writing both states as Kustomize overlays lets you switch with one command and review the difference in a pull request.
 - Rolling back means the reverse order: remove the ambient label, add the injection label, restart, and restore the selector policies.
+- **How to learn this:**
+  - **Anchor:** Overlays make both modes first-class in git: base plus `sidecar/` and `ambient/`.
+  - **Inspect or break:** `kubectl diff -k` between overlays and the matrix after each switch.
+  - **Recall:** Describe what differs between the two overlays.
+  - **Log and link:** Log any leftover object in `notes/mistakes.md`. Week 20 observes the mesh.
 
 ### Do
 1. Restructure `apps/bookinfo-sc/` into `base/` (Bookinfo, client, Gateway) and two overlays, `sidecar/` (namespace with `istio-injection`, selector policies, VirtualService or HTTPRoute) and `ambient/` (namespace with the ambient labels, waypoint, `targetRefs` policies, HTTPRoutes).
@@ -385,6 +427,12 @@ Goal: Make the migration repeatable from the repo, reverse it, redo it, and clea
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
+
+**Break/fix.** Deliberately leave one ambient-only object behind when rolling back to the sidecar overlay.
+
+:::details Break/fix answer (try it first)
+A leftover `targetRefs` AuthorizationPolicy or waypoint label points at a waypoint that no longer applies, so policy is silently unenforced or traffic is misrouted. `kubectl diff -k` between overlays lists the objects to delete first.
+:::
 
 ### Check yourself
 - Could you migrate the namespace again tomorrow from the repo alone?

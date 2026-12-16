@@ -25,6 +25,13 @@ Goal: Write the rebuild procedure for both clusters, and check that every script
 - The inputs that aren't in git are the risk: the Sealed Secrets key, the age keys, GitHub access, the Rocky host itself and its NFS export. List them, and know where each one is.
 - Rebuild order follows dependencies: host services (NFS, libvirt), the cluster, the secrets decryption keys, the GitOps tool, then everything else through GitOps.
 
+- **How to learn this:**
+  - Anchor: Disaster recovery has two halves: configuration (git) and data (backups). The procedure is a list of commands with checks.
+  - Inspect or break: Run `bash -n` on every script and open each key backup; anything that fails here would fail at 2am.
+  - Recall: List every rebuild input that is not in git and where it lives, without notes.
+  - Log: each missing input or unclear step in `notes/mistakes.md`.
+  - Next: Day 2 executes the lab-k3s half of the procedure.
+
 ### Do
 1. Start the branch and gather what earlier weeks produced:
    ```bash
@@ -48,7 +55,20 @@ Goal: Write the rebuild procedure for both clusters, and check that every script
    ssh cp1 'sudo ls -t /var/backups/etcd/ | head -3'
    ```
    Use the paths from your week 9 etcd timer. You won't restore etcd into a rebuilt cluster (GitOps recreates the objects), but note why it's still worth keeping.
-6. Commit: `git add . && git commit -m "notes: rebuild procedure draft"`.
+6. Break it on purpose: move a key backup aside (`mv ~/sealed-secrets-key-backup.yaml{,.moved}`), rerun the input check from step 3 and note which README step would now fail. Move it back.
+7. Commit: `git add . && git commit -m "notes: rebuild procedure draft"`.
+
+:::details Stuck? Reference README skeleton
+```markdown
+## Rebuild lab-k3s
+1. Host prerequisites (NFS, firewall). Check: `showmount -e localhost`
+2. Install K3s. Check: `kubectl get nodes`
+3. Restore the sealing key and controller. Check: `kubectl -n kube-system rollout status deploy/sealed-secrets-controller`
+4. Install Argo CD, apply the credential and root. Check: `argocd app list`
+5. Restore data. Check: row count in the app
+```
+Every step is a command with a check.
+:::
 
 ### Check yourself
 - Which inputs to the rebuild are not in git, and where is each one?
@@ -64,6 +84,13 @@ Goal: Uninstall K3s completely and bring lab-k3s back with only the procedure, t
 - `k3s-uninstall.sh` removes K3s, its data and its containers. PVs on the NFS server are not deleted by an uninstall, but the rebuilt cluster creates new volumes, so restoring data is a separate step.
 - With the sealing key restored first, the controller decrypts the SealedSecrets that Argo CD applies, and the apps start with their real credentials. Without it, the controller makes a new key and your SealedSecrets stay sealed.
 - There's one bootstrap loop to break by hand: Argo CD needs the repo credential to read the repo, the credential is a SealedSecret, and the controller that decrypts it is itself an Argo CD Application. Starting the controller by hand once breaks the loop. After that, sync waves bring the rest up in order: KubeVirt, CDI, then the VMs and apps.
+
+- **How to learn this:**
+  - Anchor: The rebuild order follows dependencies: cluster, sealing key, controller, Argo CD, credential, root, then data.
+  - Inspect or break: Time each step; run `argocd app list` and `kubectl get vm -A` against your before-record.
+  - Recall: Explain why the sealing key must be restored before Argo CD syncs.
+  - Log: every improvisation and the README fix it caused.
+  - Next: Day 3 runs the lab-kubeadm half, which starts from VMs.
 
 ### Do
 1. Record what runs now (`kubectl --context lab-k3s get applications -n argocd`, `kubectl get vm -A`), then wipe:
@@ -100,7 +127,12 @@ Goal: Uninstall K3s completely and bring lab-k3s back with only the procedure, t
    ```
    (Run `pg-setup.sh` first if the database server isn't set up on the fresh root disk.)
 5. Check the result against your record from step 1: apps, VMs, Ingress hostnames, the `notes` app's row count. Write each step's time and every place you had to improvise in `notes/week-30.md`.
-6. Fix the README and scripts wherever you improvised, and commit: `git add . && git commit -m "fix: lab-k3s rebuild procedure"`.
+6. Break it on purpose (on this rebuild, before step 3 finishes if you can): apply `root.yaml` before the sealed repo credential. Read the `ComparisonError` in `argocd app list`, then apply the credential and watch the Applications recover without further action.
+7. Fix the README and scripts wherever you improvised, and commit: `git add . && git commit -m "fix: lab-k3s rebuild procedure"`.
+
+:::details Stuck? Reference timing record
+Record `step, start, end, check passed, improvised?` for K3s install, key restore, Argo CD, credential and root, all Applications Healthy, data restore. Expected result: every Application Synced and Healthy, the VM running and the page serving.
+:::
 
 ### Check yourself
 - How long did lab-k3s take from uninstall to all Applications Healthy?
@@ -116,6 +148,13 @@ Goal: Destroy lab-kubeadm's VMs and rebuild the HA cluster, Istio and everything
 - lab-kubeadm's rebuild is longer because it starts from VMs: create them, prepare nodes, `kubeadm init` behind HAProxy, join control planes and workers, Calico, then the add-ons the cluster needs before GitOps (storage, MetalLB, Gateway API CRDs, Istio charts).
 - `flux bootstrap` is safe to run again against the same repo and path: it installs the controllers, finds its own manifests already in git, and reconciles. Create the `sops-age` Secret first, so encrypted files decrypt on the first pass.
 - Istio's charts stay outside Flux by design (week 28), so `install.sh` must run before Flux applies Bookinfo and the mesh configuration.
+
+- **How to learn this:**
+  - Anchor: `flux bootstrap` is re-runnable, and `sops-age` must exist before the first reconcile so encrypted files decrypt first time.
+  - Inspect or break: Run `flux get kustomizations --watch`, `istioctl version` and the drills; compare with your recorded state.
+  - Recall: State from memory what must exist before Flux can apply Bookinfo, and why it is outside Flux.
+  - Log: slow or manual steps as candidates for scripting.
+  - Next: Day 4 deliberately breaks what you just rebuilt.
 
 ### Do
 1. Record the state (`flux get kustomizations`, `istioctl version`, `kubectl get nodes`), then destroy all lab-kubeadm VMs with your script:
@@ -140,7 +179,12 @@ Goal: Destroy lab-kubeadm's VMs and rebuild the HA cluster, Istio and everything
    flux get kustomizations --watch
    ```
 5. Check the result: Bookinfo through the gateway, `drills/istio/matrix.sh`, `drills/istio/split.sh`, the web overlay on its own Gateway, and the decrypted `web-token`. Record times in `notes/week-30.md`.
-6. Fix the README and scripts wherever you improvised, and commit: `git add . && git commit -m "fix: lab-kubeadm rebuild procedure"`.
+6. Break it on purpose: on a spare run, bootstrap Flux before creating `sops-age`. Read the decryption error in `flux get kustomizations web`, create the Secret, then run `flux reconcile kustomization web --with-source`.
+7. Fix the README and scripts wherever you improvised, and commit: `git add . && git commit -m "fix: lab-kubeadm rebuild procedure"`.
+
+:::details Stuck? Reference timing record
+Record the same columns for VM creation, `kubeadm init`, joins, Calico, add-ons, Istio, `flux bootstrap` and the drills. The usual slowest parts are node preparation and image pulls; scripting the add-on order is the next improvement.
+:::
 
 ### Check yourself
 - Which part of the lab-kubeadm rebuild took longest, and could it be scripted further?
@@ -157,6 +201,13 @@ Goal: Merge a change that passes every check but breaks the cluster, see it roll
 - `git revert <sha>` makes a new commit that undoes an old one. History stays intact and the rollback goes through the same review and sync path as any change. `git reset` and force-pushing rewrite shared history and are the wrong tool here.
 - Argo CD's own rollback (`argocd app rollback`) only works with automated sync off, and the next sync would undo it anyway, because git still holds the bad change. With GitOps, the rollback is a commit.
 - Measure time to recovery: when the bad change merged, when you noticed, when the revert merged, when the cluster was healthy again.
+
+- **How to learn this:**
+  - Anchor: Validation catches invalid changes, not wrong ones, so a rollback has to be one commit away.
+  - Inspect or break: Use `git log --oneline --merges -3`, `git revert -m 1 <sha>`, `argocd app get web --refresh` and `flux get kustomizations web`.
+  - Recall: Explain why `git revert` rather than `git reset` or `argocd app rollback`.
+  - Log: Write a short post-incident note per incident in `notes/mistakes.md`.
+  - Next: Day 5 reruns the rebuild with only the README to prove it stands alone.
 
 ### Do
 1. Write the bad change on a branch: in `apps/web/base`, change the container port and the Service's `targetPort` to different values, and set the image to a tag that doesn't exist. Check it passes `ci/validate.sh`.
@@ -178,7 +229,19 @@ Goal: Merge a change that passes every check but breaks the cluster, see it roll
    ```
 4. Watch both clusters recover. On lab-kubeadm, run `flux reconcile kustomization web --with-source` if you don't want to wait for the interval. Check the web page on both clusters.
 5. Do a second, subtler incident: a NetworkPolicy change in `apps/vms/netpol` that drops the Traefik rule. Merge it, notice it only through the symptom (rocky1's page times out), find the cause with `git log -p apps/vms/netpol`, and revert it. Write both incidents up in `notes/week-30.md` as short post-incident notes: what changed, impact, detection, time to recover, and what check might have caught it.
-6. Commit the notes: `git add notes && git commit -m "notes: bad commit incidents and reverts"`.
+6. Break it on purpose: the incidents above are the exercise. Also try `argocd app rollback web` while automated sync is on and read the error; this is why the rollback here is a commit.
+7. Commit the notes: `git add notes && git commit -m "notes: bad commit incidents and reverts"`.
+
+:::details Stuck? Reference incident note
+```markdown
+## Incident: bad web image tag
+- Change: PR merged at HH:MM, image tag does not exist
+- Impact: web pods ImagePullBackOff on both clusters
+- Detection: noticed at HH:MM via `argocd app get web`
+- Recovery: `git revert -m 1 <sha>` merged at HH:MM, healthy at HH:MM
+- Prevention: a check that the tag exists in the registry
+```
+:::
 
 ### Check yourself
 - How long did each incident last from merge to recovery, and which part was slowest?
@@ -194,12 +257,28 @@ Goal: Rebuild both clusters a second time following only the README, and make it
 - The second run shows whether you fixed the gaps or just remembered the workarounds. Read only the README; if you need anything else, the README is wrong.
 - A procedure is also judged by its checks: after each step, the reader should know whether it worked.
 
+- **How to learn this:**
+  - Anchor: A procedure is good when a stranger can follow it. The second run shows whether you fixed gaps or just remembered workarounds.
+  - Inspect or break: Rebuild with only the README open; every time you reach for anything else, fix the README.
+  - Recall: Say what each step's check is, without notes.
+  - Log: each assumed name, variable and prerequisite.
+  - Next: Day 6 turns the README into the portfolio piece and tags the gate.
+
 ### Do
 1. Pick the cluster whose first rebuild needed more fixes, wipe it, and rebuild it with only the README open. Time it.
 2. Add a check after every step in the README that lacks one (a command and the expected output).
 3. Add a short "Recovery data" section: what is backed up, where, how often, and how to restore it (etcd snapshots, the database dump, `/data` from rocky1, the keys).
 4. Ask yourself what a stranger would trip over: undefined names (`cp.lab`, `lab-k3s`), versions, the GitHub token, the host prerequisites. Fix each.
-5. Commit: `git add . && git commit -m "docs: rebuild procedure tested twice"`.
+5. Break it on purpose: open a fresh terminal with no exported variables and follow the README from the top. Mark every command that fails because it assumed an environment variable, context or path, and fix the README.
+6. Commit: `git add . && git commit -m "docs: rebuild procedure tested twice"`.
+
+:::details Stuck? Reference README step with a check
+```markdown
+4. Install Argo CD from the pinned manifest.
+   Command: `kubectl apply -n argocd --server-side --force-conflicts -f clusters/lab-k3s/argocd/install.yaml`
+   Check: `kubectl -n argocd rollout status deploy/argocd-server` prints `successfully rolled out`.
+```
+:::
 
 ### Check yourself
 - Was the second rebuild faster, and did you need anything not in the README?
@@ -216,6 +295,13 @@ Goal: Pass the full rebuild gate, write the README as a portfolio piece, and tag
 - A portfolio README shows what you built and how you think: architecture, decisions and trade-offs, how to rebuild, and what you'd do next. Short and accurate beats long.
 - The CNCF's Certified GitOps Associate exam exists if you want a credential for this phase, but it's optional.
 
+- **How to learn this:**
+  - Anchor: A gate is evidence: timings, an incident record, a tag. The README says what you built and how to get it back.
+  - Inspect or break: Run `git tag -l`, `argocd app list` and `flux get all -A` as the final proof.
+  - Recall: Explain the whole phase in two minutes without notes.
+  - Log: Write the retrospective: what to do differently and what to learn next.
+  - Next: Phase 8 moves one layer down, to the VMs and network underneath.
+
 ### Do
 1. Confirm the gate: both clusters were rebuilt from the README this week, and the revert incident is recorded. If either rebuild had manual fixes that aren't yet in the README, rebuild that cluster once more.
 2. Finish `README.md`: an overview of the two clusters and what runs where, a simple diagram (text is fine), the repo layout, the GitOps ownership table, the secrets approach, the rebuild procedures with times, the incident write-ups, and the course's tags (`phase-01-complete` to `phase-07-complete`, `cka-passed`) as milestones.
@@ -228,7 +314,12 @@ Goal: Pass the full rebuild gate, write the README as a portfolio piece, and tag
    git tag -a phase-07-complete -m "Phase 7: full rebuild from git gate passed" && git push origin phase-07-complete
    git tag -l
    ```
-5. Decide what happens to the lab: keep both clusters running under GitOps, shut lab-kubeadm down to save memory (`virsh shutdown`), or keep only the repo. Whatever you choose, the README now says how to get it back. Keep lab-k3s running if you go on to phase 8: it stores the Terraform state.
+5. Break it on purpose: create a wrong tag (`git tag phase-07-test && git push origin phase-07-test`), then remove it (`git tag -d phase-07-test && git push origin --delete phase-07-test`). You will need this when a tag lands on the wrong commit.
+6. Decide what happens to the lab: keep both clusters running under GitOps, shut lab-kubeadm down to save memory (`virsh shutdown`), or keep only the repo. Whatever you choose, the README now says how to get it back. Keep lab-k3s running if you go on to phase 8: it stores the Terraform state.
+
+:::details Stuck? Reference README outline
+1. What this is, with a two-line diagram of both clusters. 2. Repo layout. 3. Ownership table. 4. Secrets approach. 5. Rebuild procedures with times. 6. Incident write-ups. 7. Milestone tags. 8. What I would do next.
+:::
 
 ### Check yourself
 - Can you rebuild both clusters from the README and your keys alone, and how long does each take?

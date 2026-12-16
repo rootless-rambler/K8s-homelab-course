@@ -25,6 +25,11 @@ Goal: Write a VirtualMachine manifest from the API reference, with a container d
 - `cloudInitNoCloud` attaches a small disk with cloud-init data. The guest's cloud-init reads it at first boot to set the hostname, create users, install SSH keys and run commands. User data starts with `#cloud-config`.
 - `runStrategy` says whether the VM should be running. `Halted` means it stays off until you start it; `Always` means KubeVirt keeps a VMI running.
 - The default network is the pod network with `masquerade` binding: the guest sits behind NAT inside its launcher pod, and the pod's IP is the VM's address in the cluster.
+- **How to learn this:**
+  - **Anchor:** A VirtualMachine spec is `template.spec.domain` (CPU, memory, devices) plus `volumes` that back each disk.
+  - **Inspect or break:** `kubectl get vm,vmi,pod`, `kubectl describe vmi`, and the conditions on the VM.
+  - **Recall:** Write a minimal VM manifest from memory.
+  - **Log and link:** Log schema errors in `notes/mistakes.md`. Day 2 drives the lifecycle.
 
 ### Do
 1. Start the branch and make sure you have an SSH key pair on the host:
@@ -121,6 +126,11 @@ Goal: Drive the VM through its lifecycle and see how each run strategy reacts to
 - The run strategies: `Always` (keep it running, even after a shutdown from inside), `RerunOnFailure` (restart only after a failure, so `poweroff` inside the guest leaves it off), `Manual` (no automatic action; start and stop are up to you), `Halted` (keep it off) and `Once` (run once, never restart).
 - The old boolean `spec.running` is deprecated in favour of `runStrategy`. Old examples on the internet still use it.
 - `virtctl start` and `stop` adjust the run strategy for you where needed; check `kubectl get vm -o yaml` after each to see what changed.
+- **How to learn this:**
+  - **Anchor:** `runStrategy` decides what KubeVirt does when the guest stops or the pod dies: Always, RerunOnFailure, Manual, Halted.
+  - **Inspect or break:** Shutdown from inside the guest and kill the launcher pod under each strategy; record in a table.
+  - **Recall:** State which strategies restart after a guest poweroff.
+  - **Log and link:** Log your table in `notes/week-23.md`. Day 3 connects to the VM.
 
 ### Do
 1. Prove the container disk is ephemeral. Log in with SSH (Day 3 covers it properly): `virtctl -n vms ssh lab@vm/fedora1 -i ~/.ssh/id_ed25519`. Create a file in `/home/lab`, log out, run `virtctl -n vms restart fedora1`, log in again and see it's gone.
@@ -135,6 +145,12 @@ Goal: Drive the VM through its lifecycle and see how each run strategy reacts to
 4. Break it on purpose: with `Always`, delete the launcher pod (`kubectl -n vms delete pod -l vm.kubevirt.io/name=fedora1`). The VM is killed and a new VMI starts. Repeat with `Manual`: it stays stopped. Write the results in a table in `notes/week-23.md`.
 5. Try `virtctl -n vms stop fedora1` while the strategy is `Always` and look at the run strategy afterwards. Then set the strategy back to `Always` in git (the gate needs it running) and apply.
 6. Commit: `git add . && git commit -m "feat: fedora1 runStrategy Always"`.
+
+**Break/fix.** Steps 4 and 5 above: kill the launcher pod under `Always` and `Manual`, then stop under `Always`.
+
+:::details Break/fix answer (try it first)
+`Always` restarts the VMI. `Manual` leaves it stopped. `virtctl stop` under `Always` changes the strategy to `Halted` in some versions, which is why you set it back in git.
+:::
 
 ### Check yourself
 - What's the difference between `virtctl restart` and `sudo reboot` inside the guest?
@@ -151,6 +167,11 @@ Goal: Connect to the VM four ways (serial console, VNC, `virtctl ssh`, and plain
 - `virtctl vnc` opens the graphical console, launching a viewer such as `remote-viewer`. `--proxy-only` just opens a local port so you can use any VNC client, or reach it from another machine over an SSH tunnel.
 - `virtctl ssh` wraps your SSH client and tunnels through the API server's port-forward subresource, so it needs no Service or open port. The target is written `user@vm/name` (or `user@vm/name/namespace`).
 - All of these go through the API server. For heavy or regular traffic, expose a Service instead (week 25).
+- **How to learn this:**
+  - **Anchor:** Four ways in: serial console (always works), VNC (graphics), `virtctl ssh` (via API), plain ssh through a proxy command.
+  - **Inspect or break:** Remove your key then compare each route's error.
+  - **Recall:** Say which route works when networking is broken.
+  - **Log and link:** Log the access failures in `notes/mistakes.md`. Day 4 looks inside the pod.
 
 ### Do
 1. Serial console: run `virtctl -n vms restart fedora1` and open `virtctl -n vms console fedora1` straight after to watch the boot messages and cloud-init's output. You can't log in here yet, because `lab` has no password; Day 5 adds one.
@@ -178,6 +199,12 @@ Goal: Connect to the VM four ways (serial console, VNC, `virtctl ssh`, and plain
 5. Break it on purpose: remove your key from the cloud-config, restart the VM and try `virtctl ssh`. Read the error, then use the serial console to confirm the VM itself is fine. Put the key back and restart.
 6. Write a short "which access method when" list in `notes/week-23.md` and commit.
 
+**Break/fix.** Step 5 above: remove your key then `virtctl ssh`.
+
+:::details Break/fix answer (try it first)
+SSH fails with permission denied, while the serial console still shows a healthy guest: the VM is fine, access is not. Restore the key and restart.
+:::
+
 ### Check yourself
 - Which access method works when the guest's network is broken?
 - What does `--proxy-only` give you that plain `virtctl vnc` doesn't?
@@ -193,6 +220,11 @@ Goal: See how the VM maps onto its launcher pod: containers, resource requests, 
 - The pod's memory request is the guest memory plus an overhead for QEMU and libvirt, which KubeVirt calculates. That's why a 2 GiB VM requests more than 2 GiB from the scheduler.
 - Inside `compute`, libvirt holds a domain named after the namespace and VM. Its XML is the full virtual hardware definition KubeVirt generated from your spec.
 - On the host, the QEMU process belongs to the pod's cgroup. If the pod dies, the VM dies with it: the pod is the VM's process boundary.
+- **How to learn this:**
+  - **Anchor:** The launcher pod is the VM's whole world: compute container, libvirt domain, QEMU process.
+  - **Inspect or break:** `kubectl exec` into compute, `virsh list`, `virsh dumpxml`, and `ps` on the host.
+  - **Recall:** Say how VM memory maps to pod requests.
+  - **Log and link:** Log scheduling errors in `notes/mistakes.md`. Day 5 uses the guest agent.
 
 ### Do
 1. List the launcher pod's containers and resource requests and compare them with the VM spec:
@@ -218,6 +250,12 @@ Goal: See how the VM maps onto its launcher pod: containers, resource requests, 
 5. Break it on purpose: give the VM more memory than the node has free (for example `guest: 64Gi`), restart it, and read the VM's status and the launcher pod's events (`Insufficient memory`). Put it back.
 6. Commit the notes: `git add notes && git commit -m "notes: inside virt-launcher"`.
 
+**Break/fix.** Step 5 above: ask for more memory than the node has.
+
+:::details Break/fix answer (try it first)
+The launcher pod stays Pending with an `Insufficient memory` scheduling event, and the VMI sits in Scheduling. Reduce the guest memory.
+:::
+
 ### Check yourself
 - Why does the launcher pod request more memory than the guest has?
 - What's the name of the libvirt domain for a VM, and where does libvirt run?
@@ -233,6 +271,11 @@ Goal: Use the guest agent to read information from inside the VM, and debug a cl
 - It also enables features: filesystem freezing for consistent snapshots (week 24) and dynamic SSH key injection with the access credentials API.
 - Cloud-init failures are quiet: the VM boots, but your user or packages are missing. Inside the guest, `cloud-init status --long` and `/var/log/cloud-init.log` explain what happened. The first line must be `#cloud-config` exactly.
 - User data containing secrets (passwords, tokens) should come from a Secret with `cloudInitNoCloud.secretRef` rather than sit in the manifest.
+- **How to learn this:**
+  - **Anchor:** cloud-init configures the guest at first boot; the guest agent reports from inside.
+  - **Inspect or break:** `virtctl guestosinfo`, `cloud-init status --long` and `/var/log/cloud-init.log` in the guest.
+  - **Recall:** Say what happens if cloud-init YAML is wrong.
+  - **Log and link:** Log cloud-init mistakes in `notes/mistakes.md`. Day 6 moves VMs to git.
 
 ### Do
 1. Check the agent is connected and read what it reports:
@@ -295,6 +338,11 @@ Goal: Manage the VM with Kustomize, delete and recreate it from git, and connect
 ### Learn (10 min)
 - A VM manifest in git plus a Secret you can recreate is all you need to get a container-disk VM back. Next week adds persistent disks, which also need their data to be recoverable.
 - VMs on the pod network reach each other and pods by IP, like pods do. Names come next, with Services in week 25.
+- **How to learn this:**
+  - **Anchor:** A VM manifest plus its Secret in Kustomize rebuilds the VM.
+  - **Inspect or break:** Delete and recreate; time until `virtctl ssh` works.
+  - **Recall:** List the files a VM needs in git.
+  - **Log and link:** Log manual steps in `notes/mistakes.md`. Week 24 adds storage.
 
 ### Do
 1. Add `apps/vms/fedora1/kustomization.yaml` listing `vm.yaml`. Delete the VM and recreate it from git with `kubectl apply -k apps/vms/fedora1`, recreating the Secret first. Time it until `virtctl ssh` works.
@@ -307,6 +355,12 @@ Goal: Manage the VM with Kustomize, delete and recreate it from git, and connect
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
+
+**Break/fix.** Delete the VM and its Secret, then apply the VM without recreating the Secret first.
+
+:::details Break/fix answer (try it first)
+The VM fails to start because cloud-init references a missing Secret. Create the Secret first, then the VM, and commit that order into your apply script.
+:::
 
 ### Check yourself
 - How long does it take to get fedora1 back from git after deleting it?

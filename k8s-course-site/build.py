@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """Build the course site into one self-contained index.html.
 
-Reads content/*.md (weeks, phases, git page, sources, link map) and
-src/ (template.html, style.css, app.js, git-art.svg), and writes
+Reads content/*.md (weeks, phases, git page, baseline page, sources, link
+map) and src/ (template.html, style.css, app.js, git-art.svg), and writes
 index.html next to this script. Standard library only; the output is
 deterministic for the same inputs.
 
-    python3 build.py            build, fail on missing weeks or bad links
+The build is strict. It exits non-zero, printing every problem, on: unknown
+or malformed link keys, an unclosed code fence or ::: block, a day without a
+Goal or a Learn section, an internal #link that points at no page, a
+claude.ai/artifact URL, and missing weeks or front matter.
+
+    python3 build.py            build; refuses to overwrite index.html if
+                                there are problems
     python3 build.py --check    build to memory only and report problems
     python3 build.py --out dist write index.html plus static/ into dist/,
                                 for Cloudflare Pages or any static host
+                                (still written when there are problems, so
+                                you can look at it, but the exit code is 1)
 """
 import base64
 import hashlib
@@ -62,6 +70,39 @@ def read_doc(path):
     return meta, text
 
 
+# ---------------------------------------------------------------- lint
+
+def lint_markdown(path):
+    """Check fence and ::: balance in one content file, with line numbers."""
+    _, text = read_doc(path)
+    in_code, fence_line, blocks_open = False, 0, []
+    for n, line in enumerate(text.split('\n'), 1):
+        s = line.strip()
+        if s.startswith('```'):
+            in_code = not in_code
+            fence_line = n
+            continue
+        if in_code:
+            continue
+        if s.startswith(':::'):
+            if s == ':::':
+                if not blocks_open:
+                    problem(f'{path.name}: stray ":::" closer near body line {n}')
+                else:
+                    blocks_open.pop()
+            else:
+                blocks_open.append((n, s))
+    if in_code:
+        problem(f'{path.name}: unclosed code fence opened near body line {fence_line}')
+    for n, s in blocks_open:
+        problem(f'{path.name}: unclosed block "{s[:40]}" opened near body line {n}')
+
+
+def lint_content():
+    for path in sorted(CONTENT.glob('*.md')):
+        lint_markdown(path)
+
+
 # ------------------------------------------------------------- link map
 
 LINKS = {}
@@ -70,9 +111,15 @@ LINKS = {}
 def load_links():
     _, body = read_doc(CONTENT / 'links.md')
     for line in body.split('\n'):
+        if not line.startswith('- '):
+            continue
         m = re.match(r'^- ([\w-]+): \[(.+)\]\((\S+)\)\s*$', line)
-        if m:
-            LINKS[m.group(1)] = (m.group(2), m.group(3))
+        if not m:
+            problem(f'links.md: malformed link entry "{line[:60]}" (expected "- key: [Title](url)")')
+            continue
+        if m.group(1) in LINKS:
+            problem(f'links.md: duplicate link key "{m.group(1)}"')
+        LINKS[m.group(1)] = (m.group(2), m.group(3))
 
 
 def refs_html(keys, where):
@@ -401,7 +448,11 @@ def load_weeks():
                 problem(f'{where}: section "{title}" is not a day')
             if not dbody.strip():
                 problem(f'{where}: day {di} is empty')
-            for need in ('Goal:', '### Do', '### Check yourself', 'Docs:'):
+            if not re.search(r'^Goal:\s*\S', dbody, re.M):
+                problem(f'{where}: day {di} has no "Goal:" line')
+            if not re.search(r'^### Learn\b', dbody, re.M):
+                problem(f'{where}: day {di} has no "### Learn" section')
+            for need in ('### Do', '### Check yourself', 'Docs:'):
                 if need not in dbody and not (need == '### Check yourself' and '**Review.**' in dbody):
                     problem(f'{where}: day {di} has no "{need}"')
             days.append({'id': f'wk{n}-d{di}', 'title': title, 'label': title.split(':')[0], 'body': dbody})
@@ -635,7 +686,44 @@ def render_sources():
 </section>'''
 
 
+def render_baseline():
+    meta, body = read_doc(CONTENT / 'baseline.md')
+    pre, secs = split_sections(body, '## ')
+    bands = []
+    if pre.strip():
+        bands.append(f'<div class="band"><div class="wrap">{render(pre, where="baseline.md")}</div></div>')
+    for i, (title, b) in enumerate(secs):
+        bands.append(f'<div class="band{" alt" if i % 2 == 0 else ""}"><div class="wrap">'
+                     f'<h2>{inline(title)}</h2>{render(b, where="baseline.md")}</div></div>')
+    return f'''<section data-view="baseline">
+  <div class="band dark"><div class="wrap">
+    <h1>{inline(meta["title"])}</h1>
+    <p class="lede">{inline(meta["lede"])}</p>
+  </div></div>
+  {"".join(bands)}
+</section>'''
+
+
+def check_anchors(page):
+    """Every internal #link must name a page (view); every data-go must name an id."""
+    markup = re.sub(r'<(script|style)\b.*?</\1>', '', page, flags=re.S)
+    views = set(re.findall(r'data-view="([^"]+)"', markup))
+    ids = set(re.findall(r'\sid="([^"]+)"', markup))
+    for target in sorted(set(re.findall(r'href="#([^"]*)"', markup))):
+        if target not in views:
+            problem(f'internal link "#{target}" does not match any page route')
+    for target in sorted(set(re.findall(r'data-go="([^"]*)"', markup))):
+        if target not in ids:
+            problem(f'data-go="{target}" does not match any element id')
+    for sel in sorted(set(re.findall(r'<option value="([^"]+)"', markup))):
+        if sel not in views:
+            problem(f'week picker option "{sel}" does not match any page route')
+    if 'claude.ai/artifact' in page:
+        problem('page contains a claude.ai/artifact URL (those documents are private)')
+
+
 def build():
+    lint_content()
     load_links()
     weeks = load_weeks()
     phases = load_phases()
@@ -699,13 +787,14 @@ def build():
     data_json = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/')
     parts = {'META': meta_tag, 'CSS': css.rstrip('\n'), 'NAVPHASES': nav_phases, 'WEEKOPTIONS': '\n'.join(opts),
              'HOMEWEEKS': home_weeks, 'GIT': git_html, 'PHASES': phases_html, 'WEEKS': weeks_html,
-             'SOURCES': render_sources(), 'DATA': data_json, 'JS': js.rstrip('\n')}
+             'BASELINE': render_baseline(), 'SOURCES': render_sources(), 'DATA': data_json, 'JS': js.rstrip('\n')}
     out = tpl
     for k, v in parts.items():
         marker = f'<!--@{k}-->'
         if marker not in out:
             problem(f'template: marker {marker} missing')
         out = out.replace(marker, v, 1)
+    check_anchors(out)
     return out, weeks
 
 
@@ -730,6 +819,9 @@ def main():
     out, weeks = build()
     check_only = '--check' in sys.argv
     target = out_path()
+    if PROBLEMS and target == OUT and not check_only:
+        check_only = True
+        print(f'build.py: {len(PROBLEMS)} problem(s): not overwriting {OUT.name}', file=sys.stderr)
     if not check_only:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(out, encoding='utf-8')
