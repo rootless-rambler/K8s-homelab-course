@@ -111,6 +111,7 @@ Goal: Use the git operations you'll rely on every week, on real manifests, until
   - **Recall:** List the commands for branch, commit, push, pull request, merge and tag without checking.
   - **Log in `notes/mistakes.md`:** Any lost work, detached HEAD or confusing merge, plus how you got out.
   - **Next:** Day 3 uses a trail of small commits like these to bisect a break.
+- **Tutorial (optional):** [Learn Git Branching](https://learngitbranching.js.org/). Go to: Introduction Sequence. Why: a visual, interactive way to see branches and merges move, with no repo at risk. About 30 min.
 
 ### Do
 1. Start the week's branch:
@@ -175,6 +176,7 @@ Goal: Use `git bisect` to find which of many commits broke a deployment, by hand
   - **Recall:** State how many tests 100 commits need (about 7) and what exit codes 0, 1 and 125 mean.
   - **Log in `notes/mistakes.md`:** The commit bisect found and whether it was the one you expected.
   - **Next:** Day 4 is about speed with `kubectl`, which makes the check scripts quicker to write.
+- **Tutorial (optional):** [Git - Debugging with Git](https://git-scm.com/book/en/v2/Git-Tools-Debugging-with-Git). Go to: Binary Search. Why: the Pro Git explanation of how bisect halves the history, as a second description of the same idea. About 10 min.
 
 ### Do
 1. Make a scratch branch with a run of small commits, one of which quietly breaks the readiness probe:
@@ -234,6 +236,7 @@ Goal: Generate any common manifest in seconds, find any field's documentation fr
   - **Recall:** Generate a Deployment, Service and ConfigMap manifest in under two minutes with no docs open.
   - **Log in `notes/mistakes.md`:** The command you had to look up most, with the correct form.
   - **Next:** Day 5 makes you quick at editing the YAML you have just generated.
+- **Tutorial (optional):** [kubectl Quick Reference](https://kubernetes.io/docs/reference/kubectl/quick-reference/). Go to: Viewing and finding resources, then Updating resources. Why: a compact list of speed patterns to pick extra shortcuts from. About 15 min.
 
 ### Do
 1. Put the speed setup in your shell for good:
@@ -309,6 +312,7 @@ Goal: Edit YAML quickly in vim without breaking indentation, then install, upgra
   - **Recall:** List the Helm commands for install, upgrade, rollback, list, template and uninstall from memory.
   - **Log in `notes/mistakes.md`:** Each editing slip (indent, tab, wrong key) and the error it produced.
   - **Next:** Day 6 shows Kustomize, which reaches the same goal without templates.
+- **Tutorial (optional):** [Quickstart Guide](https://helm.sh/docs/intro/quickstart/). Go to: Install a Chart from an OCI Registry, then Learn About Releases. Why: the official short tour of install, release and uninstall. About 15 min.
 
 ### Do
 1. Set up vim for YAML:
@@ -370,6 +374,7 @@ Goal: Restructure your web app into a Kustomize base and overlay, wipe K3s, and 
   - **Recall:** Write a `kustomization.yaml` with a namespace, an image change and one patch from memory.
   - **Log in `notes/mistakes.md`:** Every manual fix the rebuild needed; each is a gap to close before the gate.
   - **Next:** Phase 2 starts with Deployments in depth, using the repo habit you have just built.
+- **Tutorial (optional):** [Declarative Management of Kubernetes Objects Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/). Go to: Bases and Overlays. Why: the official worked examples of generators and overlays, with more variations than the day's lab. About 20 min.
 
 ### Do
 1. Create the structure for the web app and move its manifests into the base:

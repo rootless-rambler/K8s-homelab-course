@@ -29,6 +29,7 @@ Goal: Install the Containerized Data Importer and import the Rocky Linux 10 clou
   - **Inspect or break:** `kubectl get dv,pvc,pod` and importer pod logs.
   - **Recall:** Say what a DataVolume creates.
   - **Log and link:** Log import failures in `notes/mistakes.md`. Day 2 boots from it.
+- **Tutorial (optional):** [Experiment with CDI](https://kubevirt.io/labs/kubernetes/lab2). Go to: Install the CDI, then Use CDI to Import a Disk Image. Why: is the project's own DataVolume import walkthrough, with a different image to compare with yours. About 20 min.
 
 ### Do
 1. Start the branch and pin CDI's manifests in the repo:
@@ -224,6 +225,7 @@ Goal: Enable volume snapshots on `nfs-csi`, snapshot rocky1, damage it, and rest
   - **Inspect or break:** `kubectl get vmsnapshot,vmrestore,volumesnapshot`.
   - **Recall:** Describe snapshot then restore steps.
   - **Log and link:** Log CSI errors in `notes/mistakes.md`. Day 4 clones.
+- **Tutorial (optional):** [Snapshot Restore API - KubeVirt user guide](https://kubevirt.io/user-guide/storage/snapshot_restore_api/). Go to: Snapshot a VirtualMachine. Why: covers snapshot and restore objects, including the restore policy options this day doesn't use. About 15 min.
 
 ### Do
 1. Check what's already in the cluster, then enable the snapshot controller through the NFS driver's chart:
@@ -306,6 +308,7 @@ Goal: Clone rocky1 into a new VM with the clone API, and clone a disk directly w
   - **Inspect or break:** `kubectl get vmclone,dv` and clone pod logs.
   - **Recall:** Say when to use each clone method.
   - **Log and link:** Log size errors in `notes/mistakes.md`. Day 5 studies deletion.
+- **Tutorial (optional):** [Clone API - KubeVirt user guide](https://kubevirt.io/user-guide/storage/clone_api/). Go to: Creating a VirtualMachineClone object. Why: shows the clone object's fields and the volume name policy. About 10 min.
 
 ### Do
 1. Clone the whole VM:

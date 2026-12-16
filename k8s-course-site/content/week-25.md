@@ -29,6 +29,7 @@ Goal: Understand how a masquerade interface connects the guest to the cluster, a
   - **Inspect or break:** `ip a` in the guest and `kubectl get vmi -o wide`.
   - **Recall:** Say which ports are forwarded by default.
   - **Log and link:** Log reachability issues in `notes/mistakes.md`. Day 2 adds Services.
+- **Tutorial (optional):** [Interfaces and Networks - KubeVirt user guide](https://kubevirt.io/user-guide/network/interfaces_and_networks/). Go to: masquerade. Why: documents the masquerade binding and its limits, to check your reading of the traffic path. About 10 min.
 
 ### Do
 1. Start the branch and compare the addresses the guest and the cluster see:
@@ -82,6 +83,7 @@ Goal: Give rocky1 stable names with Services, reach it by name from a normal pod
   - **Inspect or break:** `kubectl get svc,endpoints` and `virtctl expose`.
   - **Recall:** Compare ClusterIP, NodePort and `virtctl expose`.
   - **Log and link:** Log empty-endpoint cases in `notes/mistakes.md`. Day 3 adds Ingress.
+- **Tutorial (optional):** [Service objects - KubeVirt user guide](https://kubevirt.io/user-guide/network/service_objects/). Go to: Expose VirtualMachineInstance as a ClusterIP Service. Why: shows the project's virtctl expose examples for each Service type. About 10 min.
 
 ### Do
 1. Check the label on the launcher pod: `kubectl -n vms get pod -l vm.kubevirt.io/name=rocky1 --show-labels`.
@@ -234,6 +236,7 @@ Goal: Attach rocky1 to the libvirt network on the host as a second interface, us
   - **Inspect or break:** `kubectl get net-attach-def` and launcher pod events.
   - **Recall:** Say what the NAD contains.
   - **Log and link:** Log CNI errors in `notes/mistakes.md`. Day 5 locks down.
+- **Tutorial (optional):** [Interfaces and Networks - KubeVirt user guide](https://kubevirt.io/user-guide/network/interfaces_and_networks/). Go to: multus. Why: shows how a Multus network and a bridge interface are declared on a VM. About 10 min.
 
 ### Do
 1. Deploy Multus with the HelmChart from the K3s docs (host-local variant, which needs no extra IPAM daemon), saved as `clusters/lab-k3s/multus/multus.yaml`:
@@ -289,6 +292,7 @@ Goal: Lock rocky1 down with NetworkPolicy: default deny, then allow SSH from an 
   - **Inspect or break:** `kubectl describe netpol` and connection tests from an admin pod.
   - **Recall:** List the three allows the VM needs.
   - **Log and link:** Log lockouts in `notes/mistakes.md`. Day 6 rebuilds.
+- **Tutorial (optional):** [NetworkPolicy - KubeVirt user guide](https://kubevirt.io/user-guide/network/networkpolicy/). Go to: Create NetworkPolicy to Deny All Traffic. Why: gives the project's own default-deny and allow examples for VM pods. About 10 min.
 
 ### Do
 1. Write `apps/vms/netpol/` with four policies for namespace `vms`: `default-deny` (ingress and egress for all pods), `allow-dns` (egress to kube-dns on 53 UDP and TCP), `rocky1-ssh` (ingress on 22 to `app: rocky1` only from pods labelled `role: admin` in `vms`), and `rocky1-web` (ingress on 80 to `app: rocky1` from the Traefik pods in `kube-system`).

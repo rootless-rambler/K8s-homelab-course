@@ -32,6 +32,7 @@ Goal: Know each KubeVirt component and what it needs from the node, and prove th
   - **Inspect or break:** `virt-host-validate qemu`, `ls -l /dev/kvm`, and the same `ls` from an ordinary pod.
   - **Recall:** Draw the components and say which run as Deployments and which as a DaemonSet.
   - **Log and link:** Log host-check surprises in `notes/mistakes.md`. Day 2 installs the operator.
+- **Tutorial (optional):** [Architecture - KubeVirt user guide](https://kubevirt.io/user-guide/architecture/architecture/). Go to: Stack. Why: gives the project's diagram of the KubeVirt components, to check your own notes. About 10 min.
 
 ### Do
 1. Start the branch on lab-k3s and check the K3s version against the KubeVirt support matrix:
@@ -87,6 +88,7 @@ Goal: Install KubeVirt from manifests pinned in git, wait for it to report Avail
   - **Inspect or break:** `kubectl -n kubevirt get kv,pods`, the conditions on the `kubevirt` resource, and the error from applying the resource first.
   - **Recall:** Say what each of the two manifests contains.
   - **Log and link:** Log the order mistake in `notes/mistakes.md`. Day 3 tests KVM versus emulation.
+- **Tutorial (optional):** [Installation - KubeVirt user guide](https://kubevirt.io/user-guide/cluster_admin/installation/). Go to: Installing KubeVirt on Kubernetes. Why: gives the project's requirements and install steps, to compare with your pinned manifests. About 10 min.
 
 ### Do
 1. Download the manifests for your chosen version into the repo:
@@ -142,6 +144,7 @@ Goal: Boot a small test VM under KVM, then under software emulation, and measure
   - **Inspect or break:** `ps` on the host for `accel=kvm`, boot-time comparison, and `kubectl get kubevirt -o yaml` for `useEmulation`.
   - **Recall:** Explain when emulation is acceptable.
   - **Log and link:** Log the timings in `notes/mistakes.md`. Day 4 installs virtctl.
+- **Tutorial (optional):** [Installation - KubeVirt user guide](https://kubevirt.io/user-guide/cluster_admin/installation/). Go to: Validate Hardware Virtualization Support. Why: shows the project's host check with virt-host-validate and where emulation fits. About 10 min.
 
 ### Do
 1. Create a test VMI with a CirrOS container disk and time its boot:
@@ -273,6 +276,7 @@ Goal: Keep the KubeVirt resource's configuration in git, enable the feature gate
   - **Inspect or break:** `kubectl get kubevirt kubevirt -o yaml`, virt-controller logs, and a typo'd feature gate.
   - **Recall:** Name two settings that live there.
   - **Log and link:** Log feature-gate and uninstall issues in `notes/mistakes.md`. Day 6 rebuilds from git.
+- **Tutorial (optional):** [Updating and deletion - KubeVirt user guide](https://kubevirt.io/user-guide/cluster_admin/updating_and_deletion/). Go to: Deleting KubeVirt. Why: gives the project's order for removing KubeVirt, to check your uninstall. About 10 min.
 
 ### Do
 1. Edit `clusters/lab-k3s/kubevirt/kubevirt-cr.yaml` to add the configuration you want, then apply it:

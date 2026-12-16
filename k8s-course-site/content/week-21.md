@@ -178,6 +178,7 @@ Goal: Understand revisions and tags, run the precheck, and install a new istiod 
   - **Inspect or break:** `istioctl tag list`, `kubectl get mutatingwebhookconfigurations -L istio.io/rev,istio.io/tag`, and `istioctl x precheck`.
   - **Recall:** Explain revision versus tag in two sentences.
   - **Log and link:** Log the reused-revision error in `notes/mistakes.md`. Day 4 moves the data plane.
+- **Tutorial (optional):** [Upgrade with Helm](https://istio.io/latest/docs/ambient/upgrade/helm/). Go to: Organize your tags and revisions. Why: gives the project's recommended tag and revision layout for ambient upgrades. About 15 min.
 
 ### Do
 1. Record the starting state and run the precheck with the new istioctl:
@@ -231,6 +232,7 @@ Goal: Upgrade CNI and ztunnel, move waypoints and gateways to the new revision b
   - **Inspect or break:** A traffic loop in another terminal, `istioctl proxy-status`, and webhook ownership before deleting a release.
   - **Recall:** State the upgrade order and which part cannot be canaried.
   - **Log and link:** Log each disruption you saw in `notes/mistakes.md`. Day 5 rehearses the gate.
+- **Tutorial (optional):** [Canary Upgrades](https://istio.io/latest/docs/setup/upgrade/canary/). Go to: Stable revision labels. Why: explains how a revision tag lets you move workloads by moving the tag, though the page is written for sidecars. About 15 min.
 
 ### Do
 1. Upgrade CNI and ztunnel in place, watching traffic in another terminal (`while true; do curl -s -o /dev/null -w '%{http_code}\n' -m 2 http://$GW/productpage; sleep 0.5; done`):

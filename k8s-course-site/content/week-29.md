@@ -31,6 +31,7 @@ Goal: Understand the options for secrets in git, and install the Sealed Secrets 
   - Recall: Explain, without notes, which key encrypts, which decrypts, and where the private key lives.
   - Log: Note any version mismatch between `kubeseal` and the controller.
   - Next: Day 2 replaces your real Secrets with SealedSecrets.
+- **Tutorial (optional):** [GitHub - bitnami/sealed-secrets: A Kubernetes controller and tool for one-way encrypted Secrets](https://github.com/bitnami/sealed-secrets). Go to: "Overview" and "Public key / Certificate". Why: it explains the one-way encryption model and how to fetch the public certificate, which lets you seal secrets without cluster access. About 10 min.
 
 ### Do
 1. Start the branch and find what's still created by hand:
@@ -104,6 +105,7 @@ Goal: Replace every hand-made Secret on lab-k3s with a SealedSecret in git, and 
   - Recall: List the three scopes (strict, namespace-wide, cluster-wide) and when each is acceptable.
   - Log: each decrypt failure with the log line that explained it.
   - Next: Day 3 does the same job on lab-kubeadm with SOPS and age, so you can compare.
+- **Tutorial (optional):** [GitHub - bitnami/sealed-secrets: A Kubernetes controller and tool for one-way encrypted Secrets](https://github.com/bitnami/sealed-secrets). Go to: "Scopes" and "Secret Rotation". Why: it describes the three scopes in full and the sealing-key renewal and rotation behaviour behind the day's key-handling notes. About 10 min.
 
 ### Do
 1. Seal the database secret for `db`, and delete the hand-made one only after the sealed one has synced:
@@ -150,6 +152,7 @@ Goal: Encrypt secrets for lab-kubeadm with SOPS and age, and let Flux decrypt th
   - Recall: Say what `.sops.yaml` creation rules do and why two recipient keys are safer, without notes.
   - Log: each decryption error with the key or rule that was missing.
   - Next: Day 4 stops invalid manifests the same way: automatically, before merge.
+- **Tutorial (optional):** [Manage Kubernetes secrets with SOPS](https://fluxcd.io/flux/guides/mozilla-sops/). Go to: "Encrypting secrets using age" and "Configure in-cluster secrets decryption". Why: it is the official Flux wording for the `decryption` block and the in-cluster key Secret, and it covers the `encrypted_regex` pitfall in "SOPS encrypted_regex conflict". About 15 min.
 
 ### Do
 1. Install the tools (from Rocky's repositories or EPEL if packaged, otherwise the projects' release binaries), and create a key for lab-kubeadm:
@@ -219,6 +222,7 @@ Goal: Write one script that renders every overlay and checks it with kubeconform
   - Recall: Explain when to use kubeconform and when to use `kubectl apply --dry-run=server`.
   - Log: CRDs without schemas and how you handled them.
   - Next: Day 5 runs the same script automatically in pre-commit and CI.
+- **Tutorial (optional):** [GitHub - yannh/kubeconform: A FAST Kubernetes manifests validator, with support for Custom Resources!](https://github.com/yannh/kubeconform). Go to: "CustomResourceDefinition (CRD) Support" and "Integrating Kubeconform in the CI". Why: it shows how to point kubeconform at CRD schemas and a ready-made CI job, which you can compare with your own `ci/validate.sh`. About 10 min.
 
 ### Do
 1. Install kubeconform from its releases into `~/.local/bin` and check it: `kubeconform -v`.
@@ -274,6 +278,7 @@ Goal: Run the checks before every commit and on every pull request, so a bad man
   - Recall: Say what pre-commit cannot stop (`--no-verify`) and which control backs it up.
   - Log: each check that was skipped or green when it should have failed.
   - Next: Day 6 scans the full history, which no hook sees.
+- **Tutorial (optional):** [pre-commit](https://pre-commit.com/). Go to: "Quick start". Why: it covers the hook life cycle, `pre-commit run --all-files` and `pre-commit autoupdate`, which helps when your local hook and CI job disagree. About 10 min.
 
 ### Do
 1. Add a local hook and a check that no plain Secret is committed:

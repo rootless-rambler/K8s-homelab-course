@@ -31,6 +31,7 @@ Goal: Understand the GitOps principles and Argo CD's parts, and install a pinned
   - Recall: Without notes, list the four OpenGitOps principles and the Argo CD components (repo-server, application-controller, server, applicationset-controller, Redis).
   - Log: Any version, flag or apply error (for example the client-side annotation size error) goes in `notes/mistakes.md` with the fix.
   - Next: Day 2 gives the repo-server something to clone and the application-controller something to compare.
+- **Tutorial (optional):** [Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/). Go to: "3. Access Argo CD" and "4. Log in Using The CLI". Why: it shows the three ways to reach the API server and where the initial admin password lives (the `argocd-initial-admin-secret`), which the day's pinned install skips over. About 15 min.
 
 ### Do
 1. Start the branch and pin the install manifest for the current release (check the releases page for the version):
@@ -90,6 +91,7 @@ Goal: Give Argo CD read-only access to k8s-lab with a deploy key, create an Appl
   - Recall: Write the five fields that make up `spec.source` and `spec.destination` from memory, then compare with your manifest.
   - Log: every repository-access or sync error and the one-line cause in `notes/mistakes.md`.
   - Next: Day 3 removes the manual `argocd app sync` so git alone drives the cluster.
+- **Tutorial (optional):** [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/). Go to: the "Repositories" section, then "SSH repositories". Why: it shows the repository Secret that `argocd repo add` creates for you, so you can see how a deploy key is stored. About 10 min.
 
 ### Do
 1. Create a deploy key and add it to the repo, read-only:
@@ -165,6 +167,7 @@ Goal: Let Argo CD apply changes by itself, undo manual changes, and delete what'
   - Recall: Explain, without notes, what each switch does and why `prune` is off by default.
   - Log: Note each time the cluster did something you did not predict, and what you had misunderstood.
   - Next: Day 4 gives Argo CD Helm and Kustomize sources to render, using the same sync machinery.
+- **Tutorial (optional):** [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/). Go to: "Automatic Pruning" and "Automatic Self-Healing". Why: it spells out the exact conditions under which prune and self-heal act, and the caveats the day's lab does not hit. About 10 min.
 
 ### Do
 1. Turn on automation in `web.yaml` with `prune: true` and `selfHeal: true`, commit, push, merge to main (pull request), and apply the Application change once by hand (the Application itself isn't managed yet; Day 5 fixes that).
@@ -215,6 +218,7 @@ Goal: Manage a Helm chart with values from your repo and a second Kustomize app,
   - Recall: Say the difference between Sync status and Health status, and what an AppProject restricts, without notes.
   - Log: Record any rendering or project-permission error (`not permitted in project`) and the field that fixed it.
   - Next: Day 5 stops you applying Application manifests by hand: Applications become files in git too.
+- **Tutorial (optional):** [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/). Go to: "The Default Project" and "Creating Projects". Why: it lists every restriction an `AppProject` can carry (source repos, destinations, resource allow and deny lists), beyond the ones you set in the lab. About 10 min.
 
 ### Do
 1. Remove the Helm release you installed by hand in week 2 (`helm -n demo uninstall demo`), then write `clusters/lab-k3s/argocd/apps/podinfo.yaml` with two sources: the podinfo chart from `https://stefanprodan.github.io/podinfo` at a pinned chart version, with `valueFiles: [$values/apps/podinfo/values.yaml]`, and your repo with `ref: values`. Destination namespace `demo`.
@@ -301,6 +305,7 @@ Goal: Manage all Applications from one root Application, then generate Applicati
   - Recall: Sketch a root Application and a git directory generator ApplicationSet from memory.
   - Log: any sync-order or generator-template mistakes, with the symptom you saw first.
   - Next: Day 6 tests the whole structure by deleting it and rebuilding from one `kubectl apply`.
+- **Tutorial (optional):** [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/). Go to: "App Of Apps Pattern (Alternative)" and "Cascading deletion". Why: it explains why the project now recommends ApplicationSets over app of apps, and what deleting a root Application does to its children. About 10 min.
 
 ### Do
 1. Write `clusters/lab-k3s/argocd/root.yaml`: an Application `root` in project `default` pointing at `clusters/lab-k3s/argocd/apps` (and a second for `projects`, or include projects in the same folder), with automated sync and prune.

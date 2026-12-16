@@ -29,6 +29,7 @@ Goal: Show that mesh traffic is mutual TLS with real identities, and make plaint
   - **Inspect or break:** `istioctl ztunnel-config certificates` for identities, ztunnel logs for source and destination SPIFFE IDs, and a plaintext call from `outside`.
   - **Recall:** Say what `PERMISSIVE` and `STRICT` each accept, and how a STRICT rejection looks different from a 403.
   - **Log and link:** Log any wrong assumption about who is affected in `notes/mistakes.md`. Day 2 adds authorisation on top of identity.
+- **Tutorial (optional):** [Use Layer 4 security policy](https://istio.io/latest/docs/ambient/usage/l4-policy/). Go to: Peer authentication. Why: explains how a strict PeerAuthentication policy is enforced by ztunnel in ambient mode. About 10 min.
 
 ### Do
 1. Start the branch and set up the clients:
@@ -95,6 +96,7 @@ Goal: Allow only the ingress gateway to reach `productpage`, enforced by ztunnel
   - **Inspect or break:** ztunnel logs for denied connections, `kubectl get authorizationpolicy -A`, and a call from a pod with the wrong ServiceAccount.
   - **Recall:** State which fields an L4 policy may use and what happens if you add an HTTP path to it.
   - **Log and link:** Log any policy that silently stopped working in `notes/mistakes.md`. Day 3 adds the L7 rules.
+- **Tutorial (optional):** [Enforce authorization policies](https://istio.io/latest/docs/ambient/getting-started/enforce-auth-policies/). Go to: Enforce Layer 4 authorization policy. Why: gives the project's own identity-based allow policy on Bookinfo, to compare with yours. About 15 min.
 
 ### Do
 1. Take `default` off the waypoint for now (the waypoint itself stays):
@@ -189,6 +191,7 @@ Goal: Enforce method and path rules on `productpage` through the waypoint, and k
   - **Inspect or break:** `istioctl waypoint list`, waypoint logs showing `RBAC: access denied`, and `istioctl analyze` for a mistargeted policy.
   - **Recall:** Explain why the L4 policy must also allow the waypoint's identity.
   - **Log and link:** Log the hop you forgot to allow in `notes/mistakes.md`. Day 4 puts everything behind default deny.
+- **Tutorial (optional):** [Use Layer 4 security policy](https://istio.io/latest/docs/ambient/usage/l4-policy/). Go to: Choosing enforcement points when waypoints are introduced. Why: explains why the waypoint's identity changes where an L4 policy should attach. About 10 min.
 
 ### Do
 1. Put the namespace back on its waypoint:
@@ -271,6 +274,7 @@ Goal: Lock the namespace down to an explicit allow list, and require a valid JWT
   - **Inspect or break:** Your `matrix.sh` before and after each policy, and `istioctl analyze -n default`.
   - **Recall:** Without notes, say what `requestPrincipals` means and why a bad token and a missing token behave differently.
   - **Log and link:** Log each arrow you forgot in `notes/mistakes.md`. Day 5 turns the matrix into a proof.
+- **Tutorial (optional):** [Authentication Policy](https://istio.io/latest/docs/tasks/security/authentication/authn-policy/). Go to: End-user authentication, then Require a valid token. Why: walks through RequestAuthentication with a real JWT, though its examples use sidecars, so attach your policy to the waypoint instead. About 20 min.
 
 ### Do
 1. Write the matrix you want in `notes/week-17.md`: gateway to productpage allowed; productpage to details and reviews allowed; reviews to ratings allowed; everything else denied.
@@ -337,6 +341,7 @@ Goal: A repeatable proof of every allow and denial, and a clear method for debug
   - **Inspect or break:** ztunnel and waypoint logs side by side, and your three deliberate faults.
   - **Recall:** Take a coin-flip fault from a friend or script and name the layer within two minutes.
   - **Log and link:** Log the three symptoms and their causes in `notes/mistakes.md`. Day 6 rebuilds policy from git.
+- **Tutorial (optional):** [Troubleshoot issues with waypoints](https://istio.io/latest/docs/ambient/usage/troubleshoot-waypoint/). Go to: Problems with traffic routing or security policy. Why: gives the project's own checklist for a policy that isn't being enforced. About 10 min.
 
 ### Do
 1. Extend `drills/istio/matrix.sh` so it prints the expected result next to the actual one and marks mismatches, then run it.

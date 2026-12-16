@@ -31,6 +31,7 @@ Goal: Install the current Terragrunt release, learn its vocabulary, and run one 
   - Recall: Define unit, stack and root configuration, without notes.
   - Log: CLI-version surprises and old-docs forms.
   - Next: Day 2 moves shared settings into `root.hcl`.
+- **Tutorial (optional):** [Quick Start](https://terragrunt.gruntwork.io/docs/getting-started/quick-start/). Go to: "Add terragrunt.hcl to your project". Why: it shows the smallest possible adoption (an empty `terragrunt.hcl`, with auto-init), a useful contrast with the day's first unit. About 10 min.
 
 ### Do
 1. Start the branch and install the latest release binary after checking its checksum (the docs also offer an install script):
@@ -108,6 +109,7 @@ Goal: Move the backend and provider settings into shared files that every unit i
   - Recall: Say what `find_in_parent_folders("root.hcl")` finds, without notes.
   - Log: include-path and generate mistakes.
   - Next: Day 3 connects units with `dependency` blocks.
+- **Tutorial (optional):** [Overview](https://terragrunt.gruntwork.io/docs/getting-started/overview/). Go to: "The include block" and "Building out the stack". Why: it is the current official walk-through of `include` with `root.hcl` and `find_in_parent_folders`, built up step by step with `run --all`. About 20 min.
 
 ### Do
 1. Write the shared files:
@@ -215,6 +217,7 @@ Goal: Add a second unit that consumes the first unit's outputs, and run the whol
   - Recall: Explain `mock_outputs` and when they are allowed.
   - Log: ordering and mock-output mistakes.
   - Next: Day 4 removes copy-paste between environments.
+- **Tutorial (optional):** [Overview](https://terragrunt.gruntwork.io/docs/getting-started/overview/). Go to: "The dependency block", "The Directed Acyclic Graph (DAG)" and "Mock outputs". Why: it draws the dependency graph for a small stack and shows mock outputs failing and working, in the current `run --all` syntax. About 15 min.
 
 ### Do
 1. Write `iac/modules/podinfo`: inputs `namespace`, `chart_version`, `replicas` (default 1) and `message`; one `helm_release` like week 31's; outputs `release` and `namespace`. Commit it.
@@ -336,6 +339,7 @@ Goal: Remove the copy-paste between dev and prod with a shared unit include, and
   - Recall: Say what differs between dev and prod, and where each difference lives.
   - Log: duplicated settings you missed.
   - Next: Day 5 controls which units a run touches.
+- **Tutorial (optional):** [Units](https://terragrunt.gruntwork.io/docs/features/units/). Go to: "Remote OpenTofu/Terraform modules" and "Immutable modules and atomic deployments". Why: it explains why pinned git refs give atomic, repeatable deployments, which is the reason behind pinning prod to a tag. About 10 min.
 
 ### Do
 1. Write `_common/podinfo.hcl` with the `terraform` source, the `dependency` block and the shared inputs, and shrink both environment units to their includes (`root`, `k8s`, `podinfo`) plus their own inputs (`replicas`, and for prod a pinned source).
@@ -441,6 +445,7 @@ Goal: Control which units a `run --all` touches, add a hook, and recognise the o
   - Recall: Translate `run-all apply --terragrunt-non-interactive` into the current CLI without notes.
   - Log: old-doc forms and their new equivalents.
   - Next: Day 6 promotes a change from dev to prod.
+- **Tutorial (optional):** [CLI Redesign](https://terragrunt.gruntwork.io/docs/migrate/cli-redesign/). Go to: "Migration guide" and "CLI Flag Migration Table". Why: it is the official old-to-new mapping (`run-all` to `run --all`, dropped `terragrunt-` flag prefixes), useful when you meet an older blog post. About 10 min.
 
 ### Do
 1. From `iac/live`, plan only prod, then everything except prod:
@@ -496,6 +501,7 @@ Goal: Ship a module change through dev to prod with a tag bump, then destroy and
   - Recall: Describe the promotion path, without notes.
   - Log: everything that was not idempotent.
   - Next: Week 34 uses the whole toolchain to build lab-iac.
+- **Tutorial (optional):** [Stacks](https://terragrunt.gruntwork.io/docs/features/stacks/). Go to: "Choosing Between Implicit and Explicit Stacks". Why: it sets out when explicit stacks (`terragrunt.stack.hcl`) beat the plain folders of units that this course uses. About 5 min.
 
 ### Do
 1. Change the podinfo module: add a `color` input mapped to the chart's `ui.color` value, default `"#34577c"`. Update its README changelog, commit, and see dev change: `cd ~/k8s-lab/iac/live/dev && terragrunt run --all -- plan`, then apply and check the page with a port-forward.

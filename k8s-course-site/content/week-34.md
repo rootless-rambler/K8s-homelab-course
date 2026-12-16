@@ -32,6 +32,7 @@ Goal: Prepare the host for the libvirt provider, and create the lab-iac network 
   - Recall: Say why both units need the same `nodes` map.
   - Log: provider-version and attribute-shape mistakes.
   - Next: Day 2 boots VMs from the base image with cloud-init.
+- **Tutorial (optional):** [GitHub - dmacvicar/terraform-provider-libvirt: Terraform provider to provision infrastructure with Linux's KVM using libvirt](https://github.com/dmacvicar/terraform-provider-libvirt). Go to: "Connection URIs" and "Migration from Legacy Provider (v0.8.x)". Why: it documents the v0.9 rewrite and how it differs from v0.8, which matters because most older blog posts show the old resource names. About 10 min.
 
 ### Do
 1. Start the branch and add yourself to the `libvirt` group, then log out and back in so the group applies:
@@ -449,6 +450,7 @@ Goal: Bootstrap Argo CD on lab-iac with the helm provider and hand the apps to i
   - Recall: Fill in the ownership table without notes.
   - Log: any object you found with two owners.
   - Next: Day 4 destroys and rebuilds the whole stack.
+- **Tutorial (optional):** [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/). Go to: "App Of Apps Pattern (Alternative)" and "Helm Example". Why: it shows a root Application created from a Helm chart, the same idea as the day's `argocd-apps` handoff. About 10 min.
 
 ### Do
 1. Find the current chart versions and pin them:
@@ -643,6 +645,7 @@ Goal: Stop broken Terraform and Terragrunt code before it merges, with `fmt`, `v
   - Recall: Say which checks run in CI and which only locally, and why.
   - Log: each finding from TFLint that validate missed.
   - Next: Day 6 is the gate: rebuild from a clean clone.
+- **Tutorial (optional):** [GitHub - antonbabenko/pre-commit-terraform: pre-commit git hooks to take care of Terraform configurations](https://github.com/antonbabenko/pre-commit-terraform). Go to: "3. Add configs and hooks" and "Available Hooks". Why: it lists ready-made hooks for `terraform_fmt`, `terraform_validate`, `terragrunt_fmt` and `tflint`, an alternative to hand-writing `ci/iac-check.sh`. About 10 min.
 
 ### Do
 1. Install TFLint from its releases and configure it:

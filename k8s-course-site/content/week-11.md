@@ -128,6 +128,7 @@ Goal: Create user `jane` from a certificate signed by the cluster CA, give her a
   - **Log it:** Log any approval or kubeconfig mistake in `notes/mistakes.md`.
   - **Next:** Day 3 gives a workload an identity instead of a person.
 - **Read more:** [Certificate signing requests: signers](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/#signers); [Authenticating: X.509 client certificates](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#x509-client-certificates)
+- **Tutorial (optional):** [Issue a Certificate for a Kubernetes API Client Using a CertificateSigningRequest](https://kubernetes.io/docs/tasks/tls/certificate-issue-client-csr/). Go to: Create private key, then Configure the certificate into kubeconfig. Why: the official end-to-end user certificate flow, to compare with the one in the day's lab. About 20 min.
 
 ### Do
 1. Create a key and CSR for `jane` in group `dev`, outside the repo:
@@ -210,6 +211,7 @@ Goal: Give a pod its own identity with only the API rights it needs, and call th
   - **Log it:** Log which place showed you the typo error first in `notes/mistakes.md`.
   - **Next:** Day 4 adds new resource types for these identities to use.
 - **Read more:** [Service accounts](https://kubernetes.io/docs/concepts/security/service-accounts/); [Configure service accounts for pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)
+- **Tutorial (optional):** [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/). Go to: Manually create an API token for a ServiceAccount. Why: worked examples of token creation and opting out of automounting. About 15 min.
 
 ### Do
 1. Create the ServiceAccount and a Role that can only list pods and ConfigMaps in `ops`:
@@ -282,6 +284,7 @@ Goal: Extend the API with your own resource type, then install an operator that 
   - **Log it:** Log each schema or Helm mistake in `notes/mistakes.md`.
   - **Next:** Day 5 looks at the other extension points: runtime, network and storage.
 - **Read more:** [Custom resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/); [Operator pattern](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/)
+- **Tutorial (optional):** [Extend the Kubernetes API with CustomResourceDefinitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/). Go to: Create a CustomResourceDefinition, then Create custom objects. Why: a minimal CRD example, which is a small base to read before the operator. About 15 min.
 
 ### Do
 1. Write `crd-backup.yaml`, a CRD for a namespaced resource `Backup` (`backups.lab.example.com`, short name `bk`) with `spec.schedule` (string, required) and `spec.retain` (integer, 1 to 30). Apply it and explore:

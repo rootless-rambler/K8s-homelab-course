@@ -32,6 +32,7 @@ Goal: A fixed troubleshooting order you can run without thinking, applied to dea
   - **Log it:** Log the symptom and layer of each fault in `notes/troubleshooting.md` and `notes/mistakes.md`.
   - **Next:** Day 2 breaks the control plane so far that `kubectl` stops working.
 - **Read more:** [Troubleshooting clusters: worker nodes](https://kubernetes.io/docs/tasks/debug/debug-cluster/#worker-nodes); [Debugging a node with kubectl debug](https://kubernetes.io/docs/tasks/debug/debug-cluster/kubectl-node-debug/)
+- **Tutorial (optional):** [Troubleshooting Clusters](https://kubernetes.io/docs/tasks/debug/debug-cluster/). Go to: Example: debugging a down/unreachable node. Why: the official worked example of tracing a down node, as a second method alongside yours. About 15 min.
 
 ### Do
 1. Start the branch, and write the method on a card in `notes/troubleshooting.md` so you can recite it:
@@ -95,6 +96,7 @@ Goal: Fix a control plane that you can't reach with `kubectl`, using only the no
   - **Log it:** Log the quiet symptom of each broken component in `notes/mistakes.md`.
   - **Next:** Day 3 turns to the cluster's naming and routing layers.
 - **Read more:** [Troubleshooting clusters: control plane nodes](https://kubernetes.io/docs/tasks/debug/debug-cluster/#control-plane-nodes); [crictl](https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/)
+- **Tutorial (optional):** [Debugging Kubernetes nodes with crictl](https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/). Go to: Example crictl commands. Why: the crictl commands you need when the API server is down and kubectl fails. About 10 min.
 
 ### Do
 1. Scenario: a flag typo in the API server on `cp1`. Back up the manifest, break it, and watch from `cp1` only:
@@ -149,6 +151,7 @@ Goal: Diagnose name resolution and Service routing failures layer by layer.
   - **Log it:** Log each break's tell-tale in `notes/mistakes.md`.
   - **Next:** Day 4 adds the two layers that silently block traffic: policy and scheduling.
 - **Read more:** [Debugging DNS resolution](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/); [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/)
+- **Tutorial (optional):** [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/). Go to: Does the Service work by DNS name?, then Does the Service have any EndpointSlices?. Why: the official ordered checklist for a Service that does not work. About 20 min.
 
 ### Do
 1. Scenario: CoreDNS has no replicas. `kubectl -n kube-system scale deploy coredns --replicas=0`. Diagnose from a test pod, then fix.
@@ -194,6 +197,7 @@ Goal: Find traffic blocked by NetworkPolicy and pods blocked by the scheduler, q
   - **Log it:** Log each policy you got wrong and why in `notes/mistakes.md`.
   - **Next:** Day 5 randomises all of this so you can't predict it.
 - **Read more:** [Network policies: default policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/#default-policies); [Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/)
+- **Tutorial (optional):** [Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/). Go to: My pod stays pending. Why: the official causes and fixes for Pending, Waiting and crashing pods. About 15 min.
 
 ### Do
 1. Scenario: a policy that blocks too much. In namespace `shop`, apply a default-deny for both Ingress and Egress, then watch the app fail. List the policies, explain each failure (including DNS), and add the minimum policies to make it work again: frontend to backend on its port, and DNS egress.
