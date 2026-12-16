@@ -9,7 +9,7 @@ art: p1
 cka: no
 links: kdocs k3s w1 labdoc
 ---
-Get comfortable with the basic objects and the tools around them, and put your work under version control from the start.
+Get comfortable with the basic objects and the tools around them, and put your work under version control from the first session: the `k8s-lab` repo is created on week 1 day 0.
 
 ## Concepts: What you need to understand
 
