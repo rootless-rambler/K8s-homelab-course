@@ -28,6 +28,7 @@ Goal: A working single-node cluster, and a clear picture of what is running insi
   - **Recall:** With no notes, name the six components and say which side of the line each sits on.
   - **Log in `notes/mistakes.md`:** Any firewall or SELinux step you missed, and the symptom it caused.
   - **Next:** Day 2 runs your first workload on this cluster, so know where the logs are before you break things.
+- **Tutorial (optional):** [Requirements | K3s](https://docs.k3s.io/installation/requirements). Go to: the Firewalld and RHEL 10 sections. Why: a short official checklist of the firewall and cgroup prerequisites on the Red Hat family, to check against your own install steps. About 5 min.
 
 ### Do
 1. Open the firewall ports K3s needs. If you keep firewalld on, allow the API server and trust the pod and service networks:
@@ -78,6 +79,7 @@ Goal: Run a pod, inspect it, break it, and read the error. This is the debugging
   - **Recall:** Write `kubectl run ... --dry-run=client -o yaml` and name five fields of a pod spec without looking.
   - **Log in `notes/mistakes.md`:** The exact error text (`ImagePullBackOff`, `ErrImagePull`) and the event line that explained it.
   - **Next:** A deleted bare pod stays gone, which is the problem Day 3's Deployment solves.
+- **Tutorial (optional):** [Viewing Pods and Nodes](https://kubernetes.io/docs/tutorials/kubernetes-basics/explore/explore-intro/). Go to: Troubleshooting with kubectl. Why: a guided walk-through of get, describe, logs and exec on a throwaway cluster, so you can practise without touching lab-k3s. About 15 min.
 
 ### Do
 1. Run a pod the quick way, then inspect it:
@@ -122,6 +124,7 @@ Goal: Understand that you declare what you want and Kubernetes keeps reality mat
   - **Recall:** Draw the Deployment, ReplicaSet and pod chain, including how the pod names are built, then check against `kubectl get deploy,rs,pods`.
   - **Log in `notes/mistakes.md`:** Whether you reached for `scale` or edited the YAML, and what happened to the file and the cluster when they disagreed.
   - **Next:** Pod IPs change on every replacement, so Day 4 puts a stable Service in front of them.
+- **Tutorial (optional):** [Performing a Rolling Update](https://kubernetes.io/docs/tutorials/kubernetes-basics/update/update-intro/). Go to: Update the version of the app, then Roll back an update. Why: a second guided run of an update and rollback on a fresh cluster. About 15 min.
 
 ### Do
 1. Write `deployment.yaml` by hand for nginx with 3 replicas, labels `app: web`, and a matching selector. Apply it.
@@ -176,6 +179,7 @@ Goal: Reach your app from inside the cluster by name, and from your network thro
   - **Recall:** On paper, trace a browser request to a pod hop by hop (DNS, node port, Traefik, Service, pod) with no notes.
   - **Log in `notes/mistakes.md`:** Each symptom with the hop it pointed at, for example "503, empty endpoints, selector typo".
   - **Next:** Day 5 adds probes, and a failing readiness probe removes a pod from exactly the endpoints list you inspected today.
+- **Tutorial (optional):** [Using a Service to Expose Your App](https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/). Go to: Step 1: Creating a new Service. Why: a different angle on how labels tie a Service to its pods, on a fresh cluster. About 10 min.
 
 ### Do
 1. Write a ClusterIP Service for your Day 3 Deployment. Check that `kubectl get endpoints web` lists the pod IPs.
@@ -245,6 +249,7 @@ Goal: Make an app configurable and self-healing, and see how Kubernetes enforces
   - **Recall:** Say out loud which probe removes a pod from a Service and which restarts it, then which of env vars and mounted files update live.
   - **Log in `notes/mistakes.md`:** Each failure's status word and the one field that caused it.
   - **Next:** Day 6 moves to data that must survive all these restarts.
+- **Tutorial (optional):** [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/). Go to: Define a liveness command, then Define readiness probes. Why: small self-contained pod examples that show each probe type failing and recovering. About 20 min.
 
 ### Do
 1. Put a custom `index.html` in a ConfigMap and mount it into your nginx pods at `/usr/share/nginx/html`. Edit the ConfigMap, then see how long the change takes to appear.
@@ -306,6 +311,7 @@ Goal: Run a stateful app and prove its data survives the pod being destroyed.
   - **Recall:** Write a PVC and the volume mount for a database from memory, then name the access mode and reclaim policy you got.
   - **Log in `notes/mistakes.md`:** Anything that stayed `Pending` and the reason local-path gave.
   - **Next:** Day 7 combines every object from this week into one app you can rebuild from git.
+- **Tutorial (optional):** [Run a Single-Instance Stateful Application](https://kubernetes.io/docs/tasks/run-application/run-single-instance-stateful-application/). Go to: Deploy MySQL, then Accessing the MySQL instance. Why: the official walk-through of a MySQL Deployment with a PersistentVolumeClaim, to compare with your own database. About 20 min.
 
 ### Do
 1. Run `kubectl get storageclass` and note the default.

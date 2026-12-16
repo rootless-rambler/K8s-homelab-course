@@ -31,6 +31,7 @@ Goal: Install the etcd tools that match your cluster, talk to etcd with its cert
   - **Log it:** Log any certificate or endpoint mistake in `notes/mistakes.md`.
   - **Next:** Day 2 uses this connection to take and restore a snapshot.
 - **Read more:** [Operating etcd clusters: etcdctl and etcdutl](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#understanding-etcdctl-and-etcdutl); [Encrypting confidential data at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/)
+- **Tutorial (optional):** [Operating etcd clusters for Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/). Go to: Understanding etcdctl and etcdutl. Why: how the two etcd tools differ, and the TLS flags a Kubernetes etcd needs. About 15 min.
 
 ### Do
 1. Start the branch and find the etcd version your cluster runs:
@@ -121,6 +122,7 @@ Goal: Take a snapshot, change the cluster, restore the snapshot, and prove the c
   - **Log it:** Log the exact step you missed in `notes/mistakes.md`. Put the procedure in `drills/etcd/restore.md` and the worked answer in `drills/solutions/etcd/restore.md`.
   - **Next:** Day 3 starts the move to three control planes, so tomorrow's load balancer matters.
 - **Read more:** [Backing up an etcd cluster](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#backing-up-an-etcd-cluster); [Restoring an etcd cluster](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#restoring-an-etcd-cluster)
+- **Tutorial (optional):** [Disaster recovery | etcd](https://etcd.io/docs/v3.6/op-guide/recovery/). Go to: Snapshotting the keyspace, then Restoring a cluster. Why: the etcd project's own snapshot and restore steps, with an end-to-end example. About 20 min.
 
 ### Do
 1. Create a marker, take a snapshot, then create a second marker:
@@ -197,6 +199,7 @@ Goal: An HAProxy VM that health-checks API servers and forwards TCP 6443 to them
   - **Log it:** Log the SELinux or firewalld rule you needed in `notes/mistakes.md`.
   - **Next:** Day 4 points `cp.lab` at this load balancer and adds two control planes.
 - **Read more:** [Options for highly available topology: load balancer](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/#create-load-balancer-for-kube-apiserver); [kubeadm HA considerations](https://github.com/kubernetes/kubeadm/blob/main/docs/ha-considerations.md)
+- **Tutorial (optional):** [Creating Highly Available Clusters with kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/). Go to: Create load balancer for kube-apiserver. Why: the official requirements for the API endpoint in front of several control planes. About 10 min.
 
 ### Do
 1. Create the VM and add it to every node's hosts file (the `lb1` line is already in `infra/hosts`):
@@ -291,6 +294,7 @@ Goal: Move `cp.lab` to the load balancer, join `cp2` and `cp3` as control planes
   - **Log it:** Log any join failure and its cause in `notes/mistakes.md`.
   - **Next:** Day 5 kills these nodes, so know which state is held where.
 - **Read more:** [Stacked control plane and etcd nodes](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/#stacked-control-plane-and-etcd-nodes); [Leases and leader election](https://kubernetes.io/docs/concepts/architecture/leases/)
+- **Tutorial (optional):** [Creating Highly Available Clusters with kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/). Go to: Stacked control plane and etcd nodes, then Steps for the rest of the control plane nodes. Why: the official join steps for extra control planes, including the certificate key. About 20 min.
 
 ### Do
 1. Create and prepare the two new control plane VMs:

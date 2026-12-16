@@ -31,6 +31,7 @@ Goal: Use the ephemeral volume types confidently, and know which data survives w
   - **Recall:** Make a table of volume types against what survives a container restart, a pod delete and a node loss.
   - **Log in `notes/mistakes.md`:** Any data you lost and which volume type it was on.
   - **Next:** Day 2 builds the persistent kind by hand.
+- **Tutorial (optional):** [Configure a Pod to Use a Volume for Storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-volume-storage/). Go to: Configure a volume for a Pod. Why: a minimal emptyDir example to compare with the volume types you build. About 10 min.
 
 ### Do
 1. Start the branch and folder:
@@ -110,6 +111,7 @@ Goal: Create a PersistentVolume yourself, bind a claim to it, and watch the recl
   - **Recall:** Name the PV phases and the difference between `Retain` and `Delete` without looking.
   - **Log in `notes/mistakes.md`:** Each binding failure and which of class, mode or size caused it.
   - **Next:** Day 3 removes the hand work with a StorageClass.
+- **Tutorial (optional):** [Configure a Pod to Use a PersistentVolume for Storage](https://kubernetes.io/docs/tutorials/configuration/configure-persistent-volume-storage/). Go to: Create a PersistentVolume, then Create a PersistentVolumeClaim. Why: the official hand-made PV and PVC walk-through, which checks your own steps against a second set. About 20 min.
 
 ### Do
 1. Create the backing directory on the host and write `pv.yaml`: a PV `manual-1g` of `1Gi`, `ReadWriteOnce`, `persistentVolumeReclaimPolicy: Retain`, `storageClassName: manual`, `hostPath` `/srv/k8s-pv/manual-1g`:
@@ -341,6 +343,7 @@ Goal: Run a StatefulSet with a volume per replica and stable names, and know wha
   - **Recall:** Write a StatefulSet with `volumeClaimTemplates` and its headless Service, and give the DNS name of pod 0.
   - **Log in `notes/mistakes.md`:** Any claim left behind or pod stuck waiting for an earlier one.
   - **Next:** Day 6 times these tasks and rebuilds your week 1 database properly.
+- **Tutorial (optional):** [StatefulSet Basics](https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/). Go to: Writing to stable storage. Why: a guided tour of ordered creation, stable names and per-pod storage. About 25 min.
 
 ### Do
 1. Write `sts.yaml`: a headless Service `db` and a StatefulSet `db` with 3 replicas of `nginx:stable`, each with a `1Gi` `local-path` claim from a `volumeClaimTemplates` entry named `data`, mounted at `/usr/share/nginx/html`. Apply it and watch the ordered start:

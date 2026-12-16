@@ -32,6 +32,7 @@ Goal: Know which version combinations are allowed, and move workloads off a node
   - **Log it:** Log each drain refusal and its fix in `notes/mistakes.md`.
   - **Next:** Day 2 uses a drain on the first control plane you upgrade.
 - **Read more:** [Version skew policy: supported version skew](https://kubernetes.io/releases/version-skew-policy/#supported-version-skew); [Safely drain a node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/#use-kubectl-drain-to-remove-a-node-from-service)
+- **Tutorial (optional):** [Safely Drain a Node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/). Go to: Use kubectl drain. Why: the official description of how drain evicts pods and respects disruption budgets. About 10 min.
 
 ### Do
 1. Start the branch, back up etcd, and record versions:
@@ -95,6 +96,7 @@ Goal: Upgrade `cp1` to the next minor with `kubeadm upgrade apply`, and keep the
   - **Log it:** Log any repo, exclude or version-string mistake in `notes/mistakes.md`.
   - **Next:** Day 3 repeats this for the other nodes, with `upgrade node` instead of `apply`.
 - **Read more:** [Upgrading kubeadm clusters: control plane nodes](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/#upgrading-control-plane-nodes); [kubeadm upgrade reference](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-upgrade/)
+- **Tutorial (optional):** [Upgrading kubeadm clusters](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/). Go to: Upgrading control plane nodes. Why: the official upgrade sequence, to compare with your own order of steps. About 20 min.
 
 ### Do
 1. On `cp1`, switch the repository to the next minor and upgrade kubeadm only:
@@ -159,6 +161,7 @@ Goal: Finish the upgrade: `cp2`, `cp3`, then both workers, one at a time, with t
   - **Log it:** Log node timings and any surprise in `notes/week-10.md`.
   - **Next:** Day 4 looks at the certificates that this upgrade just renewed.
 - **Read more:** [Upgrade worker nodes](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/#upgrade-worker-nodes); [kubeadm upgrade reference](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-upgrade/)
+- **Tutorial (optional):** [Upgrading kubeadm clusters](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/). Go to: Upgrade worker nodes. Why: the official worker upgrade steps and the closing status checks. About 10 min.
 
 ### Do
 1. Upgrade `cp2` and `cp3` in turn:
@@ -228,6 +231,7 @@ Goal: Check and renew control plane certificates by hand, and understand how kub
   - **Log it:** Log the exact crash message from the missing certificate in `notes/mistakes.md`.
   - **Next:** Day 5 removes and replaces a node, which also exercises the kubelet's bootstrap certificate.
 - **Read more:** [Certificate management: manual certificate renewal](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/#manual-certificate-renewal); [Kubelet TLS bootstrapping](https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/)
+- **Tutorial (optional):** [Certificate Management with kubeadm](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/). Go to: Certificate expiry and management, then Manual certificate renewal. Why: the official guide to checking and renewing every kubeadm certificate. About 15 min.
 
 ### Do
 1. Look at expiry dates on `cp1` and on a worker's kubelet:

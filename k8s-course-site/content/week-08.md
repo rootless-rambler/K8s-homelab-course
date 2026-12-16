@@ -149,6 +149,7 @@ Goal: Every node has containerd with the systemd cgroup driver, the kernel setti
   - **Log it:** Log which prerequisite you forgot first in `notes/mistakes.md`.
   - **Next:** Day 3 runs `kubeadm init` on a node that passes these checks.
 - **Read more:** [Container runtimes: systemd cgroup driver](https://kubernetes.io/docs/setup/production-environment/container-runtimes/#systemd-cgroup-driver); [Installing kubeadm, kubelet and kubectl](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/#installing-kubeadm-kubelet-and-kubectl)
+- **Tutorial (optional):** [Installing kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/). Go to: Swap configuration, then Installing kubeadm, kubelet and kubectl. Why: the official prerequisite checklist, to check against your node-prep script. About 20 min.
 
 ### Do
 1. Write the prep script. It takes the node's role so it opens the right ports:
@@ -254,6 +255,7 @@ Goal: A working single control plane with Calico networking, reachable from the 
   - **Log it:** Log any preflight error or CIDR clash in `notes/mistakes.md`.
   - **Next:** Day 4 joins the workers with the token this day created.
 - **Read more:** [Creating a cluster with kubeadm: initialising the control plane](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/#initializing-your-control-plane-node); [kubeadm init reference](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-init/)
+- **Tutorial (optional):** [Creating a cluster with kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/). Go to: Initializing your control-plane node, then Installing a Pod network add-on. Why: the official init walk-through, which explains the options your script passes. About 25 min.
 
 ### Do
 1. Write a kubeadm config file in the repo and run init on `cp1`:
@@ -336,6 +338,7 @@ Goal: Two workers joined and Ready, workloads spread across them, and one broken
   - **Log it:** Log the symptom you actually saw for the cgroup mismatch, not the cause you already knew.
   - **Next:** Day 5 opens the files these joins created on disk.
 - **Read more:** [kubeadm join: join workflow](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-join/#join-workflow); [Taints and tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/)
+- **Tutorial (optional):** [Adding Linux worker nodes](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/adding-linux-nodes/). Go to: Adding Linux worker nodes, then Additional information for kubeadm join. Why: the official join steps and the notes on token and flag options. About 10 min.
 
 ### Do
 1. Print a join command on `cp1` and run it on both workers:

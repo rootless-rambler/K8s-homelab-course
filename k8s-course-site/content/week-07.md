@@ -30,6 +30,7 @@ Goal: A repeatable drill setup (context, namespace reset, timer, task files) and
   - **Recall:** Recite the four parts of a drill file and the generator commands you can use.
   - **Log in `notes/mistakes.md`:** Each task that went over budget and the reason.
   - **Next:** Day 2 applies the kit to scheduling and resources.
+- **Tutorial (optional):** [kubectl Quick Reference](https://kubernetes.io/docs/reference/kubectl/quick-reference/). Go to: Kubectl autocomplete, then Kubectl context and configuration. Why: the official shell setup lines for completion and aliases, to compare with your drill kit. About 10 min.
 
 ### Do
 1. Start the branch, name the K3s context like an exam cluster, and create the drill folders:
@@ -255,6 +256,7 @@ Goal: Five storage and troubleshooting tasks inside their budgets, including two
   - **Recall:** Say what exit codes 1, 137 and 143 mean.
   - **Log in `notes/mistakes.md`:** Each fault as symptom, command that revealed it, then fix.
   - **Next:** Day 5 reduces your slowest tasks.
+- **Tutorial (optional):** [Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/). Go to: My pod stays pending, then My pod is crashing or otherwise unhealthy. Why: the official causes and fixes for Pending, Waiting and crashing pods. About 15 min.
 
 ### Do
 1. Do tasks 16 to 20 with a reset and timer each. For 18 to 20, run the setup line first, then start the timer.

@@ -31,6 +31,7 @@ Goal: Control exactly how a Deployment replaces its pods, and recover from a bad
   - **Recall:** With 4 replicas, `maxSurge: 1` and `maxUnavailable: 0`, state the most and fewest ready pods during an update.
   - **Log in `notes/mistakes.md`:** The rollout status message you saw and the field that explained it.
   - **Next:** Day 2 changes the template in a different way, through config.
+- **Tutorial (optional):** [Performing a Rolling Update](https://kubernetes.io/docs/tutorials/kubernetes-basics/update/update-intro/). Go to: Roll back an update. Why: a guided update and rollback run on a fresh cluster, to compare with the strategies you tune. About 10 min.
 
 ### Do
 1. Start the week's branch and a working folder:
@@ -126,6 +127,7 @@ Goal: Inject configuration as environment variables and as files, know which one
   - **Recall:** Say which of the three update live, then write an `envFrom` and a volume mount from memory.
   - **Log in `notes/mistakes.md`:** Each place you expected a live update and did not get one.
   - **Next:** Day 3 caps what these pods may consume.
+- **Tutorial (optional):** [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/). Go to: Define container environment variables using ConfigMap data, then Add ConfigMap data to a Volume. Why: many small examples of each way to consume a ConfigMap. About 20 min.
 
 ### Do
 1. Create config three ways and compare the objects:
@@ -216,6 +218,7 @@ Goal: Predict how a pod will be scheduled, throttled or killed from its resource
   - **Recall:** Classify three pod specs as Guaranteed, Burstable or BestEffort without notes.
   - **Log in `notes/mistakes.md`:** Which object rejected you (LimitRange, quota or scheduler) and the message text.
   - **Next:** Day 4's autoscaler divides usage by the requests you just learned to set.
+- **Tutorial (optional):** [Configure Quality of Service for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/quality-service-pod/). Go to: Create a Pod that gets assigned a QoS class of Guaranteed, then the Burstable and BestEffort sections. Why: step-by-step pods for each QoS class, with the resulting class read back. About 15 min.
 
 ### Do
 1. Create three pods that differ only in resources, and read their QoS class:
@@ -302,6 +305,7 @@ Goal: Scale a Deployment automatically on CPU, watch it scale up under load and 
   - **Recall:** Compute the replica count for 2 pods at 90% against a 50% target, then check it (4).
   - **Log in `notes/mistakes.md`:** Why the HPA showed `<unknown>` and how long scale-down actually took.
   - **Next:** Day 5 covers work that finishes, rather than work that scales.
+- **Tutorial (optional):** [HorizontalPodAutoscaler Walkthrough](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/). Go to: Run and expose php-apache server, then Create the HorizontalPodAutoscaler and Increase the load. Why: the official load-generator walk-through, which gives a different workload to scale. About 25 min.
 
 ### Do
 1. Deploy the sample app from the Kubernetes walkthrough, with a CPU request:
@@ -376,6 +380,7 @@ Goal: Run work to completion, on a schedule, and in the right order inside a pod
   - **Recall:** Say which `restartPolicy` values a Job allows (`Never`, `OnFailure`) and what `completions` and `parallelism` do.
   - **Log in `notes/mistakes.md`:** Which field stopped or retried the job when you did not expect it.
   - **Next:** Day 6 packages everything so far with Helm and Kustomize.
+- **Tutorial (optional):** [Running Automated Tasks with a CronJob](https://kubernetes.io/docs/tasks/job/automated-tasks-with-cron-jobs/). Go to: Creating a CronJob. Why: a short guided CronJob run to watch the schedule fire on a fresh cluster. About 10 min.
 
 ### Do
 1. A parallel Job: generate it, then add `completions: 6`, `parallelism: 2` and `backoffLimit: 2`:
@@ -454,6 +459,7 @@ Goal: Package your own app as a small Helm chart, layer Kustomize patches on an 
   - **Recall:** List the Helm commands from memory, including `--set`, `-f`, `-n` and `--create-namespace`, plus `kubectl apply -k`.
   - **Log in `notes/mistakes.md`:** Each template or patch error and the line that caused it.
   - **Next:** Week 4 moves from what a pod needs to where it lands.
+- **Tutorial (optional):** [Using Helm](https://helm.sh/docs/intro/using_helm/). Go to: 'helm upgrade' and 'helm rollback': Upgrading a Release, and Recovering on Failure. Why: the official explanation of upgrade and rollback beyond the day's chart exercises. About 15 min.
 
 ### Do
 1. Create a chart and strip it down to understand it:

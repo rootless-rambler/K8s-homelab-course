@@ -31,6 +31,7 @@ Goal: Create every Service type, see the endpoints behind each, and know which o
   - **Recall:** Say what `port`, `targetPort` and `nodePort` each mean, and which Service type has no virtual IP.
   - **Log in `notes/mistakes.md`:** Every case where a Service existed but traffic failed, with the endpoint state.
   - **Next:** Day 2 covers the names that resolve to these Services.
+- **Tutorial (optional):** [Connect a Frontend to a Backend Using Services](https://kubernetes.io/docs/tasks/access-application-cluster/connecting-frontend-backend/). Go to: Creating the hello Service, then Creating the frontend. Why: a two-tier example where one Service reaches another by name. About 20 min.
 
 ### Do
 1. Start the branch and a namespace with a small backend:
@@ -120,6 +121,7 @@ Goal: Know exactly which names resolve from a pod and why, debug DNS from a thro
   - **Recall:** Write the full DNS name for a Service in another namespace, and explain what `ndots:5` does.
   - **Log in `notes/mistakes.md`:** Which name form worked from which namespace, and the CoreDNS customisation you made.
   - **Next:** Day 3 puts HTTP routing in front of these Services.
+- **Tutorial (optional):** [Debugging DNS Resolution](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/). Go to: Check the local DNS configuration first, then Check for errors in the DNS pod. Why: a checklist for testing DNS from a pod, from a different angle to your own lookups. About 15 min.
 
 ### Do
 1. Look at DNS from a pod's point of view:
@@ -182,6 +184,7 @@ Goal: Route HTTP and HTTPS by host and path through Traefik, terminate TLS, and 
   - **Recall:** Write an Ingress with host, path, `pathType` and TLS from memory.
   - **Log in `notes/mistakes.md`:** Each 404 and 503 with the actual cause.
   - **Next:** Day 4 shows the newer API that splits these roles.
+- **Tutorial (optional):** [Networking Services | K3s](https://docs.k3s.io/networking/networking-services). Go to: Traefik Ingress Controller. Why: how K3s ships and configures the ingress controller you are using. About 5 min.
 
 ### Do
 1. Deploy two small apps to route to:
@@ -238,6 +241,7 @@ Goal: Install a Gateway API implementation on K3s, and route traffic with a Gate
   - **Recall:** Name the three objects, who owns each, and write an HTTPRoute with a 90/10 weighted split.
   - **Log in `notes/mistakes.md`:** Which status condition told you the problem, and its message.
   - **Next:** Day 5 restricts who may speak to whom once routing works.
+- **Tutorial (optional):** [Getting started with Gateway API](https://gateway-api.sigs.k8s.io/guides/). Go to: Installing a Gateway controller, then Installing Gateway API. Why: the project's own getting-started guide to the CRDs and controller steps. About 20 min.
 
 ### Do
 1. Check whether Gateway API CRDs already exist, then install Envoy Gateway. Look up the current release on the Envoy Gateway site and use that version:
@@ -344,6 +348,7 @@ Goal: Deny all traffic in a namespace, open exactly one path, and prove both wit
   - **Recall:** Write default-deny plus a single allow rule, and explain the AND versus OR dash difference.
   - **Log in `notes/mistakes.md`:** Every case where a policy blocked something you meant to allow.
   - **Next:** Day 6 combines routing, DNS and policy into one traced request.
+- **Tutorial (optional):** [Declare Network Policy](https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/). Go to: Limit access to the nginx service, then Define access label and test again. Why: a small allow-by-label example to test before you write your own policies. About 20 min.
 
 ### Do
 1. Set up a three-tier namespace and a test pod outside it:

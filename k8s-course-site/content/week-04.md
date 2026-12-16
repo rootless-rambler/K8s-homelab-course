@@ -30,6 +30,7 @@ Goal: Know the scheduler's two phases, place pods with labels and `nodeSelector`
   - **Recall:** Name the two phases and four things that can filter a node out, with no notes.
   - **Log in `notes/mistakes.md`:** Each `FailedScheduling` message and which filter produced it.
   - **Next:** Day 2 replaces the simple selector with richer rules.
+- **Tutorial (optional):** [Assign Pods to Nodes](https://kubernetes.io/docs/tasks/configure-pod-container/assign-pods-nodes/). Go to: Create a pod that gets scheduled to your chosen node. Why: the simplest nodeSelector example, as a baseline before the scheduler's finer rules. About 10 min.
 
 ### Do
 1. Start the branch and folder, and look at your node's labels:
@@ -80,6 +81,7 @@ Goal: Express hard and soft placement rules, and see on one node exactly how req
   - **Recall:** Write a node affinity block with both a required and a preferred term from memory.
   - **Log in `notes/mistakes.md`:** The wrong nesting or operator that failed validation, with the correct path.
   - **Next:** Day 3 adds the opposite tool: nodes that push pods away.
+- **Tutorial (optional):** [Assign Pods to Nodes using Node Affinity](https://kubernetes.io/docs/tasks/configure-pod-container/assign-pods-nodes-using-node-affinity/). Go to: Schedule a Pod using required node affinity, then Schedule a Pod using preferred node affinity. Why: a short guided contrast of required and preferred affinity. About 15 min.
 
 ### Do
 1. Write `affinity.yaml`: a Deployment `front` with 3 replicas and a required node affinity rule that the node's `kubernetes.io/os` is `In` `[linux]`. Apply it; all 3 run.
@@ -231,6 +233,7 @@ Goal: Run one pod per node with a DaemonSet, and run a pod straight from the kub
   - **Recall:** Say where static pod manifests live on kubeadm and on K3s without looking.
   - **Log in `notes/mistakes.md`:** Confusion between mirror pod and manifest file, and which one you actually edited.
   - **Next:** Day 5 looks at what the scheduler does when a node is full.
+- **Tutorial (optional):** [Create static Pods](https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/). Go to: Observe static pod behavior. Why: a step-by-step walk-through of creating and removing a static pod through the kubelet. About 15 min.
 
 ### Do
 1. Generate a DaemonSet. There is no `kubectl create daemonset`, so start from a Deployment and edit it:
