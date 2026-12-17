@@ -17,31 +17,52 @@ Phase 7 made git the source of truth for what runs inside the clusters. Phase 8 
 ## Concepts: What you need to understand
 
 ### Declarative infrastructure and the plan
-You write the end state in HCL; Terraform compares it with its state file and the real world and shows a plan of creates, updates and destroys. Nothing changes until you apply, so you always read the plan first.
+You write the end state you want in HCL, like a shopping list, not the steps. Terraform compares the list with its state file and the real world, then shows a plan of creates, updates and destroys. Nothing changes until you apply, so you always read the plan first.
+
+**Taught in:** [Week 31, Day 1](#week-31)
+
 Docs: tfintro tfplan
 
 ### Providers, resources and data sources
-A provider is a plugin that talks to one API (local files, Kubernetes, Helm, libvirt). Resources are things Terraform creates and owns; data sources only read things that already exist.
+A provider is a plugin that translates Terraform into one API (local files, Kubernetes, Helm, libvirt). Resources are things Terraform creates and owns. Data sources only look up things that already exist, without taking ownership.
+
+**Taught in:** [Week 31, Day 1](#week-31), [Week 31, Day 3](#week-31), [Week 31, Day 4](#week-31)
+
 Docs: tfprov tfdata
 
 ### State is the memory
-The state file maps every resource address to a real object. Lose it and Terraform forgets what it built; edit it carelessly and it destroys the wrong thing. It can contain secrets in plain text, so it never goes into git. Remote state with locking stops two runs from writing at once.
+The state file is Terraform's notebook: it matches each resource address in your code to a real object, like a cloakroom ticket to a coat. Lose it and Terraform forgets what it built; edit it carelessly and it destroys the wrong thing. It can hold secrets in plain text, so it never goes into git. Remote state with locking stops two runs writing at once.
+
+**Taught in:** [Week 32, Day 1](#week-32), [Week 32, Day 2](#week-32), [Week 32, Day 4](#week-32)
+
 Docs: tfstate tfstatelock tfk8sbe
 
 ### Refactor without destroying
-`moved` blocks rename or move resources, `import` blocks adopt objects that already exist, and `removed` blocks stop managing something without deleting it. Each one is reviewed in a plan like any other change, unlike the older `terraform state` commands.
+Renaming a resource in code looks to Terraform like deleting one and creating another. `moved` blocks say "same thing, new name", `import` blocks adopt objects that already exist, and `removed` blocks stop managing something without deleting it. Each shows up in a normal plan you can review, unlike the older `terraform state` commands.
+
+**Taught in:** [Week 32, Day 3](#week-32)
+
 Docs: tfmoved tfimport tfremoved
 
 ### Modules and versions
-A module is a folder of `.tf` files with inputs and outputs. Root configurations call modules; a module from a git tag (`?ref=`) gives every caller a fixed version, and you upgrade callers one at a time.
+A module is a folder of `.tf` files with inputs and outputs, like a function you can call repeatedly. Root configurations call modules. Sourcing a module from a git tag (`?ref=`) gives every caller a fixed version, so you can upgrade callers one at a time.
+
+**Taught in:** [Week 32, Day 5](#week-32), [Week 32, Day 6](#week-32)
+
 Docs: tfmoddev tfmodsrc
 
 ### Terragrunt keeps it DRY
-One `root.hcl` holds the backend and shared settings. Every unit is a folder with a `terragrunt.hcl` that includes it, points at a module and sets inputs. `dependency` blocks pass outputs between units, and `terragrunt run --all` runs them in dependency order.
+Terragrunt removes copy-paste between Terraform folders. One `root.hcl` holds the backend and shared settings, like a school letterhead. Each unit is a folder with a `terragrunt.hcl` that includes it, points at a module and sets inputs. `dependency` blocks pass outputs between units, and `terragrunt run --all` runs them in dependency order.
+
+**Taught in:** [Week 33, Day 1](#week-33), [Week 33, Day 2](#week-33), [Week 33, Day 3](#week-33), [Week 33, Day 4](#week-33)
+
 Docs: tg tgroot tgdep tgrun
 
 ### Where Terraform stops
-Terraform builds what has to exist before a cluster can run anything: networks, VMs, the cluster itself and a bootstrap (Argo CD and its first Application). From then on GitOps owns the apps. If one object is managed by both tools, they fight over it.
+Terraform builds what must exist before a cluster can run anything: networks, VMs, the cluster itself and a bootstrap (Argo CD and its first Application). From then on GitOps owns the apps. If one object is managed by both tools, they fight over it.
+
+**Taught in:** [Week 34, Day 3](#week-34)
+
 Docs: boot tfhelmrel
 
 | Layer | Owner | How it changes |

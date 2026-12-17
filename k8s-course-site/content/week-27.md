@@ -9,101 +9,297 @@ summary: Install Argo CD on lab-k3s. Define an Application that points at a fold
 lede: You install Argo CD on lab-k3s from a pinned manifest, give it read-only access to k8s-lab, and hand it your phase 1 app. You change the repo and watch the cluster follow, break the cluster by hand and watch it heal, and finish with one root Application that brings up every app on the cluster.
 links: ogo argo auto boot
 ---
-GitOps means the repo is the source of truth and an agent in the cluster pulls from it and keeps the cluster matching. From this week, changes to apps on lab-k3s go through git, not `kubectl apply`. Argo CD resources use `argoproj.io/v1alpha1`; that's the current API version, not a sign of instability.
+This week starts the GitOps phase. Until now *you* have been the thing that makes the cluster match the repo: you edit a file, then run `kubectl apply`. GitOps hands that job to a program running inside the cluster. You commit; it notices, applies, and keeps applying, so the cluster can't quietly drift away from git. This week the program is **Argo CD**, on lab-k3s. Next week you add **Flux** on lab-kubeadm and compare.
+
+From this week, changes to apps on lab-k3s go through git, not `kubectl apply`. Argo CD's own objects use the API version `argoproj.io/v1alpha1`. That looks alarming, but it has been the stable, production API for years; the project simply never renamed it. Each day explains the idea before you touch anything; what you need from earlier weeks is the repo layout from week 2 (`apps/web`, `apps/shop`, `apps/podinfo`) and the apps on lab-k3s.
+
+:::note
+**Outside reading this week: none.** Every day is self-contained, including how to find the current Argo CD release without leaving the terminal. The links at the bottom of each day are extras.
+:::
 
 ### What you'll have by Sunday
 - Argo CD installed from `clusters/lab-k3s/argocd/`, with the CLI on the host and the admin password changed.
 - Applications for `web`, `shop` and `podinfo` with automated sync, self-heal and prune.
 - A root Application (app of apps) and an ApplicationSet experiment, with a bootstrap procedure in `notes/week-27.md`.
 
+### This week's git habit
+- Work on the branch `phase-07/week-27-argocd`, created on Day 1.
+- Every day ends with a commit, for example `feat: argo application for web`.
+- From Day 3, changes to what runs on lab-k3s reach the cluster only by merging to `main`: branch, commit, pull request, merge.
+- Never commit the deploy key's private half or any password.
+
 ## Day 1: GitOps and installing Argo CD
 Goal: Understand the GitOps principles and Argo CD's parts, and install a pinned version with the CLI.
 
-### Learn (30 min)
-- The OpenGitOps principles: the desired state is declarative; it's versioned and immutable (git); it's pulled automatically by an agent; and it's continuously reconciled. Pull matters: the cluster fetches from git, so CI never needs cluster credentials.
-- Argo CD's parts: the `repo-server` clones repos and renders manifests (plain YAML, Kustomize, Helm); the `application-controller` compares the rendered state with the live cluster and syncs; the `server` is the API and web UI; the `applicationset-controller` generates Applications from templates; Redis caches; Dex handles SSO if you use it.
-- An `Application` says: this repo, at this revision, at this path, goes to this cluster and namespace. Its sync status is `Synced` or `OutOfSync`; its health is `Healthy`, `Progressing`, `Degraded` and so on.
-- The docs install with `kubectl apply --server-side --force-conflicts`, because some CRDs are too big for client-side apply, and they recommend a pinned version rather than the `stable` branch for anything you care about.
+:::note
+**Outside reading needed today: none.** You need the current Argo CD release number; step 1 gets it with `gh` from the terminal, so you don't need to open the releases page.
+:::
 
-- **How to learn this:**
-  - Anchor: GitOps means git is the only input and an agent inside the cluster is the only writer. Hold that picture and every Argo CD part has one job.
-  - Inspect or break: Run `kubectl -n argocd get pods` and name which component each pod is; `argocd version` should show client and server on the same release.
-  - Recall: Without notes, list the four OpenGitOps principles and the Argo CD components (repo-server, application-controller, server, applicationset-controller, Redis).
-  - Log: Any version, flag or apply error (for example the client-side annotation size error) goes in `notes/mistakes.md` with the fix.
-  - Next: Day 2 gives the repo-server something to clone and the application-controller something to compare.
-- **Tutorial (optional):** [Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/). Go to: "3. Access Argo CD" and "4. Log in Using The CLI". Why: it shows the three ways to reach the API server and where the initial admin password lives (the `argocd-initial-admin-secret`), which the day's pinned install skips over. About 15 min.
+### Learn (30 min)
+
+#### The problem: the repo says one thing, the cluster another
+Since week 1 the rule has been "the file in git is the truth". But nothing *enforces* it. You forget to apply a change; someone runs `kubectl scale` during an incident and never puts it back; a test object lingers for months. Each time, the cluster drifts a little further from git, and the day you need to rebuild from the repo you get a slightly different cluster. The cause is simple: a human is the only link between git and the cluster, and humans forget.
+
+#### The thermostat
+GitOps replaces the forgetful human with a **thermostat**.
+- You set the temperature on the dial: that's a commit to git. You never touch the radiator yourself.
+- The thermostat (a controller in the cluster) keeps measuring the room (the live cluster) and comparing it with the dial (git).
+- If the room is too cold, it turns the heating on; if someone opens a window (a manual change), it notices and corrects it.
+
+It's the same controller loop you met in week 1 (desired state, actual state, close the gap), one level up: the desired state is now a folder in git instead of an object in the API server.
+
+Where the thermostat breaks down: a thermostat corrects instantly and has one number to track. A GitOps controller checks git every few minutes and compares hundreds of objects, and some fields (like a replica count an autoscaler changes) you'll tell it to leave alone.
+
+#### The four GitOps principles
+The OpenGitOps project wrote the idea down as four principles:
+1. **Declarative**: the desired state is described (YAML), not scripted as steps.
+2. **Versioned and immutable**: it's stored in git, so every change is a commit with an author, a time and an undo.
+3. **Pulled automatically**: an agent pulls the desired state from git. Nobody pushes it into the cluster.
+4. **Continuously reconciled**: the agent keeps comparing and correcting, not just once at deploy time.
+
+#### Push versus pull: why the direction matters
+A classic CI pipeline **pushes**: after tests pass, the CI server runs `kubectl apply` against the cluster. For that, the CI server needs admin credentials to your cluster, stored somewhere on the internet, and it only acts when a pipeline runs. If someone changes the cluster by hand, the pipeline never notices.
+
+GitOps **pulls**: the agent runs inside the cluster and reads from git. Credentials to the cluster never leave the cluster; the agent only needs *read* access to git. And because it reconciles continuously, it notices manual changes too.
+
+```text Push vs pull
+PUSH:  you ─commit─▶ git ─webhook─▶ CI server ──kubectl apply (admin creds!)──▶ cluster
+PULL:  you ─commit─▶ git ◀──reads every few minutes── agent inside the cluster ──applies──▶ cluster
+```
+A CI pipeline running `kubectl apply` breaks principle 3 (it pushes) and usually principle 4 (it only acts once).
+
+#### Argo CD's parts
+Argo CD is several programs in namespace `argocd`, each with one job:
+
+| Component | Job |
+|---|---|
+| `argocd-repo-server` | clones git repos and **renders** manifests: plain YAML, Kustomize or Helm, into final YAML |
+| `argocd-application-controller` | the thermostat: compares rendered YAML with the live cluster, reports status, and syncs |
+| `argocd-server` | the API and the web UI; the `argocd` CLI talks to it |
+| `argocd-applicationset-controller` | generates Applications from templates (Day 5) |
+| `argocd-redis` | a cache, so the repo isn't re-rendered constantly |
+| `argocd-dex-server` | single sign-on, if you configure it (you won't) |
+| `argocd-notifications-controller` | sends messages on events (not used here) |
+
+Newer releases may add more (for example a commit server for an optional feature). That's fine; the first three are the heart.
+
+#### The Application: a pointer
+The object you'll write every day is an **Application**: "this repo, at this revision, at this path, goes to this cluster and namespace". Argo CD reports two separate things about it:
+- **Sync status**: does the live cluster match git? `Synced` or `OutOfSync`.
+- **Health**: is what's running actually working? `Healthy`, `Progressing`, `Degraded`, `Missing`...
+
+They're independent: a Deployment can be `Synced` (matches git exactly) and `Degraded` (git asks for an image tag that doesn't exist).
+
+#### Installing: pinned, and server-side
+Argo CD publishes one big `install.yaml` per release. Two rules:
+- **Pin a version.** The `stable` branch moves. Download the file for a specific tag into your repo, like you did for KubeVirt in week 22, so you know exactly what's installed and can upgrade on purpose.
+- **Apply server-side.** Normal (client-side) `kubectl apply` stores a full copy of each object in an annotation called `last-applied-configuration`. Some Argo CD CRDs are so large that this copy goes over the 262144-byte annotation limit. Server-side apply (`--server-side`) doesn't use that annotation. `--force-conflicts` lets it take over fields if you re-apply later.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| GitOps | An agent in the cluster keeps it matching a git repo |
+| Reconcile | Compare desired with actual and close the gap, repeatedly |
+| Push / pull deploy | CI applies to the cluster / an agent in the cluster fetches from git |
+| Application | Argo CD's pointer: repo + revision + path → cluster + namespace |
+| Sync status | Does live match git? `Synced` / `OutOfSync` |
+| Health | Is it working? `Healthy` / `Progressing` / `Degraded` |
+| Server-side apply | Apply where the API server tracks field ownership, no big annotation |
 
 ### Do
-1. Start the branch and pin the install manifest for the current release (check the releases page for the version):
+1. **Start the branch and pin the install manifest.** Find the latest release with `gh`:
    ```bash
    kubectl config use-context lab-k3s
    cd ~/k8s-lab && git switch main && git pull && git switch -c phase-07/week-27-argocd
-   ARGO_VERSION=v3.6.7        # replace with the current release
-   mkdir -p clusters/lab-k3s/argocd && cd clusters/lab-k3s/argocd
-   curl -L -o install.yaml https://raw.githubusercontent.com/argoproj/argo-cd/${ARGO_VERSION}/manifests/install.yaml
-   echo $ARGO_VERSION > VERSION
+   gh release list -R argoproj/argo-cd --limit 6
    ```
-2. Install and wait:
+   You should see a list like `v3.6.7  Latest  v3.6.7  2026-12-...` with some `-rc` pre-releases mixed in. Choose the one marked `Latest` (never an `-rc`), and use it below:
+   ```bash
+   ARGO_VERSION=v3.6.7        # the Latest tag you just saw
+   mkdir -p clusters/lab-k3s/argocd && cd clusters/lab-k3s/argocd
+   curl -fL -o install.yaml https://raw.githubusercontent.com/argoproj/argo-cd/${ARGO_VERSION}/manifests/install.yaml
+   echo $ARGO_VERSION > VERSION
+   grep -c '^kind:' install.yaml
+   cd ~/k8s-lab
+   ```
+   You should see a count of a few dozen objects. If `curl` prints `404`, the tag is wrong (check the `v` prefix).
+
+2. **Install and wait.**
    ```bash
    kubectl create namespace argocd
-   kubectl apply -n argocd --server-side --force-conflicts -f install.yaml
+   kubectl apply -n argocd --server-side --force-conflicts -f clusters/lab-k3s/argocd/install.yaml
    kubectl -n argocd rollout status deploy/argocd-server
    kubectl -n argocd get pods
    ```
-3. Install the CLI at the same version and log in through a port-forward:
+   You should see many `... serverside-applied` lines, then `deployment "argocd-server" successfully rolled out`, and something like:
+   ```text Expected output, roughly
+   NAME                                                READY   STATUS    RESTARTS   AGE
+   argocd-application-controller-0                     1/1     Running   0          90s
+   argocd-applicationset-controller-6b9c...            1/1     Running   0          90s
+   argocd-dex-server-7d4f...                           1/1     Running   0          90s
+   argocd-notifications-controller-5c8d...             1/1     Running   0          90s
+   argocd-redis-6f7b...                                1/1     Running   0          90s
+   argocd-repo-server-8a2e...                          1/1     Running   0          90s
+   argocd-server-4b1c...                               1/1     Running   0          90s
+   ```
+   Match each pod to the table in Learn. The application controller is a StatefulSet (hence `-0`). If a pod is `ImagePullBackOff`, `kubectl -n argocd describe pod <name>` shows the image; usually it's a temporary registry problem, so wait and check again.
+
+3. **Install the CLI at the same version and log in.**
    ```bash
-   curl -L -o /tmp/argocd https://github.com/argoproj/argo-cd/releases/download/${ARGO_VERSION}/argocd-linux-amd64
-   install -m 0755 /tmp/argocd ~/.local/bin/argocd && argocd version --client
+   curl -fL -o /tmp/argocd https://github.com/argoproj/argo-cd/releases/download/${ARGO_VERSION}/argocd-linux-amd64
+   mkdir -p ~/.local/bin && install -m 0755 /tmp/argocd ~/.local/bin/argocd && argocd version --client
    echo "export ARGOCD_OPTS='--port-forward-namespace argocd'" >> ~/.bashrc && source ~/.bashrc
    argocd admin initial-password -n argocd
    argocd login --port-forward --insecure --username admin
    argocd account update-password
    kubectl -n argocd delete secret argocd-initial-admin-secret
+   argocd version
    ```
-4. Open the UI: `kubectl -n argocd port-forward svc/argocd-server 8080:443` and browse to `https://localhost:8080` (accept the self-signed certificate).
-5. See why the docs insist on server-side apply, without changing anything: `kubectl apply --dry-run=server -n argocd -f install.yaml 2>&1 | grep -i 'too long' | head -3`. Client-side apply would store the whole CRD in an annotation, which is over the size limit.
-6. Break it on purpose: scale the API server away with `kubectl -n argocd scale deploy argocd-server --replicas=0`, then run `argocd app list` and read the connection error. Scale it back to 1 and wait for `rollout status`.
-7. Commit: `git add . && git commit -m "feat: argo cd pinned install"`.
+   How to read it: `argocd version --client` prints your version. `admin initial-password` prints a random password (from the `argocd-initial-admin-secret` Secret) and a note to delete the Secret once changed. `login` asks for that password and says `'admin:login' logged in successfully`. `--port-forward` makes the CLI open a temporary tunnel to `argocd-server` for each command, so you don't need an Ingress; `ARGOCD_OPTS` adds `--port-forward-namespace argocd` to every command for you. `update-password` asks for the current and a new password; store the new one in your password manager. The final `argocd version` shows client **and** server, which should be the same release.
+
+   If login says `connection refused` or hangs, check `argocd-server` is Running and that `echo $ARGOCD_OPTS` prints the option in this shell.
+
+4. **Open the UI.** In a second terminal:
+   ```bash
+   kubectl -n argocd port-forward svc/argocd-server 8080:443
+   ```
+   Browse to `https://localhost:8080` on the host (or tunnel with `ssh -L 8080:localhost:8080` from your laptop), accept the self-signed certificate warning, and log in as `admin`. You should see an empty "Applications" page. Leave the port-forward running while you use the UI; `Ctrl+C` stops it.
+
+5. **See why server-side apply is needed**, without changing anything:
+   ```bash
+   kubectl apply --dry-run=server -n argocd -f clusters/lab-k3s/argocd/install.yaml 2>&1 | grep -i 'too long' | head -3
+   ```
+   You should see at least one line like `The CustomResourceDefinition "applicationsets.argoproj.io" is invalid: metadata.annotations: Too long: may not be more than 262144 bytes`. That's client-side apply trying to store the whole CRD in the `last-applied-configuration` annotation. If you see nothing, your release's CRDs happen to fit; the docs still recommend server-side apply, so keep it.
+
+6. **Break it on purpose: take the API server away.**
+   ```bash
+   kubectl -n argocd scale deploy argocd-server --replicas=0
+   argocd app list
+   ```
+   You should see an error after a few seconds, something like `FATA[0005] ... error creating port forward: ... no pods found` or `connection refused`. What it teaches: the CLI and UI only talk to `argocd-server`. The application controller doesn't need it, so syncing would carry on (you'll see that once you have apps). Restore it:
+   ```bash
+   kubectl -n argocd scale deploy argocd-server --replicas=1
+   kubectl -n argocd rollout status deploy/argocd-server
+   argocd app list
+   ```
+   The last command prints an empty table header: working again.
+
+7. **Commit.**
+   ```bash
+   git add clusters/lab-k3s/argocd && git commit -m "feat: argo cd pinned install"
+   ```
 
 :::details Stuck? What a good install looks like
 `kubectl -n argocd get pods` shows the application controller, applicationset controller, repo-server, server, Redis, notifications and Dex pods Running (newer releases may add components). `argocd version` prints the same release for client and server. If `argocd login --port-forward` fails, check `kubectl -n argocd get pods` first, then that `ARGOCD_OPTS` is exported in this shell.
 :::
 
 ### Check yourself
-- What are the four OpenGitOps principles, and which one does a CI pipeline running `kubectl apply` break?
-- Which Argo CD component renders your Kustomize overlays?
-- Why pin the install manifest to a version?
+
+:::details What are the four OpenGitOps principles, and which ones does a CI pipeline running `kubectl apply` break?
+Declarative; versioned and immutable; pulled automatically; continuously reconciled. A CI pipeline that applies breaks "pulled" (it pushes, with cluster credentials outside the cluster) and usually "continuously reconciled" (it acts once per pipeline run and never notices drift).
+:::
+
+:::details Which Argo CD component renders your Kustomize overlays?
+The repo-server. It clones the repo and runs the Kustomize (or Helm) rendering; the application controller then compares the result with the cluster.
+:::
+
+:::details Why pin the install manifest to a version?
+So the repo records exactly what's installed, a reinstall gives the same thing, and upgrades happen when you choose, after reading what changed, not whenever the `stable` branch moves.
+:::
+
+:::details Can an Application be `Synced` and `Degraded` at the same time?
+Yes. Synced means the live objects match git; Degraded means they don't work (for example a crash-looping pod). Git can faithfully describe something broken.
+:::
 
 Docs: ogo argo argoarch
 
 ## Day 2: Connect the repo and sync a first Application
 Goal: Give Argo CD read-only access to k8s-lab with a deploy key, create an Application for the web app, and sync a change from git.
 
-### Learn (20 min)
-- Argo CD needs to read your repo. For a private GitHub repo, a deploy key is an SSH key that grants access to one repo only; make it read-only. Argo CD stores repository credentials as Secrets labelled `argocd.argoproj.io/secret-type: repository`.
-- An Application with no automated sync policy only reports drift: you sync with the UI or `argocd app sync`. That's a safe way to start.
-- `argocd app diff` shows what a sync would change. A sync applies the rendered manifests, and the result is recorded with the commit it came from.
-- `https://kubernetes.default.svc` is the destination for the cluster Argo CD runs in.
+:::note
+**Outside reading needed today: none.** Everything you need, including how Argo CD stores the repo key, is on this page.
+:::
 
-- **How to learn this:**
-  - Anchor: An `Application` is only a pointer: this repo, this revision and path, to this cluster and namespace.
-  - Inspect or break: Use `argocd app get web`, `argocd app diff web` and `argocd app manifests web` before and after a push; make the diff non-empty on purpose, then sync.
-  - Recall: Write the five fields that make up `spec.source` and `spec.destination` from memory, then compare with your manifest.
-  - Log: every repository-access or sync error and the one-line cause in `notes/mistakes.md`.
-  - Next: Day 3 removes the manual `argocd app sync` so git alone drives the cluster.
-- **Tutorial (optional):** [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/). Go to: the "Repositories" section, then "SSH repositories". Why: it shows the repository Secret that `argocd repo add` creates for you, so you can see how a deploy key is stored. About 10 min.
+### Learn (20 min)
+
+#### The problem: Argo CD can't read a private repo
+Your `k8s-lab` repo is private. The repo-server needs to clone it, so it needs a key. You could give it your own SSH key, but your key can push to every repo you own. If the cluster were ever compromised, so would all your GitHub repos be. You want the smallest key that does the job.
+
+#### The deploy key: a key to one door
+A **deploy key** is an SSH key that GitHub attaches to **one repository**, not to your account. By default it's **read-only**. That's exactly what a pull-based agent needs: read this one repo, nothing else. Think of it as a key cut for a single letterbox: it opens that box and no other door in the building, and it can't put anything in.
+
+You generate a fresh key pair on the host, give GitHub the public half, and give Argo CD the private half. Argo CD stores repository credentials as ordinary Kubernetes Secrets in `argocd`, marked with the label `argocd.argoproj.io/secret-type: repository` so it knows what they are. `argocd repo add` creates that Secret for you.
+
+GitHub's SSH host keys are already trusted by Argo CD out of the box (they're in a ConfigMap called `argocd-ssh-known-hosts-cm`), so you don't have to add them.
+
+#### An Application, field by field
+```yaml clusters/lab-k3s/argocd/apps/web.yaml, annotated
+apiVersion: argoproj.io/v1alpha1         # stable despite the name
+kind: Application
+metadata:
+  name: web
+  namespace: argocd                      # Applications live in Argo CD's namespace, not the app's
+spec:
+  project: default                       # which AppProject's rules apply (Day 4)
+  source:                                # WHERE the desired state is
+    repoURL: git@github.com:YOUR-USER/k8s-lab.git   # must match the repo you added
+    targetRevision: main                 # branch, tag or commit to follow
+    path: apps/web/overlays/lab-k3s      # folder to render (Kustomize, because it has a kustomization.yaml)
+  destination:                           # WHERE it goes
+    server: https://kubernetes.default.svc   # "the cluster Argo CD itself runs in"
+    namespace: web                       # default namespace for objects without one
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true             # create "web" if it doesn't exist
+    # no "automated:" block yet: Argo CD only REPORTS differences; you press sync
+```
+
+`https://kubernetes.default.svc` is the in-cluster address of the API server, the same one every pod can reach. Argo CD can also deploy to other clusters, but you'll keep one Argo CD per cluster.
+
+#### Manual sync first
+With no `automated` block, Argo CD compares and reports, but changes nothing until you say "sync". It's like a thermostat that shows "room is 2° too cold" and waits for you to press a button. That's the safest way to start, because you see every change before it happens.
+
+Three commands you'll use constantly:
+- `argocd app get web`: status summary, and a list of each object with its sync and health status.
+- `argocd app diff web`: what a sync *would* change, like `kubectl diff`. Empty means Synced.
+- `argocd app sync web`: apply the rendered manifests now. Argo CD records the commit it synced in the Application's `status.sync.revision` and in its history (`argocd app history web`).
+
+#### When does Argo CD notice a commit?
+By default it checks the repo about every **3 minutes**. `argocd app get web --refresh` makes it check right now. (A GitHub webhook would make it instant, but GitHub would need to reach your lab from the internet.)
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| Deploy key | An SSH key attached to one GitHub repo, read-only by default |
+| Repository Secret | The Secret in `argocd` holding a repo's URL and key |
+| `targetRevision` | Which branch, tag or commit an Application follows |
+| `kubernetes.default.svc` | The in-cluster address of the cluster's own API server |
+| Sync | Apply the rendered manifests to the cluster |
+| Refresh | Re-check git (and the cluster) now instead of waiting |
 
 ### Do
-1. Create a deploy key and add it to the repo, read-only:
+1. **Create a deploy key and give it to GitHub and Argo CD.**
    ```bash
    ssh-keygen -t ed25519 -N '' -C argocd-lab-k3s -f ~/.ssh/argocd-k8s-lab
-   gh repo deploy-key add ~/.ssh/argocd-k8s-lab.pub --title argocd-lab-k3s
+   gh repo deploy-key add ~/.ssh/argocd-k8s-lab.pub -R $(gh api user -q .login)/k8s-lab --title argocd-lab-k3s
    argocd repo add git@github.com:$(gh api user -q .login)/k8s-lab.git --ssh-private-key-path ~/.ssh/argocd-k8s-lab
    argocd repo list
+   kubectl -n argocd get secret -l argocd.argoproj.io/secret-type=repository
    ```
-   The private key now lives in a Secret in `argocd`. Don't commit it; week 29 handles secrets in git.
-2. Remove what you applied by hand in week 2, so Argo CD starts clean: `kubectl delete -k apps/web/overlays/lab-k3s`.
-3. Write `clusters/lab-k3s/argocd/apps/web.yaml`: an Application `web` in `argocd`, project `default`, source your repo, `targetRevision: main`, path `apps/web/overlays/lab-k3s`, destination the local cluster, namespace `web`, with sync option `CreateNamespace=true` and no automated policy. Apply it and sync:
+   You should see `Deploy key added to ...` (gh adds it read-only unless you pass `--allow-write`), `Repository 'git@github.com:you/k8s-lab.git' added`, then a table with `STATUS Successful`, and one Secret named like `repo-1234567890`. `-N ''` made a key without a passphrase, because a program has to use it unattended. If `STATUS` says `Failed` with `permission denied (publickey)`, the public key went to a different repo; check with `gh repo deploy-key list -R you/k8s-lab`.
+
+   The private key now lives in a Secret in `argocd`, and in `~/.ssh` on the host. Never commit it; week 29 handles secrets in git.
+
+2. **Remove what you applied by hand in week 2**, so Argo CD starts from a clean slate and you can watch it create everything:
+   ```bash
+   kubectl delete -k apps/web/overlays/lab-k3s
+   kubectl get ns web
+   ```
+   You should see the objects deleted. If the overlay includes the Namespace, `get ns web` says `NotFound` (or `Terminating` for a few seconds).
+
+3. **Write the Application and sync it.** Save the annotated `web.yaml` above (comments optional) with your GitHub user name, then:
    ```bash
    kubectl apply -f clusters/lab-k3s/argocd/apps/web.yaml
    argocd app get web
@@ -111,17 +307,45 @@ Goal: Give Argo CD read-only access to k8s-lab with a deploy key, create an Appl
    argocd app sync web && argocd app wait web --health
    kubectl -n web get deploy,pods
    ```
-4. Change the repo: set replicas to 3 in the overlay, commit and push to main (this is the only time you push straight to main this week, to see the flow), then refresh and sync:
-   ```bash
-   git switch main && git pull
-   # edit apps/web/overlays/lab-k3s/kustomization.yaml: replicas 3
-   git commit -am "feat: web 3 replicas" && git push
-   argocd app get web --refresh        # OutOfSync
-   argocd app sync web && kubectl -n web get deploy
-   git switch phase-07/week-27-argocd && git merge main
+   You should see roughly:
+   ```text Expected output, roughly
+   Name:               argocd/web
+   Project:            default
+   Sync Status:        OutOfSync from main (3e1a9c2)
+   Health Status:      Missing
+
+   GROUP  KIND        NAMESPACE  NAME  STATUS     HEALTH   HOOK  MESSAGE
+          Service     web        web   OutOfSync  Missing
+   apps   Deployment  web        web   OutOfSync  Missing
    ```
-5. Break it on purpose: change the Application's path to `apps/web/overlay/lab-k3s` (missing s). Read the `ComparisonError` in `argocd app get web` and the UI. Fix it.
-6. Commit: `git add . && git commit -m "feat: argo application for web"`.
+   How to read it: `OutOfSync from main (3e1a9c2)` means "git at commit 3e1a9c2 says these should exist and they don't". `Missing` health means "not in the cluster at all". `app diff` then prints the whole objects as additions. After `sync` and `wait`, `kubectl` shows the Deployment and its pods `Running`, and `argocd app get web` says `Synced` and `Healthy`. Also open the UI: the `web` tile shows the same, and clicking it draws the tree Deployment → ReplicaSet → Pods.
+
+   If `app get` shows `ComparisonError` with `repository not accessible`, the `repoURL` doesn't exactly match the repo you added (check `git@` vs `https://` and the user name).
+
+4. **Change the repo and watch the cluster follow.** Set replicas to 3 in the overlay and commit straight to `main`. This is the one time this week you push directly to main, to see the flow with nothing in the way:
+   ```bash
+   git stash -u          # park today's uncommitted files; they come back below
+   git switch main && git pull
+   # edit apps/web/overlays/lab-k3s/kustomization.yaml: set the replica count to 3
+   git commit -am "feat: web 3 replicas" && git push
+   argocd app get web --refresh
+   argocd app diff web
+   argocd app sync web && kubectl -n web get deploy
+   git switch phase-07/week-27-argocd && git merge main && git stash pop
+   ```
+   You should see `OutOfSync` again after the refresh, a diff showing `replicas: 2` → `replicas: 3` (with `-`/`+` lines), then `READY 3/3`. The new commit's short hash appears in `app get`. Look at `argocd app history web`: two rows, one per sync, each with its commit. That's your deployment log.
+
+5. **Break it on purpose: a wrong path.** Change the Application's path to `apps/web/overlay/lab-k3s` (missing `s`), apply, and look:
+   ```bash
+   kubectl apply -f clusters/lab-k3s/argocd/apps/web.yaml
+   argocd app get web --refresh
+   ```
+   You should see `Sync Status: Unknown` and a condition like `ComparisonError: Failed to load target state: ... apps/web/overlay/lab-k3s: app path does not exist`. The UI shows a red banner on the app. Your pods keep running: Argo CD can't work out the desired state, so it changes nothing. Fix the path and apply again; `app get` returns to `Synced`.
+
+6. **Commit.**
+   ```bash
+   git add clusters/lab-k3s/argocd && git commit -m "feat: argo application for web"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml clusters/lab-k3s/argocd/apps/web.yaml
@@ -146,41 +370,147 @@ spec:
 :::
 
 ### Check yourself
-- Why use a read-only deploy key rather than your own SSH key?
-- What did `argocd app diff` show before the replica change was synced?
-- Where does Argo CD record which commit is deployed?
+
+:::details Why use a read-only deploy key rather than your own SSH key?
+It opens one repo and can't push. If the cluster or the Secret leaked, the attacker could read `k8s-lab` and nothing else, and couldn't change it. Your own key could push to every repo you own.
+:::
+
+:::details What did `argocd app diff` show before the replica change was synced?
+The Deployment's `replicas` line changing from 2 to 3, as a `-` line and a `+` line. Nothing else, because nothing else differed.
+:::
+
+:::details Where does Argo CD record which commit is deployed?
+In the Application's status (`status.sync.revision`, shown by `argocd app get`) and its history (`argocd app history web`, also in the UI), one entry per sync with its commit.
+:::
+
+:::details Why did the pods keep running when the path was wrong?
+Argo CD couldn't render a desired state, so it had nothing to compare and changed nothing. A comparison error stops syncing; it doesn't delete anything.
+:::
 
 Docs: argo argorepo argoapp
 
 ## Day 3: Automated sync, self-heal and prune
 Goal: Let Argo CD apply changes by itself, undo manual changes, and delete what's removed from git.
 
-### Learn (20 min)
-- `syncPolicy.automated` makes Argo CD sync whenever the rendered state differs from the live state. It polls the repo every few minutes by default; a webhook from GitHub makes it immediate but needs inbound access, which a lab doesn't have.
-- `selfHeal: true` also syncs when the live cluster changes (someone runs `kubectl scale` or deletes a Deployment), so manual changes are reverted. Without it, manual drift shows as OutOfSync but stays.
-- `prune: true` deletes resources that were removed from git. It's off by default, because deleting is the risky direction.
-- From now on, the workflow for lab-k3s apps is: branch, change, pull request, merge to main, Argo CD syncs. The pull request is your review and your audit log.
+:::note
+**Outside reading needed today: none.** Everything you need is on this page.
+:::
 
-- **How to learn this:**
-  - Anchor: Two switches, two directions of drift: `selfHeal` pulls the live cluster back to git, `prune` removes what git no longer lists.
-  - Inspect or break: Run `kubectl scale` and `kubectl delete` on a managed Deployment, then read `argocd app history web` and `argocd app diff web`. Predict the outcome before you press Enter.
-  - Recall: Explain, without notes, what each switch does and why `prune` is off by default.
-  - Log: Note each time the cluster did something you did not predict, and what you had misunderstood.
-  - Next: Day 4 gives Argo CD Helm and Kustomize sources to render, using the same sync machinery.
-- **Tutorial (optional):** [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/). Go to: "Automatic Pruning" and "Automatic Self-Healing". Why: it spells out the exact conditions under which prune and self-heal act, and the caveats the day's lab does not hit. About 10 min.
+### Learn (20 min)
+
+#### The problem: a thermostat you still have to press
+Yesterday Argo CD *noticed* every difference but waited for you to press sync. That's useful for learning, but it means a human is still the link between git and the cluster. Today you turn on the three switches that remove you from that loop.
+
+#### Three switches, three kinds of difference
+There are three ways the live cluster can differ from git, and one switch for each:
+
+| Difference | Example | Switch that fixes it |
+|---|---|---|
+| Git changed, cluster didn't yet | you merged `replicas: 4` | `automated` (sync by itself) |
+| Cluster changed, git didn't | someone ran `kubectl scale` | `selfHeal: true` |
+| Something was removed from git | you deleted a ConfigMap file | `prune: true` |
+
+```yaml The sync policy, annotated
+spec:
+  syncPolicy:
+    automated:          # sync whenever git's rendered state differs from the cluster
+      prune: true       # also DELETE objects that are no longer in git
+      selfHeal: true    # also sync when the CLUSTER changes, not only when git does
+    syncOptions:
+      - CreateNamespace=true
+```
+
+#### `automated`: the thermostat acts on its own
+When Argo CD sees a new commit with a different rendered result (on its ~3 minute check, or a refresh), it syncs straight away. Without `selfHeal`, it only does this when *git* changes.
+
+#### `selfHeal`: put it back
+Argo CD watches the live objects, so it sees a manual change within seconds. Without `selfHeal` it marks the app `OutOfSync` and leaves the change in place. With `selfHeal` it syncs again, reverting the change. It's the thermostat closing a window someone opened. This is what makes "git is the only lever" real: a `kubectl edit` survives for a few seconds at most.
+
+#### `prune`: the risky direction
+If you delete `configmap.yaml` from git, what should happen to the ConfigMap in the cluster? Without `prune`, nothing: Argo CD marks it "requires pruning" and leaves it, because maybe you deleted the file by accident. With `prune`, it's deleted. Prune is off by default because deleting is the direction you can't undo: a mistaken `git rm` of a whole folder would delete real workloads (and, for a PVC, real data).
+
+Argo CD only prunes objects it is **tracking**, the ones it created or adopted for this Application (it marks them with a tracking annotation). It never deletes random things in the namespace that it didn't manage.
+
+#### Who owns a field: `ignoreDifferences`
+Sometimes something *else* is supposed to change a field. A HorizontalPodAutoscaler changes a Deployment's `replicas`; with `selfHeal` on, Argo CD would fight it, setting replicas back to the git value every time the HPA scales. `ignoreDifferences` tells Argo CD "don't compare this field":
+
+```yaml Letting something else own replicas
+spec:
+  ignoreDifferences:
+    - group: apps                # API group of the kind (Deployment is in "apps")
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas         # the path to the field, JSON-pointer style
+```
+
+#### The new workflow
+From now on, to change an app on lab-k3s: **branch, change, pull request, merge to `main`**, and Argo CD does the rest. The pull request is your review step and your audit log; `argocd app history` links each deploy to a commit.
+
+One gap remains today: the Application objects themselves (`web.yaml`) aren't managed by Argo CD yet, so changes to them are still applied by hand. Day 5 fixes that.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| Automated sync | Argo CD syncs by itself when git's desired state changes |
+| Self-heal | Argo CD also syncs when the live cluster drifts, reverting manual changes |
+| Prune | Delete tracked objects that are no longer in git |
+| Drift | Any difference between the live cluster and git |
+| `ignoreDifferences` | Fields Argo CD should not compare, because something else owns them |
+| Tracking annotation | The mark Argo CD puts on objects it manages for an Application |
 
 ### Do
-1. Turn on automation in `web.yaml` with `prune: true` and `selfHeal: true`, commit, push, merge to main (pull request), and apply the Application change once by hand (the Application itself isn't managed yet; Day 5 fixes that).
-2. Drift by hand and watch it come back:
+1. **Turn on automation.** Add the `automated` block (annotated above) to `clusters/lab-k3s/argocd/apps/web.yaml`. Commit, push, open a pull request and merge it, then apply the Application by hand once (it isn't managed by Argo CD itself yet):
    ```bash
-   kubectl -n web scale deploy/web --replicas=1 && kubectl -n web get deploy -w
-   kubectl -n web delete deploy web && kubectl -n web get deploy -w
+   git add clusters/lab-k3s/argocd/apps/web.yaml && git commit -m "feat: automated sync for web"
+   git push -u origin phase-07/week-27-argocd
+   gh pr create --fill --base main && gh pr merge --merge
+   kubectl apply -f clusters/lab-k3s/argocd/apps/web.yaml
+   argocd app get web | head -12
+   ```
+   You should see `Sync Policy: Automated (Prune)` in the summary, and `Synced`/`Healthy`. You can keep working on the same branch afterwards; `gh pr merge --merge` doesn't delete it unless you pass `--delete-branch`.
+
+2. **Drift by hand and watch it come back.** In one terminal run `kubectl -n web get deploy -w`. In another:
+   ```bash
+   kubectl -n web scale deploy/web --replicas=1
+   ```
+   You should see `READY` drop towards `1/1`, then within a few seconds the desired count jump back to 3 (`1/3`, `2/3`, `3/3`). Now delete the whole Deployment:
+   ```bash
+   kubectl -n web delete deploy web
+   ```
+   The watch shows it disappear and reappear with a fresh `AGE` within seconds. Stop the watch, and read the log of what happened:
+   ```bash
    argocd app history web
    ```
-3. Prune: add a ConfigMap to the overlay through a pull request, watch it appear, then remove it in another pull request and watch it disappear. Then try the same with `prune: false` and see the ConfigMap left behind and marked for pruning in the UI.
-4. Use the UI to look at the resource tree, the live manifest, the diff and the events for one resource.
-5. Break it on purpose: edit the Deployment in the cluster to add an environment variable with `kubectl edit`. Self-heal removes it within seconds. Then add `ignoreDifferences` to the Application for the Deployment's `/spec/replicas` and see that manual replica changes now stay (this is how you let an HPA own replicas). Remove it again.
-6. Commit: `git add . && git commit -m "feat: automated sync with prune and self-heal"`.
+   Self-heal syncs don't always add a row here (they re-apply the same commit); the UI's app page shows the most recent sync operation and its reason. Predict before each command what you'll see; write in `notes/week-27.md` anything you got wrong.
+
+3. **Prune: add, then remove, an object through git.** On your branch, add a small ConfigMap to the overlay (`apps/web/overlays/lab-k3s/configmap.yaml`, name `web-extra`, one key, listed in the overlay's `kustomization.yaml`). Pull request, merge, then:
+   ```bash
+   argocd app get web --refresh && kubectl -n web get cm web-extra
+   ```
+   You should see it created. Now remove the file and its line in a second pull request, merge, refresh, and check again: `Error from server (NotFound)`. Prune deleted it.
+
+   Then turn prune off to see the difference: set `prune: false` in `web.yaml` and `kubectl apply -f` it (no need for a PR for this experiment, but put it back afterwards). Add and remove the ConfigMap again through two pull requests. This time it stays in the cluster after the removal, and `argocd app get web` lists it as `OutOfSync` with a note that it requires pruning; the UI shows a small "prune" marker on its box. Delete it from the UI with **Sync** and the **Prune** box ticked, then set `prune: true` again and apply.
+
+4. **Explore the UI.** Open the `web` app and click the Deployment box. Look at the tabs: **Summary**, **Live manifest**, **Desired manifest**, **Diff** and **Events**. Then click a Pod and open **Logs**. Everything you used `kubectl` for is here too, which is why the course starts with Argo CD.
+
+5. **Break it on purpose: an edit that self-heal removes, and one it doesn't.**
+   ```bash
+   kubectl -n web set env deploy/web DEBUG=1
+   sleep 10; kubectl -n web get deploy web -o jsonpath='{.spec.template.spec.containers[0].env}{"\n"}'
+   ```
+   You should see the variable gone (an empty line, or only the variables from git): self-heal reverted the edit. Now add the `ignoreDifferences` block for `/spec/replicas` (annotated above) under `spec` in `web.yaml`, apply it, and scale by hand:
+   ```bash
+   kubectl apply -f clusters/lab-k3s/argocd/apps/web.yaml
+   kubectl -n web scale deploy/web --replicas=1
+   sleep 20; kubectl -n web get deploy web
+   ```
+   This time it stays at `1/1`, and `argocd app get web` still says `Synced`, because replicas isn't compared any more. This is how you'd let an HPA own replicas. Remove the block, apply, and watch it go back to 3.
+
+6. **Commit.**
+   ```bash
+   git add . && git commit -m "feat: automated sync with prune and self-heal"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml
@@ -194,45 +524,151 @@ Goal: Let Argo CD apply changes by itself, undo manual changes, and delete what'
       kind: Deployment
       jsonPointers: [/spec/replicas]
 ```
-The `ignoreDifferences` block sits under `spec`, next to `syncPolicy`. Remove it again after the experiment, or an HPA-less Deployment will no longer self-heal its replica count.
+The `ignoreDifferences` block sits under `spec`, next to `syncPolicy`. Remove it again after the experiment, or a Deployment without an HPA will no longer self-heal its replica count.
 :::
 
 ### Check yourself
-- What's the difference between `selfHeal` and `prune`?
-- Why is `prune` off by default?
-- How long did Argo CD take to notice a commit, and what would make it immediate?
+
+:::details What's the difference between `selfHeal` and `prune`?
+`selfHeal` reacts to changes in the cluster (someone edited or deleted a managed object) by syncing it back to git. `prune` reacts to things removed from git by deleting them from the cluster.
+:::
+
+:::details Why is `prune` off by default?
+Deleting is irreversible. A mistaken `git rm` or a bad path could delete live workloads or PVCs with data. Leaving pruning off means removals wait for a human to confirm.
+:::
+
+:::details How long did Argo CD take to notice a commit, and what would make it immediate?
+Up to about 3 minutes, its default polling interval (or at once with `argocd app get --refresh`). A webhook from GitHub would make it immediate, but GitHub would need to reach your lab from the internet.
+:::
+
+:::details Why did the manual `set env` vanish, but a manual `scale` stayed once `ignoreDifferences` was set?
+Self-heal reverts any compared field that differs from git. The environment variable is compared; `/spec/replicas` was excluded from comparison, so changing it isn't drift as far as Argo CD is concerned.
+:::
 
 Docs: auto argosync argodiff
 
 ## Day 4: Helm and Kustomize apps, health and projects
 Goal: Manage a Helm chart with values from your repo and a second Kustomize app, and restrict what Applications may do with an AppProject.
 
-### Learn (20 min)
-- Argo CD renders Helm charts itself (it runs `helm template`; there's no Helm release in the cluster). With multiple `sources`, one source can be the chart repository and another your git repo, referenced with `ref` so the chart reads values from `$values/apps/podinfo/values.yaml`.
-- Health checks know the built-in kinds: a Deployment is `Progressing` until its rollout finishes. Sync waves (`argocd.argoproj.io/sync-wave` annotations) order resources within a sync.
-- An `AppProject` limits which repos an Application can use, which clusters and namespaces it can deploy to, and which kinds it can create. The `default` project allows everything.
+:::note
+**Outside reading needed today: none.** The one value you have to look up, the current podinfo chart version, comes from `helm search` in step 1.
+:::
 
-- **How to learn this:**
-  - Anchor: Argo CD renders the source first (Helm, Kustomize or plain YAML) and compares the result with the live cluster. The source type only changes the render step.
-  - Inspect or break: Compare `argocd app manifests podinfo` with `helm template` and `kubectl kustomize` output; read the Sync and Health columns in `argocd app list` and break a Service selector to see Health change.
-  - Recall: Say the difference between Sync status and Health status, and what an AppProject restricts, without notes.
-  - Log: Record any rendering or project-permission error (`not permitted in project`) and the field that fixed it.
-  - Next: Day 5 stops you applying Application manifests by hand: Applications become files in git too.
-- **Tutorial (optional):** [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/). Go to: "The Default Project" and "Creating Projects". Why: it lists every restriction an `AppProject` can carry (source repos, destinations, resource allow and deny lists), beyond the ones you set in the lab. About 10 min.
+### Learn (20 min)
+
+#### The problem: not everything is a plain folder of YAML
+`web` is a Kustomize overlay. `podinfo` (week 2) is a Helm chart from someone else's chart repository, with your settings in `apps/podinfo/values.yaml`. Argo CD has to handle both, and you'd like to be sure that one Application can't, by accident or malice, deploy into `kube-system` or create cluster-wide objects.
+
+#### Render, then compare
+Argo CD always does the same two steps, whatever the source:
+1. **Render**: the repo-server turns the source into plain YAML. A folder with a `kustomization.yaml` is run through Kustomize; a Helm chart is run through `helm template`; a plain folder is read as is.
+2. **Compare and sync**: the application controller compares that YAML with the live cluster, exactly as for `web`.
+
+The source type only changes step 1. That has one surprise for Helm: because Argo CD uses `helm template` and then applies the result itself, **there is no Helm release in the cluster**. `helm list` shows nothing; Argo CD's history is the release history.
+
+#### Two sources: the chart from there, the values from here
+The chart lives in the podinfo chart repository; your values live in your git repo. An Application can have several **`sources`**. Give your git repo a `ref` name, and the chart source can read files from it using `$name/path`:
+
+```yaml clusters/lab-k3s/argocd/apps/podinfo.yaml, annotated (part)
+spec:
+  project: lab-apps
+  sources:                                   # plural: a list
+    - repoURL: https://stefanprodan.github.io/podinfo   # a Helm chart repository
+      chart: podinfo                         # chart name (instead of "path")
+      targetRevision: 6.x.y                  # for charts: the chart VERSION, pinned
+      helm:
+        valueFiles:
+          - $values/apps/podinfo/values.yaml # "$values" = the source below with ref: values
+    - repoURL: git@github.com:YOUR-USER/k8s-lab.git
+      targetRevision: main
+      ref: values                            # name this source; it renders nothing by itself
+```
+
+#### Health: is it working?
+Argo CD knows how to judge the health of built-in kinds. A Deployment is `Progressing` while a rollout runs and `Healthy` when all replicas are updated and available; `Degraded` if the rollout has failed past its deadline. A Service is Healthy once it exists (a LoadBalancer one once it has an address). An Application's health is the worst health of its objects.
+
+Inside one sync, Argo CD applies objects in a sensible order (Namespaces before the things in them, and so on). You can add your own order with **sync waves**: an annotation `argocd.argoproj.io/sync-wave: "-1"` on an object puts it in an earlier wave; each wave must be healthy before the next is applied. You'll need this next week for KubeVirt.
+
+#### AppProjects: a fence around Applications
+The `default` project allows everything: any repo, any cluster, any namespace, any kind. An **AppProject** is a fence. It can restrict:
+- `sourceRepos`: which repos and chart repos Applications in it may use;
+- `destinations`: which clusters and namespaces they may deploy into;
+- `clusterResourceWhitelist`: which **cluster-scoped** kinds (Namespaces, ClusterRoles, CRDs...) they may create. If you list nothing, none are allowed;
+- `namespaceResourceBlacklist` / `Whitelist`: which namespaced kinds.
+
+Think of it as a building permit: "you may build on plots `web`, `shop` and `demo`, using materials from these two suppliers, and you may put up a fence (Namespace) but not a tower (ClusterRole)". An Application that breaks the permit isn't synced, and the error says which rule it broke.
+
+```yaml clusters/lab-k3s/argocd/projects/lab-apps.yaml, annotated (part)
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: lab-apps
+  namespace: argocd
+spec:
+  sourceRepos:                       # only these sources
+    - git@github.com:YOUR-USER/k8s-lab.git
+    - https://stefanprodan.github.io/podinfo
+  destinations:                      # only these cluster + namespace pairs
+    - {server: https://kubernetes.default.svc, namespace: web}
+  clusterResourceWhitelist:          # the only cluster-scoped kind allowed
+    - {group: "", kind: Namespace}   # needed for CreateNamespace=true; "" = the core API group
+```
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| Render | Turn a source (Kustomize, Helm, plain) into final YAML |
+| Multi-source Application | An Application with a `sources` list; one can supply files to another with `ref` |
+| `$values` | The path prefix for files in the source with `ref: values` |
+| Health status | Whether the objects work: Healthy, Progressing, Degraded, Missing |
+| Sync wave | An annotation that orders objects within a sync, lowest first |
+| AppProject | A fence: allowed sources, destinations and kinds for its Applications |
 
 ### Do
-1. Remove the Helm release you installed by hand in week 2 (`helm -n demo uninstall demo`), then write `clusters/lab-k3s/argocd/apps/podinfo.yaml` with two sources: the podinfo chart from `https://stefanprodan.github.io/podinfo` at a pinned chart version, with `valueFiles: [$values/apps/podinfo/values.yaml]`, and your repo with `ref: values`. Destination namespace `demo`.
-2. Write `shop.yaml` for `apps/shop/overlays/lab-k3s` into namespace `shop`, with the same sync policy as `web`.
-3. Write an AppProject `lab-apps` that allows only your repo and the podinfo chart repo as sources, only the local cluster with namespaces `web`, `shop` and `demo` as destinations, and denies cluster-scoped resources except Namespaces. Move the three Applications into it.
-4. Apply them and check:
+1. **Hand podinfo over to Argo CD.** Remove the Helm release you installed by hand in week 2, and find the chart version to pin:
+   ```bash
+   helm -n demo uninstall demo
+   helm repo update podinfo && helm search repo podinfo/podinfo --versions | head -3
+   ```
+   You should see `release "demo" uninstalled`, then the newest chart versions, for example `podinfo/podinfo  6.x.y  6.x.y  Podinfo Helm chart for Kubernetes`. Use the top `CHART VERSION` in `targetRevision`. Write `clusters/lab-k3s/argocd/apps/podinfo.yaml` from the annotated part above plus the destination (`namespace: demo`) and the same `syncPolicy` as `web`; the full file is in the reference solution.
+
+2. **Write `shop.yaml`** for `apps/shop/overlays/lab-k3s` into namespace `shop`, with the same sync policy as `web`. It's `web.yaml` with three words changed.
+
+3. **Write the AppProject `lab-apps`** in `clusters/lab-k3s/argocd/projects/lab-apps.yaml`: your repo and the podinfo chart repo as sources; the local cluster with namespaces `web`, `shop` and `demo`; only Namespaces as cluster-scoped kinds. Then change `project: default` to `project: lab-apps` in all three Applications.
+
+4. **Apply and check.**
    ```bash
    kubectl apply -f clusters/lab-k3s/argocd/projects/ -f clusters/lab-k3s/argocd/apps/
    argocd app list
    argocd app get podinfo
-   helm -n demo list        # empty: Argo CD doesn't create Helm releases
+   helm -n demo list
+   kubectl -n demo get pods
    ```
-5. Break it on purpose: change `shop.yaml`'s destination namespace to `kube-system`. Read the error the project gives. Put it back.
-6. Commit: `git add . && git commit -m "feat: podinfo and shop under argo, lab-apps project"`.
+   You should see something like:
+   ```text Expected output, roughly
+   NAME            CLUSTER                         NAMESPACE  PROJECT   STATUS  HEALTH   SYNCPOLICY  ...
+   argocd/podinfo  https://kubernetes.default.svc  demo       lab-apps  Synced  Healthy  Auto-Prune
+   argocd/shop     https://kubernetes.default.svc  shop       lab-apps  Synced  Healthy  Auto-Prune
+   argocd/web      https://kubernetes.default.svc  web        lab-apps  Synced  Healthy  Auto-Prune
+   ```
+   then an **empty** `helm list` (just the header), and podinfo pods `Running`. That's Argo CD's "render with Helm, apply itself" in action. If `podinfo` shows a `ComparisonError` about `$values`, the second source's `ref` name doesn't match the `$` prefix. If the app is `Progressing` for a while, that's the Deployment rolling out; give it a minute.
+
+   Compare the rendering yourself: `argocd app manifests podinfo | grep -A2 'kind: Deployment'` shows the YAML Argo CD applies, which matches what `helm template` produced in week 2.
+
+5. **Break it on purpose: deploy outside the fence.** Change `shop.yaml`'s destination namespace to `kube-system` and apply:
+   ```bash
+   kubectl apply -f clusters/lab-k3s/argocd/apps/shop.yaml
+   argocd app get shop
+   ```
+   You should see a condition like `InvalidSpecError: application destination server 'https://kubernetes.default.svc' and namespace 'kube-system' do not match any of the allowed destinations in project 'lab-apps'`. Nothing was deployed there. Put `shop` back and apply.
+
+   Then break health instead of sync: in the shop overlay on your branch, change the Deployment image to a tag that doesn't exist, push it through a pull request, and watch `argocd app get shop` go `Synced` but `Progressing`, then `Degraded` once the rollout deadline (10 minutes by default) passes. Revert it with another pull request. Synced and Healthy really are two different questions.
+
+6. **Commit.**
+   ```bash
+   git add clusters/lab-k3s/argocd && git commit -m "feat: podinfo and shop under argo, lab-apps project"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml clusters/lab-k3s/argocd/apps/podinfo.yaml
@@ -246,7 +682,7 @@ spec:
   sources:
     - repoURL: https://stefanprodan.github.io/podinfo
       chart: podinfo
-      targetRevision: 6.17.0         # pin the chart version you tested
+      targetRevision: 6.x.y          # the version helm search showed you
       helm:
         valueFiles:
           - $values/apps/podinfo/values.yaml
@@ -285,40 +721,185 @@ spec:
 :::
 
 ### Check yourself
-- Why is there no Helm release after Argo CD deploys a chart?
-- What does `$values` refer to in a multi-source Application?
-- Which project setting stopped the deploy to `kube-system`?
+
+:::details Why is there no Helm release after Argo CD deploys a chart?
+Argo CD renders the chart with `helm template` and applies the resulting YAML itself. It never runs `helm install`, so Helm's release records are never created.
+:::
+
+:::details What does `$values` refer to in a multi-source Application?
+The root of the source that has `ref: values`, here your `k8s-lab` repo at `main`. So `$values/apps/podinfo/values.yaml` is that file in your repo.
+:::
+
+:::details Which project setting stopped the deploy to `kube-system`?
+`destinations`: it lists only `web`, `shop` and `demo` on the local cluster, so any other namespace is refused.
+:::
+
+:::details What's the difference between Sync status and Health status?
+Sync says whether the live objects match git. Health says whether they're working. A bad image tag in git is Synced but Degraded.
+:::
 
 Docs: argohelm argoms argoproj
 
 ## Day 5: App of apps and ApplicationSets
 Goal: Manage all Applications from one root Application, then generate Applications from the repo's folders with an ApplicationSet.
 
-### Learn (20 min)
-- App of apps: a root Application points at a folder that contains Application manifests. Syncing the root creates the children, so one `kubectl apply` bootstraps everything, and adding an app is a commit to that folder.
-- An `ApplicationSet` generates Applications from a template and a generator. The git directory generator creates one Application per matching folder, for example `apps/*/overlays/lab-k3s`; the list and cluster generators cover other cases.
-- Both solve "too many hand-written Applications". App of apps is explicit (one file per app); ApplicationSets are automatic (a new folder is a new app). Use one approach per set of apps to avoid two owners.
+:::note
+**Outside reading needed today: none.** Both patterns are explained and annotated on this page.
+:::
 
-- **How to learn this:**
-  - Anchor: An Application is just a manifest, so Argo CD can manage Applications. The root app lists children; an ApplicationSet generates children from a template and a generator.
-  - Inspect or break: Run `argocd app list` and `kubectl -n argocd get applicationsets`. Delete one child Application and watch the parent recreate it; add a folder and watch the generator add an app.
-  - Recall: Sketch a root Application and a git directory generator ApplicationSet from memory.
-  - Log: any sync-order or generator-template mistakes, with the symptom you saw first.
-  - Next: Day 6 tests the whole structure by deleting it and rebuilding from one `kubectl apply`.
-- **Tutorial (optional):** [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/). Go to: "App Of Apps Pattern (Alternative)" and "Cascading deletion". Why: it explains why the project now recommends ApplicationSets over app of apps, and what deleting a root Application does to its children. About 10 min.
+### Learn (20 min)
+
+#### The problem: the Applications themselves are hand-applied
+You now have three Applications and a project, and every change to them has been a `kubectl apply -f` by hand. That's the same old problem one level up: git says one thing, and nothing makes the cluster follow. And bootstrapping a cluster means remembering to apply every one of those files.
+
+The fix uses the fact that an **Application is just a Kubernetes object**, YAML in a folder like any other. So Argo CD can manage Applications too.
+
+#### App of apps: a box of boxes
+Make one **root** Application whose path is the folder containing your Application files. Syncing the root creates the child Applications; each child then syncs its own app. Like a removal company's master list: one sheet saying "these boxes", and each box has its own packing list.
+
+```text App of apps
+root  (path: clusters/lab-k3s/argocd)          ← the only thing you apply by hand
+ ├─ AppProject lab-apps        (projects/lab-apps.yaml)
+ ├─ Application web            (apps/web.yaml)     → Deployment, Service... in web
+ ├─ Application shop           (apps/shop.yaml)    → ... in shop
+ ├─ Application podinfo        (apps/podinfo.yaml) → ... in demo
+ └─ Application db             (apps/db.yaml)      → ... in db   (added today, by commit)
+```
+
+After this, adding an app is a commit that adds a file to `apps/`. Removing one is a commit that deletes it, and with `prune` the root deletes that child Application.
+
+```yaml clusters/lab-k3s/argocd/root.yaml, annotated
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default                 # it creates Applications and AppProjects, so it needs a wide project
+  source:
+    repoURL: git@github.com:YOUR-USER/k8s-lab.git
+    targetRevision: main
+    path: clusters/lab-k3s/argocd
+    directory:
+      recurse: true                # include apps/ and projects/ subfolders
+      exclude: '{install.yaml,root.yaml,VERSION}'   # not Argo CD's own install, not itself
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd              # Applications and AppProjects live in argocd
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+```
+
+Who manages the root? Nobody: you apply `root.yaml` once by hand. It's the one seed you plant; everything else grows from git.
+
+#### What happens when an Application is deleted? The finalizer
+Deleting an Application can mean two very different things: "stop managing this app" or "remove this app and everything it deployed". Kubernetes **finalizers** decide which. A finalizer is a note on an object saying "before you really delete me, let this controller clean up". If an Application carries the finalizer `resources-finalizer.argocd.argoproj.io`, deleting it makes Argo CD delete all its resources first (a **cascading** delete). Without it, the Application disappears and its workloads stay, unmanaged.
+
+`argocd app delete` adds the finalizer for you (cascading is its default). `kubectl delete application` does whatever the object already says. Your Application files don't have it, so deleting one with `kubectl` leaves the workloads running. Know which you have before you delete anything.
+
+#### ApplicationSets: a template plus a generator
+App of apps is explicit: one hand-written file per app. An **ApplicationSet** writes the Applications for you from a **template** and a **generator**. The **git directory generator** looks at your repo and produces one set of values per matching folder; the template turns each set into an Application.
+
+```yaml ApplicationSet, annotated
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: lab-k3s-apps
+  namespace: argocd
+spec:
+  goTemplate: true                       # use Go templates: {{ ... }}
+  goTemplateOptions: ["missingkey=error"]   # fail loudly on a typo'd variable
+  generators:
+    - git:
+        repoURL: git@github.com:YOUR-USER/k8s-lab.git
+        revision: main
+        directories:
+          - path: apps/*/overlays/lab-k3s   # one result per matching folder
+  template:                              # an Application, with blanks
+    metadata:
+      name: '{{index .path.segments 1}}' # apps/web/overlays/lab-k3s → segment 1 = "web"
+    spec:
+      project: lab-apps
+      source:
+        repoURL: git@github.com:YOUR-USER/k8s-lab.git
+        targetRevision: main
+        path: '{{.path.path}}'           # the whole matched folder path
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{index .path.segments 1}}'
+      syncPolicy:
+        automated: {prune: true, selfHeal: true}
+        syncOptions: [CreateNamespace=true]
+```
+`.path.segments` is the folder path split on `/`, counted from 0: `apps`=0, `web`=1, `overlays`=2, `lab-k3s`=3.
+
+#### Which one?
+- **App of apps**: explicit, each app can be different (podinfo's two sources don't fit a simple template), and easy to read.
+- **ApplicationSet**: automatic. A new folder is a new app with no extra file; great when many apps look alike, or for "same app on every cluster".
+
+The one rule: **one owner per Application**. If both the root and an ApplicationSet try to manage an Application called `web`, they fight forever. So you'll *preview* the ApplicationSet today without letting it create anything, then keep app of apps.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| App of apps | A root Application whose folder contains other Applications |
+| Root Application | The one Application you apply by hand; everything else follows from git |
+| Finalizer | A note that makes a controller clean up before an object is really deleted |
+| Cascading delete | Deleting an Application also deletes its resources |
+| ApplicationSet | Generates Applications from a template and a generator |
+| Git directory generator | Produces one Application per folder matching a pattern |
 
 ### Do
-1. Write `clusters/lab-k3s/argocd/root.yaml`: an Application `root` in project `default` pointing at `clusters/lab-k3s/argocd/apps` (and a second for `projects`, or include projects in the same folder), with automated sync and prune.
-2. Apply only the root, and see the children adopted:
+1. **Write `clusters/lab-k3s/argocd/root.yaml`** from the annotated example. Check what it will pick up before applying anything:
+   ```bash
+   find clusters/lab-k3s/argocd -name '*.yaml' | sort
+   ```
+   You should see `install.yaml`, `root.yaml`, `apps/podinfo.yaml`, `apps/shop.yaml`, `apps/web.yaml` and `projects/lab-apps.yaml`. The root's `exclude` drops the first two. Commit and merge it through a pull request first, because the root reads from `main`:
+   ```bash
+   git add clusters/lab-k3s/argocd && git commit -m "feat: argo root application"
+   git push && gh pr create --fill --base main && gh pr merge --merge
+   ```
+
+2. **Apply only the root and watch it adopt the children.**
    ```bash
    kubectl apply -f clusters/lab-k3s/argocd/root.yaml
    argocd app get root
    argocd app list
    ```
-3. Add an app by commit: write `apps.yaml` for `apps/db/overlays/lab-k3s` (namespace `db`; create `db-secret` by hand first, as in week 6), push through a pull request, and watch the root create it.
-4. Try an ApplicationSet in a scratch folder: a git directory generator over `apps/*/overlays/lab-k3s` that names each Application after the folder (`{{index .path.segments 1}}` with `goTemplate: true`). Apply it with `--dry-run=server`, or for a test, delete the root first so there's only one owner. Compare the generated Applications with your hand-written ones, then choose which approach you'll use and remove the other.
-5. Break it on purpose: delete a child Application by hand (`kubectl -n argocd delete application shop`). The root recreates it. Then check what happened to the `shop` workloads in between, and look up the `resources-finalizer.argocd.argoproj.io` finalizer to understand when deleting an Application deletes its resources.
-6. Commit: `git add . && git commit -m "feat: argo app of apps root"`.
+   You should see `root` `Synced`/`Healthy`, with its resource list showing one `AppProject` and three `Application` objects, all `Synced`. Nothing restarted: the children already existed with the same spec, so the root simply took ownership. In the UI, the `root` tile's tree shows the three Applications as its children.
+
+3. **Add an app by commit.** Create the database Secret by hand first, as you did when you built the db app (`kubectl -n db create secret generic db-secret ...`; create the namespace with `kubectl create ns db` if needed). Then on your branch:
+   - write `clusters/lab-k3s/argocd/apps/db.yaml`: like `shop.yaml`, but path `apps/db/overlays/lab-k3s` and namespace `db`;
+   - add `db` to the `destinations` in `projects/lab-apps.yaml` (otherwise the fence refuses it, as you saw yesterday).
+
+   Pull request, merge, and watch:
+   ```bash
+   argocd app get root --refresh
+   argocd app list
+   kubectl -n db get pods
+   ```
+   You should see a new `db` Application appear, sync, and its pods come up. You applied nothing by hand except the Secret.
+
+4. **Preview an ApplicationSet, without letting it create anything.** Save the annotated ApplicationSet as `scratch/appset.yaml` at the repo root (outside the root's folder, so the root never applies it), then ask Argo CD what it would generate:
+   ```bash
+   mkdir -p scratch    # and save the file there
+   argocd appset generate scratch/appset.yaml -o yaml | grep -E '^  name:|path:|namespace:'
+   ```
+   You should see one Application per folder that matches `apps/*/overlays/lab-k3s`: `web`, `shop`, `db`, and any others you have, each with its path and namespace. If your CLI says `unknown command "generate"`, it's an older release; use `argocd appset create --dry-run scratch/appset.yaml -o yaml` instead. Compare with your hand-written files: `podinfo` is missing (it has no overlay folder; it's a chart with two sources), which is exactly the kind of app that doesn't fit a template. Write in `notes/week-27.md` which approach you'll keep and why (the course keeps app of apps), and delete `scratch/`.
+
+5. **Break it on purpose: delete a child Application by hand.** In one terminal watch the workloads: `kubectl -n shop get pods -w`. In another:
+   ```bash
+   kubectl -n argocd get application shop -o jsonpath='{.metadata.finalizers}{"\n"}'
+   kubectl -n argocd delete application shop
+   argocd app list
+   ```
+   You should see an empty line for the finalizers, then `application.argoproj.io "shop" deleted`, and within seconds `shop` back in the list (the root's self-heal recreated it from git). The pods in the watch never stopped: without the finalizer, the delete didn't cascade. Write in your notes what would have happened if the file had carried `resources-finalizer.argocd.argoproj.io` (the shop workloads deleted, then recreated by the new Application), and why that matters when you remove a file from `apps/` with prune on.
+
+6. **Commit.**
+   ```bash
+   git add . && git commit -m "feat: argo app of apps root and db app"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml clusters/lab-k3s/argocd/root.yaml
@@ -342,67 +923,135 @@ spec:
   syncPolicy:
     automated: {prune: true, selfHeal: true}
 ```
-```yaml ApplicationSet experiment
+```yaml clusters/lab-k3s/argocd/apps/db.yaml
 apiVersion: argoproj.io/v1alpha1
-kind: ApplicationSet
+kind: Application
 metadata:
-  name: lab-k3s-apps
+  name: db
   namespace: argocd
 spec:
-  goTemplate: true
-  goTemplateOptions: ["missingkey=error"]
-  generators:
-    - git:
-        repoURL: git@github.com:YOUR-USER/k8s-lab.git
-        revision: main
-        directories:
-          - path: apps/*/overlays/lab-k3s
-  template:
-    metadata:
-      name: '{{index .path.segments 1}}'
-    spec:
-      project: lab-apps
-      source:
-        repoURL: git@github.com:YOUR-USER/k8s-lab.git
-        targetRevision: main
-        path: '{{.path.path}}'
-      destination:
-        server: https://kubernetes.default.svc
-        namespace: '{{index .path.segments 1}}'
-      syncPolicy:
-        automated: {prune: true, selfHeal: true}
-        syncOptions: [CreateNamespace=true]
+  project: lab-apps
+  source:
+    repoURL: git@github.com:YOUR-USER/k8s-lab.git
+    targetRevision: main
+    path: apps/db/overlays/lab-k3s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: db
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]
 ```
+The ApplicationSet is the annotated one in Learn.
 :::
 
 ### Check yourself
-- What does the root Application manage, and what manages the root?
-- When would you pick an ApplicationSet over app of apps?
-- What decides whether deleting an Application also deletes its workloads?
+
+:::details What does the root Application manage, and what manages the root?
+The root manages the child Applications and the AppProject in `clusters/lab-k3s/argocd/`. Nothing manages the root: you apply it once by hand, as the bootstrap seed.
+:::
+
+:::details When would you pick an ApplicationSet over app of apps?
+When many apps follow the same pattern (one per folder, one per cluster), so a new folder or cluster should become an app automatically. App of apps suits a handful of apps that differ, like podinfo with its two sources.
+:::
+
+:::details What decides whether deleting an Application also deletes its workloads?
+The `resources-finalizer.argocd.argoproj.io` finalizer. With it, the delete cascades to every resource; without it, the resources stay. `argocd app delete` adds it by default; `kubectl delete` uses what's on the object.
+:::
+
+:::details Why must the root and an ApplicationSet never both manage `web`?
+Each would keep rewriting the Application to its own version, so it would flip back and forth forever. One owner per object.
+:::
 
 Docs: boot appset argofinal
 
 ## Day 6 (weekend): Bootstrap lab-k3s apps from nothing
 Goal: Delete the apps from lab-k3s and bring them all back with two commands, then write the bootstrap procedure. Allow about 3 hours.
 
-### Learn (10 min)
-- The test of GitOps is a rebuild. If Argo CD plus one root Application recreates every app, your cluster's app layer is in git.
-- Secrets are the gap: the repo key and `db-secret` were created by hand. Week 29 closes it; for now list them in the procedure.
+:::note
+**Outside reading needed today: none.** This is a test of the week's work. Each step reminds you of the idea it relies on, and worked answers are in the hidden boxes.
+:::
 
-- **How to learn this:**
-  - Anchor: Bootstrap is the smallest manual set of steps after which git does the rest. Everything else belongs in the repo.
-  - Inspect or break: Delete the app namespaces and time the recovery; then uninstall Argo CD and reinstall, checking `argocd app list` until every Application is Synced and Healthy.
-  - Recall: Recite the manual steps in order from memory; if you hesitate, that step needs a check in the procedure.
-  - Log: Every place you improvised goes in `notes/mistakes.md` and then into the procedure.
-  - Next: Week 28 repeats the idea on a second cluster with a second tool.
+### Learn (10 min)
+
+#### The test of GitOps is a rebuild
+Everything this week has been about one claim: "the repo describes the app layer of lab-k3s". The only honest test of a claim like that is to throw the app layer away and see whether git brings it back. If Argo CD plus one root Application recreates every app, the claim is true. Anything that doesn't come back was never really in git.
+
+#### Bootstrap: the smallest manual set
+**Bootstrap** is the short list of things you must do by hand before git can take over. The aim is to make it as short as possible and write it down exactly. For lab-k3s today it is:
+
+```text The bootstrap chain
+1. install Argo CD           kubectl apply --server-side -f clusters/lab-k3s/argocd/install.yaml
+2. give it the repo key      argocd repo add ... (a Secret: manual until week 29)
+3. create app secrets        db-secret (manual until week 29)
+4. plant the seed            kubectl apply -f clusters/lab-k3s/argocd/root.yaml
+                             └─ root → AppProject + Applications → every app
+```
+
+Steps 2 and 3 are the gap: Secrets can't go in git as plain text. Week 29 encrypts them so they can. For now they're listed and marked manual.
+
+#### Deleting in the right order
+Two things from this week decide what a delete does:
+- The **root** recreates any child Application you delete (self-heal). So delete the root first, or the children come straight back.
+- **Finalizers** decide whether deleting an Application deletes its workloads. Yours have none, so deleting an Application leaves its pods running. And if you delete Argo CD itself while an Application still has a finalizer, its deletion hangs, because the controller that would remove the finalizer is gone. Check before uninstalling.
+
+#### `main` now deploys
+Since Day 3, merging to `main` changes the cluster within minutes. That deserves a rule: at minimum, every change goes through a pull request, so there's a record and a chance to look before it lands. On GitHub you can enforce that with a branch protection rule (Settings, Branches) if you like.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| Bootstrap | The minimal manual steps before git takes over |
+| Seed | The one object you apply by hand (the root Application) |
+| Rebuild time | How long from nothing to everything Synced and Healthy |
 
 ### Do
-1. Delete the app namespaces (`web`, `shop`, `demo`, `db`) and the Applications, keeping Argo CD installed. Then reapply only the root and time how long until everything is Synced and Healthy.
-2. Go further: uninstall Argo CD (`kubectl delete -n argocd -f clusters/lab-k3s/argocd/install.yaml` and the namespace), then reinstall from the repo, recreate the repo Secret and `db-secret`, and apply the root.
-3. Write the procedure in `notes/week-27.md`: install Argo CD, add repo credentials, create manual secrets, apply root. Mark the manual steps.
-4. Decide on your branch and review rule for `main` now that it deploys: at minimum, everything through a pull request. Add it to the README.
-5. Break it on purpose: delete the repository Secret (`kubectl -n argocd delete secret -l argocd.argoproj.io/secret-type=repository`) and run `argocd app list`. Read the `ComparisonError` about repository access, then recreate it with `argocd repo add` and watch the Applications recover.
-6. Commit, push, open a pull request and merge (Argo CD will sync whatever merges):
+1. **Delete the app layer, keep Argo CD, and time the recovery.**
+   ```bash
+   kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}: {.metadata.finalizers}{"\n"}{end}'
+   kubectl -n argocd delete application root
+   kubectl -n argocd delete applications --all
+   kubectl delete namespace web shop demo db
+   kubectl get ns
+   ```
+   The first command should print each Application with an empty finalizer list; if any has one, decide whether you want its workloads deleted (that's what will happen). After the deletes, `get ns` no longer lists the four app namespaces (they may show `Terminating` for a few seconds). Now recreate the db Secret (the namespace is gone, so it went too) and plant the seed, timing it:
+   ```bash
+   kubectl create namespace db
+   kubectl -n db create secret generic db-secret --from-literal=...   # the same keys as before
+   date +%T && kubectl apply -f clusters/lab-k3s/argocd/root.yaml
+   kubectl -n argocd get applications -w
+   ```
+   The watch shows each Application with its `SYNC STATUS` and `HEALTH STATUS` columns, updating as they change. You should see `root` appear, then `web`, `shop`, `podinfo` and `db`, moving from `OutOfSync`/`Missing` through `Progressing` to `Synced`/`Healthy`, usually within a few minutes. When the last one is `Healthy`, press `Ctrl+C` and run `date +%T` again. Write the time in `notes/week-27.md`.
+
+2. **Go further: rebuild Argo CD itself.** Uninstall it, then reinstall from the repo:
+   ```bash
+   kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}: {.metadata.finalizers}{"\n"}{end}'
+   kubectl delete -n argocd -f clusters/lab-k3s/argocd/install.yaml
+   kubectl delete namespace argocd
+   kubectl get pods -A | grep -E 'web|shop|demo|db' | head
+   ```
+   You should see the Argo CD objects deleted (this removes its CRDs, and with them every Application object), and then your app pods **still running**: removing the thermostat doesn't turn off the heating. Now follow your own bootstrap list from Learn: install, `argocd login` (the admin password is new: use `argocd admin initial-password -n argocd`, then change it again), `argocd repo add` with the same deploy key, and apply the root. Every Application returns and adopts the running workloads without restarting them.
+
+   If the namespace delete hangs in `Terminating`, an Application still had a finalizer that nothing can now remove. List them with `kubectl -n argocd get applications`, and remove the finalizer with `kubectl -n argocd patch application NAME --type=merge -p '{"metadata":{"finalizers":null}}'`.
+
+3. **Write the procedure** in `notes/week-27.md`: each command in order, with the manual steps clearly marked (repo key, `db-secret`, the admin password). A good test: could someone else follow it without asking you anything?
+
+4. **Decide on your rule for `main`** now that it deploys: at minimum, everything through a pull request. Write it in the repo's `README.md` in a short "How changes reach the cluster" section.
+
+5. **Break it on purpose: lose the repo key.**
+   ```bash
+   kubectl -n argocd delete secret -l argocd.argoproj.io/secret-type=repository
+   argocd app get web --refresh | grep -i -A2 condition
+   ```
+   You should see a `ComparisonError` mentioning `repository not accessible` or `authentication required` / `ssh: handshake failed`. The apps keep running as they are; Argo CD just can't compare any more. Recreate the key and watch them recover:
+   ```bash
+   argocd repo add git@github.com:$(gh api user -q .login)/k8s-lab.git --ssh-private-key-path ~/.ssh/argocd-k8s-lab
+   argocd app get web --refresh | head -8
+   ```
+   After a refresh, `Synced` again. What it teaches: the repo key is part of the bootstrap, and losing it freezes GitOps without breaking anything running.
+
+6. **Commit, push, open a pull request and merge.** Argo CD will sync whatever merges.
    ```bash
    git add . && git commit -m "notes: week 27 argo cd" && git push -u origin phase-07/week-27-argocd
    gh pr create --fill --base main && gh pr merge --merge
@@ -414,8 +1063,10 @@ Goal: Delete the apps from lab-k3s and bring them all back with two commands, th
 kubectl create namespace argocd
 kubectl apply -n argocd --server-side --force-conflicts -f clusters/lab-k3s/argocd/install.yaml
 kubectl -n argocd rollout status deploy/argocd-server
+argocd admin initial-password -n argocd           # then argocd login and argocd account update-password
 # manual until week 29: repo credential and db-secret
 argocd repo add git@github.com:<you>/k8s-lab.git --ssh-private-key-path ~/.ssh/argocd-k8s-lab
+kubectl create namespace db && kubectl -n db create secret generic db-secret --from-literal=...
 kubectl apply -f clusters/lab-k3s/argocd/root.yaml
 argocd app list
 ```
@@ -423,8 +1074,21 @@ Mark the repo credential and `db-secret` lines as manual in `notes/week-27.md`; 
 :::
 
 ### Check yourself
-- How long did the full rebuild of the app layer take?
-- Which steps were still manual, and why?
-- What happens on lab-k3s now when a pull request merges?
+
+:::details How long did the full rebuild of the app layer take?
+Your own number. Typically a few minutes, mostly image pulls and the db app becoming ready. The Argo CD reinstall adds a few more.
+:::
+
+:::details Which steps were still manual, and why?
+Installing Argo CD and applying the root (the seed: something has to start the chain), adding the repo key and creating `db-secret` (Secrets can't go in git unencrypted until week 29), and the admin password.
+:::
+
+:::details What happens on lab-k3s now when a pull request merges?
+Within about 3 minutes Argo CD sees the new commit on `main`, renders each affected Application, and syncs the difference, including pruning removed objects. The root does the same for changes to the Application files themselves.
+:::
+
+:::details Why did the apps keep running when you uninstalled Argo CD?
+Argo CD only applies objects; it doesn't run them. Deleting it removed the Application objects (no finalizers, so no cascade), but the Deployments and pods are ordinary objects that Kubernetes keeps running.
+:::
 
 Docs: argo boot ogo

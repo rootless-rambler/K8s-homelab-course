@@ -17,44 +17,44 @@ Ambient is where the project is investing: Istio 1.32 is current (released 9 Nov
 ## Concepts: What you need to understand
 
 ### What a mesh does
-It moves cross-cutting network concerns (encryption, identity, retries, routing, telemetry) out of your apps and into infrastructure, so every service gets them the same way.
+Many small services all need the same things from the network: encryption, knowing who is calling, retries, routing and measurements. A service mesh moves those jobs out of every app and into shared infrastructure, like a company post room that seals, labels and tracks all the mail so each department does not have to. Every service then gets them the same way.
 
-**How to learn this:** Anchor on three jobs, identity, encryption and traffic control, moved out of the app. Break it by labelling a namespace and watching `istioctl ztunnel-config workloads` change. Recall: name the three jobs without notes.
+**Taught in:** [Week 16, Day 1](#week-16)
 
 Docs: what
 
 ### istiod, the control plane
-istiod watches Kubernetes and Istio resources, issues workload certificates and pushes configuration to the data plane.
+istiod is Istio's brain. It watches Kubernetes and Istio resources, acts as the certificate authority that issues each workload its ID, and pushes configuration to the proxies that carry the traffic. Traffic keeps flowing with the last configuration it received if istiod is briefly down, but changes and new certificates wait.
 
-**How to learn this:** Anchor on istiod as the brain, certificate authority and config pusher. Inspect `kubectl -n istio-system get pods` and `istioctl proxy-status`. Recall: say what happens to traffic if istiod is down.
+**Taught in:** [Week 16, Day 1](#week-16)
 
 Docs: arch
 
 ### Sidecar mode
-An Envoy proxy runs beside every Pod and intercepts all its traffic. Full L7 features everywhere, but every Pod pays for a proxy and needs a restart to join.
+In sidecar mode an Envoy proxy runs inside every Pod, like a bodyguard beside each person, and catches all traffic in and out. You get the full set of HTTP-level (L7) features everywhere, but each Pod pays for an extra proxy and must be restarted to join.
 
-**How to learn this:** Anchor on one Envoy per pod, injected at creation. Inspect the container list of a pod before and after labelling. Recall: say why a restart is needed to join.
+**Taught in:** [Week 19, Day 1](#week-19)
 
 Docs: side
 
 ### Ambient mode
-A per-node `ztunnel` handles encrypted L4 traffic (mTLS over HBONE) for every enrolled Pod. Optional `waypoint` proxies add L7 features (HTTP routing, retries, L7 auth) only where you deploy them. No sidecars, no restarts.
+Ambient mode has no sidecars. A small `ztunnel` on each node handles encrypted L4 (connection-level) traffic for every enrolled Pod using mTLS over HBONE. Where you need HTTP-aware features such as routing, retries and L7 authorisation, you add an optional `waypoint` proxy for that namespace. Pods join without a restart.
 
-**How to learn this:** Anchor on ztunnel as L4 per node and a waypoint as L7 per namespace. Inspect `istioctl ztunnel-config workloads` and `istioctl waypoint list`. Recall: say which one an HTTPRoute needs.
+**Taught in:** [Week 16, Day 2](#week-16), [Week 16, Day 3](#week-16), [Week 16, Day 5](#week-16)
 
 Docs: amb wp
 
 ### Identity is the ServiceAccount
-Each workload gets a SPIFFE identity such as `spiffe://cluster.local/ns/default/sa/reviews`. AuthorizationPolicies match on these principals, not on IPs.
+Each workload gets an ID card built from its namespace and ServiceAccount, a SPIFFE identity such as `spiffe://cluster.local/ns/default/sa/reviews`. AuthorizationPolicies decide who may call whom by matching these identities rather than IP addresses, which change all the time.
 
-**How to learn this:** Anchor on the SPIFFE ID built from namespace and ServiceAccount. Inspect `istioctl ztunnel-config certificates`. Break it by changing a ServiceAccount and watching a policy stop matching.
+**Taught in:** [Week 16, Day 3](#week-16), [Week 17, Day 1](#week-17), [Week 17, Day 2](#week-17)
 
 Docs: isec authz
 
 ### Two routing APIs
-Istio's own `VirtualService` and `DestinationRule`, and the Kubernetes Gateway API `Gateway` and `HTTPRoute`, which ambient waypoints use natively. Learn both and note the differences.
+Istio can describe traffic rules in two ways. Its own `VirtualService` and `DestinationRule` objects are the older style; the Kubernetes Gateway API (`Gateway` and `HTTPRoute`) is the newer standard, which ambient waypoints use natively. For most jobs the two are equivalent, so you build the same canary both ways to see the differences.
 
-**How to learn this:** Anchor on Gateway API as the direction and VirtualService as Istio's own, equivalent for most jobs. Build the same canary twice and note the differences in `notes/routing-apis.md`.
+**Taught in:** [Week 18, Day 1](#week-18), [Week 18, Day 2](#week-18)
 
 Docs: itm igw
 

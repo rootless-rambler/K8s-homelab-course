@@ -17,42 +17,31 @@ The exam is online and proctored, entirely hands-on at a command line, and gives
 ## Concepts: What you need to understand
 
 ### Exam habits
-- The exam uses several clusters. Run the `kubectl config use-context` command at the top of each task before anything else.
-- Do the quick, certain tasks first and flag the long ones for later.
-- Troubleshooting is 30%, so don't leave it to the last minutes.
-- Verify each result, for example that pods are `Running`, not just that your command succeeded.
-- **How to learn this:**
-  - **Anchor:** Every task is scored on its result, so the routine is context, read, do, verify.
-  - **Inspect or break:** Run a mock with the context line skipped on one task and see the cost. Time how long you spend deciding what to do next.
-  - **Recall check:** Say your first-ten-minutes routine aloud with no notes.
-  - **Log it:** Record each lost point and its cause in `notes/mistakes.md`.
+The CKA is scored on results, and it spans several clusters, so every task starts the same way: run the `kubectl config use-context` line first, then read, do and verify. Take the quick, certain tasks first and flag long ones for later. Troubleshooting is 30% of the marks, so do not leave it to the last minutes. Always check the outcome (for example that pods are `Running`), not just that your command ran.
+
+**Taught in:** [Week 13, Day 1](#week-13), [Week 14, Day 4](#week-14)
+
 Docs: tips
 
 ### Generate, don't type
-Imperative commands with `$do` produce correct YAML skeletons in seconds; edit only the fields the task asks for. Know which objects have no `kubectl create` shortcut (PV, PVC, NetworkPolicy) and bookmark doc pages for them.
-- **How to learn this:**
-  - **Anchor:** Let `kubectl` write the skeleton and edit only what the task changes.
-  - **Inspect or break:** Time a Deployment by hand and with `$do`, then try the same for a PV, which has no generator, and find its docs page.
-  - **Recall check:** Write `$do` and `$now` and the Pod, Deployment and Job generators from memory.
-  - **Log it:** Note each object you couldn't generate and the docs page that fixed it in `notes/docs-map.md`.
+You rarely type YAML from scratch. Imperative commands with `$do` (a shortcut for `--dry-run=client -o yaml`) print a correct skeleton in seconds, and you edit only what the task changes. A few objects (PV, PVC, NetworkPolicy) have no `kubectl create` shortcut, so you copy an example from the docs and trim it.
+
+**Taught in:** [Week 2, Day 4](#week-2), [Week 13, Day 1](#week-13)
+
 Docs: qref
 
 ### Use the docs like a pro
-The Linux Foundation lists the allowed resources: the Kubernetes documentation (including its search, but not external search results), the Kubernetes blog, the Helm documentation, the task's own Quick Reference box and, for the CKA only, the Gateway API documentation. Practise the kubernetes.io search: "networkpolicy", "etcd backup", "kubeadm upgrade", "pvc". Copy the example, then trim it.
-- **How to learn this:**
-  - **Anchor:** The docs are an open-book resource with a search box; speed comes from knowing the page names.
-  - **Inspect or break:** Run the 20-second docs race from week 13 and time each lookup.
-  - **Recall check:** Name the page for etcd backup, NetworkPolicy, PV hostPath and kubeadm upgrade without searching.
-  - **Log it:** Keep slow lookups in `notes/docs-map.md`.
+The exam is open-book, but only for approved sites: the Kubernetes docs and their search, the Kubernetes blog, the Helm docs, the task's Quick Reference box and, for the CKA, the Gateway API docs. Speed comes from knowing which page holds what ("etcd backup", "networkpolicy", "kubeadm upgrade", "pvc"), then copying the example and trimming it.
+
+**Taught in:** [Week 7, Day 5](#week-7), [Week 13, Day 5](#week-13)
+
 Docs: kdocs
 
 ### Review is where you improve
-After each simulator run, list every task you missed or ran slowly, why, and the faster way. That list is your week 15 plan.
-- **How to learn this:**
-  - **Anchor:** Each miss is knowledge, speed, reading or verification, and each has a different cure.
-  - **Inspect or break:** Redo every missed task without the solution before comparing.
-  - **Recall check:** List your top five weaknesses by exam weight with no notes.
-  - **Log it:** Record the classification in `notes/killer-1.md` and `notes/killer-2.md`.
+After each simulator run, list every task you missed or ran slowly, why it went wrong and the faster way. Each miss is a knowledge gap, a speed problem, a reading slip or a missed verification, and each needs a different cure. That list becomes your plan for the next week.
+
+**Taught in:** [Week 14, Day 6](#week-14), [Week 15, Day 1](#week-15)
+
 Docs: killer tips
 
 ## Commands: Commands and manifests

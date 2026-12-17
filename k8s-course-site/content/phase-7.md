@@ -17,31 +17,52 @@ Start with Argo CD, because its UI shows what is happening while you learn, then
 ## Concepts: What you need to understand
 
 ### The GitOps principles
-Desired state is declarative, versioned in git, pulled by an agent in the cluster (not pushed by CI), and continuously reconciled. Nobody runs `kubectl apply` by hand any more.
+GitOps means git is the single source of truth. Desired state is declarative and stored in git, an agent inside the cluster pulls it (CI does not push it in), and the agent keeps reconciling reality towards it. Nobody runs `kubectl apply` by hand any more. Think of a thermostat set from a shared notice board.
+
+**Taught in:** [Week 27, Day 1](#week-27)
+
 Docs: ogo
 
 ### Argo CD Applications
-An `Application` points at a repo path and a destination cluster and namespace. Argo CD shows it as Synced or OutOfSync and Healthy or Degraded.
+An Argo CD `Application` is a pointer: this repo path should be deployed to that cluster and namespace. Argo CD then shows whether it is Synced or OutOfSync (does the cluster match git?) and Healthy or Degraded (is it working?).
+
+**Taught in:** [Week 27, Day 2](#week-27), [Week 27, Day 4](#week-27)
+
 Docs: argo
 
 ### Self-heal and prune
-`selfHeal` reverts manual drift; `prune` deletes objects you removed from git. Together they make the repo the only lever.
+These are two switches on automated sync. `selfHeal` puts things back when someone changes the cluster by hand, and `prune` deletes cluster objects you have removed from git. With both on, the repo is the only way to change anything.
+
+**Taught in:** [Week 27, Day 3](#week-27)
+
 Docs: auto
 
 ### App of apps and ApplicationSets
-One root Application whose folder contains more Applications bootstraps a whole cluster. ApplicationSets generate Applications from a template, for example one per cluster overlay.
+Writing every Application by hand does not scale. In the app-of-apps pattern, one root Application points at a folder full of other Applications, so a single apply bootstraps a whole cluster. ApplicationSets go further and generate Applications from a template, for example one per cluster overlay.
+
+**Taught in:** [Week 27, Day 5](#week-27), [Week 27, Day 6](#week-27)
+
 Docs: boot appset
 
 ### Flux for comparison
-Flux uses a `GitRepository` source plus `Kustomization` and `HelmRelease` objects, driven from the CLI rather than a UI.
+Flux is the other major GitOps tool. It does the same job in different words: a `GitRepository` source says where to pull from, and `Kustomization` and `HelmRelease` objects say what to apply. It is driven from the CLI rather than a UI.
+
+**Taught in:** [Week 28, Day 3](#week-28), [Week 28, Day 4](#week-28), [Week 28, Day 5](#week-28)
+
 Docs: flux
 
 ### Secrets in git, safely
-SOPS with age encrypts values in place and the cluster decrypts them; Sealed Secrets encrypts to a controller's public key. Either way, plain secrets still never touch the repo.
+GitOps wants everything in git, but plain secrets must never be there. The fix is to commit a locked box. SOPS with age encrypts the values inside a file and the cluster decrypts them; Sealed Secrets encrypts to a controller's public key so only that controller can open it.
+
+**Taught in:** [Week 29, Day 1](#week-29), [Week 29, Day 2](#week-29), [Week 29, Day 3](#week-29)
+
 Docs: sops age sealed
 
 ### Rollback is a commit
-A bad change is undone with `git revert` and the agent syncs the fix. Validation in a pre-commit hook or CI (kubeconform, `kubectl --dry-run`) stops most bad commits earlier.
+Undoing a bad change means `git revert`, which adds a new commit that cancels the old one while keeping history, and the agent syncs the fix. Checks in a pre-commit hook or CI (kubeconform, `kubectl --dry-run`) catch most bad commits before they ever merge.
+
+**Taught in:** [Week 29, Day 4](#week-29), [Week 29, Day 5](#week-29), [Week 30, Day 4](#week-30)
+
 Docs: kubeconform grevert
 
 ### How to learn this phase

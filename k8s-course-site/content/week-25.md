@@ -9,104 +9,327 @@ summary: Reach a VM through the default pod network, expose its SSH and web port
 lede: You treat rocky1 like any other workload on the network. You look at how masquerade connects the guest to the pod network, give it Services with stable names, publish a web app from inside the VM through Traefik, optionally attach it to the libvirt network with Multus, and lock it down with NetworkPolicy.
 links: kvnet kvsvc kvnp multus
 ---
-Everything this week uses rocky1 in namespace `vms`, with its persistent root and data disks from week 24. Because a VM runs in a launcher pod, Services, Ingress and NetworkPolicy select it by the labels in the VM's `spec.template.metadata.labels`, which KubeVirt copies to the pod.
+This week you take rocky1, the VM you built in weeks 23 and 24, and wire it into the network like any other workload. You will see how a VM gets onto the pod network, give it stable names with Services, publish a web page from inside it through Traefik, optionally give it a second network card on the libvirt network, and lock it down with NetworkPolicy. Everything uses rocky1 in namespace `vms`, with the standalone root and data disks from week 24.
+
+The one idea that makes this week easy: **a running VM lives inside a pod** (the `virt-launcher` pod). Services, Ingress and NetworkPolicy never see "a VM". They see that pod, and they find it by its labels. KubeVirt copies the labels from the VM's `spec.template.metadata.labels` onto the pod, so that is where every label you want to select must go.
+
+:::note
+**Outside reading this week:** only **Day 4**, which is optional, needs another website: the K3s page on Multus, because the exact Helm settings for K3s's file paths change between K3s releases and you must copy the current ones. Every other day is self-contained.
+:::
 
 ### What you'll have by Sunday
 - Services `rocky1-ssh` and `rocky1-web` in `vms`, and an Ingress for `rocky1.lab.test` through Traefik.
 - A web server inside rocky1 installed by cloud-init, so it comes back after a rebuild.
 - NetworkPolicies in `apps/vms/netpol/` that allow only the traffic you intend.
 
+### This week's git habit
+- Work on the branch `phase-06/week-25-vm-networking`, created on Day 1.
+- Every day ends with a commit, for example `feat: rocky1 services`.
+- Save manifests under `apps/vms/` (and `clusters/lab-k3s/multus/` if you do Day 4). Never commit private keys or TLS keys.
+- Day 6 ends with a push, a pull request and a merge to `main`.
+
 ## Day 1: The pod network and masquerade
 Goal: Understand how a masquerade interface connects the guest to the cluster, and test traffic in and out of the VM.
 
+:::note
+**Outside reading needed today: none.** Everything you need is on this page. The KubeVirt link at the bottom is extra.
+:::
+
 ### Learn (25 min)
-- With `masquerade` binding, the guest gets a private address on a small internal network inside the launcher pod (by default 10.0.2.2, with 10.0.2.1 as the gateway) from a DHCP server KubeVirt runs there. The pod NATs traffic between the guest and the pod's real IP.
-- To the rest of the cluster, the VM's address is the pod IP. Pods and other VMs reach it there, and its outbound traffic leaves with the pod IP, so cluster DNS, Services and NetworkPolicy all treat it as a pod.
-- The interface's optional `ports` list limits which ports are forwarded into the guest. With no list, all ports are forwarded.
-- Masquerade is the default for the pod network and supports live migration. `bridge` binding on the pod network gives the guest the pod IP directly but doesn't support live migration.
-- **How to learn this:**
-  - **Anchor:** Masquerade NAT gives the guest a private address behind the launcher pod's IP.
-  - **Inspect or break:** `ip a` in the guest and `kubectl get vmi -o wide`.
-  - **Recall:** Say which ports are forwarded by default.
-  - **Log and link:** Log reachability issues in `notes/mistakes.md`. Day 2 adds Services.
-- **Tutorial (optional):** [Interfaces and Networks - KubeVirt user guide](https://kubevirt.io/user-guide/network/interfaces_and_networks/). Go to: masquerade. Why: documents the masquerade binding and its limits, to check your reading of the traffic path. About 10 min.
+
+#### The problem: a VM expects a network card, Kubernetes hands out pod IPs
+A real server has a network card plugged into a switch, and it gets an address on your LAN. Kubernetes doesn't have switches and cables. It has a **pod network**: every pod gets one IP address (on lab-k3s, something in `10.42.0.0/16`), and Flannel makes every pod IP reachable from every other pod.
+
+rocky1's operating system knows nothing about pods. It boots, sees a virtual network card called `eth0`, and asks "who am I?" with DHCP, just as it would on a real LAN. KubeVirt has to answer that question and somehow connect the guest's network card to the one pod IP the launcher pod was given. The usual way is called **masquerade**.
+
+#### The flat analogy
+Think of the launcher pod as a flat with one front door and one street address (the pod IP). rocky1 is a lodger inside the flat.
+- The lodger has an internal room number, `10.0.2.2`, which means nothing outside the flat.
+- The flat has a little hallway router at `10.0.2.1` that the lodger treats as its gateway.
+- When the lodger posts a letter, the hallway router crosses out "room 10.0.2.2" and writes the flat's street address as the sender. That is **NAT** (Network Address Translation), and "masquerade" is the Linux name for this kind of NAT.
+- When a letter arrives at the street address, the router passes it through to the lodger's room.
+
+To the rest of the street (the cluster), the lodger simply *is* the flat. Its address is the pod IP. Where the analogy breaks down: a real flat has one letterbox, but this router can forward every port, so the lodger can run SSH on 22 and a web server on 80 at the same time, and both are reached at the pod IP.
+
+```text Masquerade, roughly
+ other pod 10.42.0.15 ──► pod IP 10.42.0.37 (launcher pod's eth0)
+                               │  DNAT: "send it to 10.0.2.2"
+                               ▼
+                          k6t-eth0 bridge 10.0.2.1  (inside the launcher pod)
+                               │  tap device
+                               ▼
+                          guest eth0 10.0.2.2  ◄── rocky1's sshd, nginx
+ replies and the guest's own outbound traffic go back the same way,
+ rewritten (SNAT) so they leave with source 10.42.0.37
+```
+
+#### The mechanism, step by step
+1. KubeVirt creates the launcher pod. The CNI (Flannel) gives the pod its normal IP.
+2. Inside the pod's network namespace, KubeVirt makes a small bridge (usually named `k6t-eth0`) with address `10.0.2.1`, and a tap device that becomes the guest's network card.
+3. KubeVirt runs a tiny DHCP server inside the pod. When the guest asks, it hands out `10.0.2.2/24`, gateway `10.0.2.1`, and the pod's DNS settings (the cluster DNS server and search domains), so the guest can resolve `*.svc.cluster.local` names.
+4. KubeVirt writes NAT rules (nftables on current releases) in the pod's namespace: traffic arriving at the pod IP is redirected to `10.0.2.2`, and traffic leaving the guest is rewritten to come from the pod IP.
+
+Because of step 4, **cluster DNS, Services and NetworkPolicy all treat the VM as a pod**. Nothing VM-specific is needed for them.
+
+#### The `ports` list: a filter on the front door
+A masquerade interface can carry an optional `ports` list. With no list, every port is forwarded into the guest. With a list, only those ports are forwarded and everything else stops at the pod. Today's break-it uses this.
+
+#### Masquerade versus bridge on the pod network
+There is another binding, `bridge`, which hands the guest the pod IP itself (no NAT). It sounds simpler, but the pod IP belongs to the launcher pod, and when a VM live-migrates (week 26) it moves to a new pod with a new IP. With masquerade the guest keeps `10.0.2.2` and only the outside address changes, so **masquerade supports live migration and bridge on the pod network does not** (by default). That is why masquerade is the default.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| Pod network | The network where every pod gets one IP; Flannel on lab-k3s |
+| Binding | How the guest's network card is connected to the pod: `masquerade` or `bridge` |
+| NAT / masquerade | Rewriting addresses so many things hide behind one IP |
+| DNAT / SNAT | Rewriting the destination (incoming) / the source (outgoing) address |
+| Network namespace | A pod's private copy of the network stack: its own interfaces, routes and firewall rules |
+| `k6t-eth0` | The bridge KubeVirt creates inside the launcher pod for the guest |
 
 ### Do
-1. Start the branch and compare the addresses the guest and the cluster see:
+1. **Start the branch and compare the two views of rocky1's address.**
    ```bash
    cd ~/k8s-lab && git switch main && git pull && git switch -c phase-06/week-25-vm-networking
-   kubectl -n vms get vmi rocky1 -o jsonpath='{.status.interfaces}{"\n"}' | jq
+   kubectl -n vms get vmi rocky1 -o wide
    kubectl -n vms get pod -l vm.kubevirt.io/name=rocky1 -o wide
+   ```
+   You should see something like:
+   ```text Expected output, roughly
+   NAME     AGE   PHASE     IP           NODENAME   READY   LIVE-MIGRATABLE   PAUSED
+   rocky1   2d    Running   10.42.0.37   rocky      True    True
+
+   NAME                         READY   STATUS    RESTARTS   AGE   IP           NODE
+   virt-launcher-rocky1-x7k2p   2/2     Running   0          2d    10.42.0.37   rocky
+   ```
+   How to read it: the VMI's IP and the launcher pod's IP are **the same**. That is the address the cluster uses for the VM. If the VMI isn't `Running`, start it with `virtctl -n vms start rocky1` and wait.
+
+2. **Now ask the guest what it thinks its address is.**
+   ```bash
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'ip -4 a show eth0; ip route; cat /etc/resolv.conf'
    ```
-2. From inside the guest, reach the cluster and the internet:
+   You should see roughly:
+   ```text Expected output, roughly
+   2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1450 ...
+       inet 10.0.2.2/24 brd 10.0.2.255 scope global dynamic noprefixroute eth0
+   default via 10.0.2.1 dev eth0 proto dhcp src 10.0.2.2 metric 100
+   10.0.2.0/24 dev eth0 proto kernel scope link src 10.0.2.2 metric 100
+   search vms.svc.cluster.local svc.cluster.local cluster.local
+   nameserver 10.43.0.10
+   ```
+   The guest believes it is `10.0.2.2` behind gateway `10.0.2.1`: the lodger's room number. Its DNS server is the cluster DNS Service (`10.43.0.10` on K3s) and the search list is the pod's. The MTU (1450 here) is copied from the pod network, which is smaller than 1500 because Flannel wraps packets.
+
+3. **From inside the guest, reach the cluster and the internet.**
    ```bash
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'getent hosts kubernetes.default.svc.cluster.local; curl -sk https://kubernetes.default.svc/healthz; echo; curl -sI https://dl.rockylinux.org | head -1'
    ```
-3. From a normal pod, reach the VM by its pod IP:
+   You should see an address like `10.43.0.1  kubernetes.default.svc.cluster.local`, then `ok` (or a `401`/`403` JSON message, which still proves the API server answered), then `HTTP/2 200` (or a 301/302). DNS failing here means the guest didn't get the cluster DNS server: look at `/etc/resolv.conf` again.
+
+4. **From a normal pod, reach the VM at its pod IP.**
    ```bash
-   VMIP=$(kubectl -n vms get vmi rocky1 -o jsonpath='{.status.interfaces[0].ipAddress}')
+   VMIP=$(kubectl -n vms get vmi rocky1 -o jsonpath='{.status.interfaces[0].ipAddress}'); echo $VMIP
    kubectl -n vms run nettest --rm -it --restart=Never --image=busybox -- nc -zv -w 3 $VMIP 22
    ```
-4. Look at the NAT rules inside the launcher pod's network namespace from the host (read-only):
+   You should see `10.42.0.37 (10.42.0.37:22) open` and then `pod "nettest" deleted`. The pod knocked on the flat's front door at port 22 and the router passed it to the guest's SSH daemon. If you see `timed out`, check that the VMI is Running and that you haven't got NetworkPolicies in `vms` yet (`kubectl -n vms get netpol` should say no resources).
+
+5. **Look at the plumbing inside the launcher pod (read-only).** The QEMU process for rocky1 runs inside the launcher pod's network namespace, so you can borrow its namespace from the host with `nsenter`:
    ```bash
-   PID=$(pgrep -f 'guest=vms_rocky1' | head -1)
+   PID=$(pgrep -f 'guest=vms_rocky1' | head -1); echo $PID
    sudo nsenter -t $PID -n ip -4 a
    sudo nsenter -t $PID -n nft list ruleset | head -40
    ```
-5. Break it on purpose: add `ports: [{name: ssh, port: 22}]` to the masquerade interface, restart the VM, and test port 22 and another port you open in the guest (`python3 -m http.server 8000`). Only 22 is forwarded. Remove the list.
-6. Write in `notes/week-25.md` the path of a packet from a pod to the guest's SSH daemon, and commit.
+   You should see `eth0` with the pod IP, and `k6t-eth0` with `10.0.2.1/24`. In the nftables output look for a `nat` table with chains whose names start with `KUBEVIRT_` (something like `KUBEVIRT_PREINBOUND` and `KUBEVIRT_POSTINBOUND`) and rules mentioning `dnat to 10.0.2.2` and `snat` or `masquerade`. Those rules *are* the hallway router. Exact chain names vary between KubeVirt releases; what matters is that you find the DNAT to `10.0.2.2`. If `pgrep` prints nothing, the process name differs on your release: try `pgrep -af qemu` and pick the line containing `rocky1`.
 
-**Break/fix.** Step 5 above: forward only port 22, then test another port.
+6. **Break it on purpose: forward only port 22.** In `apps/vms/rocky1/vm.yaml`, change the interface to:
+   ```yaml Interface with a ports list
+             interfaces:
+               - name: default
+                 masquerade: {}
+                 ports:
+                   - name: ssh
+                     port: 22
+   ```
+   Apply and restart (interface changes only take effect in a new launcher pod):
+   ```bash
+   kubectl apply -f apps/vms/rocky1/vm.yaml && virtctl -n vms restart rocky1
+   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=5m
+   ```
+   In one terminal, start a throwaway web server in the guest (it runs until you press `Ctrl+C`):
+   ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'python3 -m http.server 8000'
+   ```
+   In a second terminal test both ports from a pod:
+   ```bash
+   VMIP=$(kubectl -n vms get vmi rocky1 -o jsonpath='{.status.interfaces[0].ipAddress}')
+   kubectl -n vms run nettest --rm -it --restart=Never --image=busybox -- sh -c "nc -zv -w 3 $VMIP 22; nc -zv -w 3 $VMIP 8000"
+   ```
+   You should see port 22 `open` and port 8000 `timed out` or `Connection refused`. What it teaches: the `ports` list is a filter at the front door of the pod. The guest was listening on 8000, but nothing forwarded it in. Stop the web server with `Ctrl+C`, remove the `ports` list, apply, and restart again.
 
-:::details Break/fix answer (try it first)
-Only the listed ports are forwarded to the guest. Remove the `ports` list to forward all.
-:::
+7. **Write it down and commit.** In `notes/week-25.md`, write the path of one packet from a pod to the guest's SSH daemon, in your own words, using the addresses from your cluster (pod IP, DNAT, `k6t-eth0`, `10.0.2.2`). Then:
+   ```bash
+   git add notes apps/vms && git commit -m "notes: week 25 masquerade traffic path"
+   ```
 
 ### Check yourself
-- What IP does the guest have on eth0 with masquerade, and what IP does the cluster see?
-- What does the `ports` list on a masquerade interface do?
-- Why does NetworkPolicy work on a VM without anything KubeVirt-specific?
+
+:::details What IP does the guest have on eth0 with masquerade, and what IP does the cluster see?
+The guest has `10.0.2.2/24` with gateway `10.0.2.1`, handed out by KubeVirt's DHCP server inside the launcher pod. The cluster sees the launcher pod's IP (from `10.42.0.0/16` on lab-k3s), and NAT rules in the pod translate between the two.
+:::
+
+:::details What does the `ports` list on a masquerade interface do?
+It limits which ports are forwarded from the pod IP into the guest. With no list, all ports are forwarded. With a list, only those are, even if the guest listens on others.
+:::
+
+:::details Why does NetworkPolicy work on a VM without anything KubeVirt-specific?
+NetworkPolicy acts on pods, selected by labels. The VM's traffic enters and leaves through the launcher pod, which carries the labels from the VM template. So a policy that selects those labels filters the VM's traffic like any pod's.
+:::
+
+:::details Why is masquerade, not bridge, the default binding on the pod network?
+With masquerade the guest's own address (`10.0.2.2`) never changes, so a VM can move to a new launcher pod with a new pod IP during live migration. With bridge binding the guest holds the pod IP itself, which would change under it.
+:::
+
+Extra reading (optional): the masquerade section of [Interfaces and Networks](https://kubevirt.io/user-guide/network/interfaces_and_networks/) in the KubeVirt user guide.
 
 Docs: kvnet kvaccess
 
 ## Day 2: Services for SSH and web
 Goal: Give rocky1 stable names with Services, reach it by name from a normal pod, and compare ClusterIP, NodePort and `virtctl expose`.
 
+:::note
+**Outside reading needed today: none.** Everything you need is on this page.
+:::
+
 ### Learn (20 min)
-- A Service selects the launcher pod by labels from the VM template, so put a stable label such as `app: rocky1` there. Labels added to the VM object's own metadata don't reach the pod.
-- The Service's name gives the VM a DNS name: `rocky1-ssh.vms.svc.cluster.local`. That's what the gate means by "reachable by name".
-- `virtctl expose vm` writes a Service for you from the VM's labels. It's quick for experiments; for git, write the YAML.
-- NodePort and LoadBalancer Services work the same as for pods. On lab-k3s, ServiceLB handles LoadBalancer.
-- **How to learn this:**
-  - **Anchor:** A Service selects the launcher pod through VM labels.
-  - **Inspect or break:** `kubectl get svc,endpoints` and `virtctl expose`.
-  - **Recall:** Compare ClusterIP, NodePort and `virtctl expose`.
-  - **Log and link:** Log empty-endpoint cases in `notes/mistakes.md`. Day 3 adds Ingress.
-- **Tutorial (optional):** [Service objects - KubeVirt user guide](https://kubevirt.io/user-guide/network/service_objects/). Go to: Expose VirtualMachineInstance as a ClusterIP Service. Why: shows the project's virtctl expose examples for each Service type. About 10 min.
+
+#### The problem: the pod IP is not an address you can rely on
+Yesterday you reached rocky1 at `10.42.0.37`. Restart the VM and it gets a new launcher pod, and a new pod gets a new IP. Anything that had the old number written down is now knocking on an empty flat. You met this problem with Deployments in week 1, and the answer is the same: a **Service**.
+
+#### The reception desk
+A Service is a reception desk with a permanent phone number and a name on the door. Callers ring the desk (`rocky1-ssh`, or its ClusterIP), and the desk puts them through to whoever is currently sitting in the right room. The desk finds that person by a label, not by a room number, so when rocky1 moves to a new pod the desk simply updates its list. Where the analogy breaks down: a real receptionist would notice that the person in the room has fallen asleep. A Service only knows whether the *pod* is Ready, not whether the program inside the guest is answering. Day 3 shows why that matters.
+
+#### How a Service finds a VM
+```text Who the Service selects
+VirtualMachine rocky1
+  metadata.labels: app=rocky1           <- labels on the VM object itself: NOT copied to the pod
+  spec.template.metadata.labels:
+      app: rocky1                       <- copied to every launcher pod
+                 │
+                 ▼
+Pod virt-launcher-rocky1-x7k2p  labels: app=rocky1, kubevirt.io=virt-launcher, vm.kubevirt.io/name=rocky1 ...
+                 ▲
+Service rocky1-ssh  selector: app=rocky1   -> EndpointSlice lists 10.42.0.37:22
+```
+1. KubeVirt copies the labels from `spec.template.metadata.labels` onto the launcher pod. Labels on the VM's own `metadata` stay on the VM object. Week 24's manifest has `app: rocky1` in both places, which is fine, but only the template one matters here.
+2. The Service's selector picks every Ready pod with `app: rocky1`.
+3. Kubernetes writes those pods' IPs into an **EndpointSlice** (the desk's phone list).
+4. Traffic to the Service's ClusterIP, or its DNS name, is spread over the endpoints. Masquerade then forwards it into the guest, as on Day 1.
+
+The Service's name becomes a DNS name: `rocky1-ssh.vms.svc.cluster.local`. Pods in `vms` can use the short name `rocky1-ssh`; pods in other namespaces use `rocky1-ssh.vms`. That is what the phase gate means by "reachable by name".
+
+#### Three ways to make a Service
+
+| Way | What you get | When to use it |
+|---|---|---|
+| ClusterIP (the default) | A virtual IP and DNS name, reachable only inside the cluster | Almost always: other pods talking to the VM |
+| NodePort | Also opens a port (30000 to 32767) on every node's own address | Quick access from your desktop without an Ingress |
+| `virtctl expose vm ...` | Writes a Service for you, copying the VM's template labels as the selector | Experiments. It isn't in git, so it disappears in a rebuild |
+
+On lab-k3s a `LoadBalancer` Service also works: K3s's ServiceLB answers on the host's own address. You won't need it this week.
+
+#### Reading the file before you write it
+```yaml Part of apps/vms/rocky1/svc.yaml, annotated
+apiVersion: v1
+kind: Service
+metadata:
+  name: rocky1-ssh          # becomes the DNS name rocky1-ssh.vms.svc.cluster.local
+  namespace: vms
+spec:
+  selector:
+    app: rocky1             # matches the label on the launcher POD (from the VM template)
+  ports:
+    - name: ssh
+      port: 22              # the port callers use on the Service
+      targetPort: 22        # the port on the pod; masquerade forwards it into the guest
+```
+No `type:` means ClusterIP.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| Service | A stable name and virtual IP in front of a changing set of pods |
+| EndpointSlice | The list of pod IPs and ports a Service currently sends traffic to |
+| ClusterIP | A Service's virtual IP, reachable only inside the cluster |
+| NodePort | A Service type that also opens a high port on every node |
+| `virtctl expose` | A shortcut that writes a Service for a VM |
 
 ### Do
-1. Check the label on the launcher pod: `kubectl -n vms get pod -l vm.kubevirt.io/name=rocky1 --show-labels`.
-2. Write `apps/vms/rocky1/svc.yaml` with two Services: `rocky1-ssh` (ClusterIP, port 22) and `rocky1-web` (ClusterIP, port 80), both selecting `app: rocky1`. Apply and check endpoints:
+1. **Check which labels the launcher pod really has.**
+   ```bash
+   kubectl -n vms get pod -l vm.kubevirt.io/name=rocky1 --show-labels
+   ```
+   You should see a long `LABELS` column that includes `app=rocky1` alongside KubeVirt's own labels such as `kubevirt.io=virt-launcher` and `vm.kubevirt.io/name=rocky1`. If `app=rocky1` is missing, it isn't in `spec.template.metadata.labels`: add it there, apply, and restart the VM.
+
+2. **Write `apps/vms/rocky1/svc.yaml`** with two Services, `rocky1-ssh` (port 22) and `rocky1-web` (port 80), both ClusterIP and both selecting `app: rocky1`. Use the annotated example above for the first and write the second yourself. Apply and look at the endpoints:
    ```bash
    kubectl apply -f apps/vms/rocky1/svc.yaml
    kubectl -n vms get svc,endpointslices
    ```
-3. From a normal pod, SSH to the VM by name with a throwaway key copied in (or just check the port with `nc`):
+   You should see roughly:
+   ```text Expected output, roughly
+   NAME                 TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE
+   service/rocky1-ssh   ClusterIP   10.43.88.12    <none>        22/TCP    5s
+   service/rocky1-web   ClusterIP   10.43.201.7    <none>        80/TCP    5s
+
+   NAME                                              ADDRESSTYPE   PORTS   ENDPOINTS    AGE
+   endpointslice.discovery.k8s.io/rocky1-ssh-8xk2d   IPv4          22      10.42.0.37   5s
+   endpointslice.discovery.k8s.io/rocky1-web-q4m7n   IPv4          80      10.42.0.37   5s
+   ```
+   Both slices point at the launcher pod's IP. That is the whole trick. `rocky1-web` has an endpoint even though nothing listens on port 80 in the guest yet, because the Service only checks that the *pod* is Ready. Day 3 fixes that.
+
+3. **Reach the VM by name from a normal pod.** This throwaway Alpine pod installs an SSH client, checks the port, and tries to log in without a key:
    ```bash
    kubectl -n vms run sshclient --rm -it --restart=Never --image=alpine -- sh -c \
      'apk add -q openssh-client && nc -zv rocky1-ssh 22 && ssh -o StrictHostKeyChecking=no -o BatchMode=yes lab@rocky1-ssh true; echo exit=$?'
    ```
-   `exit=255` with "Permission denied (publickey)" proves you reached the SSH daemon by name.
-4. Try `virtctl expose` with a NodePort and connect from your desktop:
+   You should see something like:
+   ```text Expected output, roughly
+   rocky1-ssh (10.43.88.12:22) open
+   Warning: Permanently added 'rocky1-ssh' (ED25519) to the list of known hosts.
+   lab@rocky1-ssh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).
+   exit=255
+   ```
+   `Permission denied` is the success signal here: you reached rocky1's SSH daemon *by name*, and it refused you only because the pod has no key. A `Could not resolve hostname` error means DNS: check the Service name and namespace. A timeout means no endpoints: go back to step 2.
+
+4. **Try `virtctl expose` with a NodePort and connect from your desktop.**
    ```bash
    virtctl -n vms expose vm rocky1 --name rocky1-np --type NodePort --port 22
    kubectl -n vms get svc rocky1-np
-   ssh -p <nodeport> lab@<lab-k3s host IP>
    ```
-   Open the port in firewalld on the host if needed, and delete the Service and the firewall rule afterwards.
-5. Break it on purpose: change the Service selector to `app: rocky-1`. Check `kubectl -n vms get endpointslices`, see the empty endpoints, and note the symptom from the client (timeout or refused). Fix it.
-6. Commit: `git add . && git commit -m "feat: rocky1 services"`.
+   You should see `rocky1-np   NodePort   10.43.x.x   <none>   22:31522/TCP`. The number after the colon (here `31522`) is the node port. Open it in the host's firewall, then from your desktop:
+   ```bash
+   sudo firewall-cmd --add-port=31522/tcp          # on the lab-k3s host; not --permanent, it's temporary
+   ssh -p 31522 lab@<lab-k3s host IP>               # on your desktop, with the key you gave rocky1
+   ```
+   You should land in rocky1's shell (`[lab@rocky1 ~]$`). Leave with `exit`. Look at what virtctl wrote: `kubectl -n vms get svc rocky1-np -o yaml | grep -A3 selector`. It copied the template labels as the selector, probably more of them than you would write by hand. Then clean up:
+   ```bash
+   kubectl -n vms delete svc rocky1-np
+   sudo firewall-cmd --remove-port=31522/tcp
+   ```
+
+5. **Break it on purpose: a typo in the selector.** Change `rocky1-ssh`'s selector to `app: rocky-1`, apply, and look:
+   ```bash
+   kubectl apply -f apps/vms/rocky1/svc.yaml
+   kubectl -n vms get endpointslices -l kubernetes.io/service-name=rocky1-ssh
+   kubectl -n vms run nettest --rm -it --restart=Never --image=busybox -- nc -zv -w 3 rocky1-ssh 22
+   ```
+   You should see the slice with `ENDPOINTS <unset>` and the `nc` test `timed out` (with kube-proxy in iptables mode, a ClusterIP with no endpoints usually rejects or drops; either way, nothing answers). What it teaches: the name still resolves, because the Service exists, but the desk has nobody on its list. **An empty endpoint list is the first thing to check whenever a Service "doesn't work".** Fix the selector and apply again.
+
+6. **Commit.**
+   ```bash
+   git add apps/vms/rocky1/svc.yaml && git commit -m "feat: rocky1 services"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml apps/vms/rocky1/svc.yaml
@@ -139,52 +362,157 @@ spec:
 :::
 
 ### Check yourself
-- Where must the label a Service selects be set on a VirtualMachine?
-- What DNS name does a pod in another namespace use for rocky1's SSH Service?
-- What did the client see when the Service had no endpoints?
+
+:::details Where must the label a Service selects be set on a VirtualMachine?
+In `spec.template.metadata.labels`. KubeVirt copies those onto the launcher pod, which is what the Service selects. Labels in the VM object's own `metadata` stay on the VM object.
+:::
+
+:::details What DNS name does a pod in another namespace use for rocky1's SSH Service?
+`rocky1-ssh.vms` (short form) or `rocky1-ssh.vms.svc.cluster.local` (full form). The bare name `rocky1-ssh` only works from inside the `vms` namespace.
+:::
+
+:::details What did the client see when the Service had no endpoints, and how did you confirm the cause?
+The name resolved but the connection timed out or was refused. `kubectl get endpointslices` showed no endpoints, which pointed to a selector that matches no pod.
+:::
+
+:::details Why write the Service in YAML instead of using `virtctl expose`?
+`virtctl expose` creates the Service only in the live cluster. It isn't in git, so a rebuild from the repo would lose it, and the gate requires everything to be defined in git.
+:::
+
+Extra reading (optional): [Service objects](https://kubevirt.io/user-guide/network/service_objects/) in the KubeVirt user guide shows `virtctl expose` for each Service type.
 
 Docs: kvsvc svc dns
 
 ## Day 3: A web app in the VM behind an Ingress
 Goal: Install a web server inside rocky1 with cloud-init, and publish it through Traefik with an Ingress.
 
+:::note
+**Outside reading needed today: none.** Everything you need is on this page, including a reminder of the week 5 certificate commands.
+:::
+
 ### Learn (20 min)
-- Anything you install in a VM by hand is lost when you rebuild it from the image. Put it in cloud-init (`packages`, `write_files`, `runcmd`) so the VM's manifest describes the whole server. Cloud-init only runs first-boot modules once per instance, so changes to user data need a fresh instance to take effect.
-- An Ingress for a VM is the same as for a pod: Traefik sends traffic to the Service's endpoints, which are the launcher pod's IP, and masquerade forwards it into the guest.
-- If the guest runs its own firewall, it must allow the port too. That's a layer pods don't have.
-- **How to learn this:**
-  - **Anchor:** Ingress sends HTTP to a Service that points at the VM.
-  - **Inspect or break:** `kubectl describe ingress` and `curl -H 'Host: ...'`.
-  - **Recall:** Trace the request path from client to guest.
-  - **Log and link:** Log 502s in `notes/mistakes.md`. Day 4 is optional Multus.
+
+#### The problem: hand-installed software is invisible to git
+If you SSH into rocky1 and type `dnf install nginx`, it works, but the repo knows nothing about it. Rebuild rocky1 from its image and nginx is gone, and nobody can tell from the manifest that it was ever there. The whole course is built on "the file in git is the truth", so the software inside the VM has to be described in a file too.
+
+For a VM, that file is the **cloud-init** user data in `vm.yaml`. You met cloud-init in week 23: a program in the cloud image that reads a "cloud-config" at boot and acts on it. Three of its sections do most of the work:
+- `packages`: install these with `dnf`.
+- `write_files`: create these files with this content.
+- `runcmd`: run these commands.
+
+#### The catch: cloud-init runs most things once
+Cloud-init remembers which machine it has already set up (it stores state under `/var/lib/cloud`). `packages`, `write_files` and `runcmd` run only on the **first boot of an instance**. If you change the user data and reboot, cloud-init says "I've done this machine already" and skips them. A brand-new VM from git always gets the full treatment, but your existing rocky1 needs a nudge: `cloud-init clean` wipes that memory, so the next boot counts as a first boot again.
+
+One more ordering trap: cloud-init writes `write_files` *before* it installs `packages`. If you write nginx's `index.html` and then the nginx package installs, the package can overwrite your file. `defer: true` on a file tells cloud-init to write it at the end, after packages are installed.
+
+#### The request path, end to end
+An Ingress for a VM is exactly the same as for a pod. Traefik doesn't know or care that a VM is at the end.
+
+```text From your browser to nginx in the guest
+browser ──► host IP :80  (Traefik, published by K3s ServiceLB)
+             │ Host: rocky1.lab.test matches the Ingress rule
+             ▼
+           Service rocky1-web :80 ──► endpoint 10.42.0.37:80 (launcher pod)
+             │ masquerade DNAT
+             ▼
+           guest 10.0.2.2:80 ──► nginx
+```
+
+There is one layer a pod doesn't have: **the guest's own firewall**. If firewalld runs inside rocky1 and doesn't allow port 80, the packet gets all the way into the guest and is then dropped. The Rocky cloud image normally ships without firewalld running, but check rather than assume.
+
+#### What the Service doesn't know: readiness
+Yesterday's catch, now in practice. A Service sends traffic to pods that are **Ready**. Without help, a launcher pod is Ready when the VM is running, whether or not nginx inside it is working. So if nginx stops, the Service still sends traffic, Traefik connects, the guest refuses, and you get a **502 Bad Gateway**.
+
+A **readiness probe** on the VM fixes that. It goes in `spec.template.spec.readinessProbe`, has the same shape as a pod's, and KubeVirt makes it check the guest's port 80. When the probe fails, the pod is marked not Ready, the endpoint is removed, and Traefik answers **503 Service Unavailable** instead. A 503 says "nobody healthy to send you to", which is a far more honest answer than a 502.
+
+#### The cloud-config you will add, annotated
+```yaml Cloud-config additions, annotated
+#cloud-config
+packages:
+  - qemu-guest-agent
+  - nginx                        # installed with dnf on first boot
+write_files:
+  - path: /usr/share/nginx/html/index.html
+    defer: true                  # write AFTER packages, so the nginx package can't overwrite it
+    content: |
+      <h1>Hello from the rocky1 VM</h1>
+runcmd:                          # each item is a command as a list of words
+  - [systemctl, enable, --now, qemu-guest-agent]
+  - [systemctl, enable, --now, nginx]
+```
+Keep everything that's already in rocky1's cloud-config (hostname, the `lab` user and its key) and add only the lines that are new.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| cloud-init | The program in the guest image that applies the cloud-config at boot |
+| `cloud-init clean` | Forget that this machine was set up, so the next boot runs everything again |
+| `defer: true` | Write this file at the end of cloud-init, after packages are installed |
+| Ingress | Rules telling the Ingress controller (Traefik) which hostname goes to which Service |
+| Readiness probe | A regular check; failing it removes the pod from Service endpoints |
+| 502 / 503 | 502: the backend was reached but failed. 503: there was no healthy backend to try |
 
 ### Do
-1. Add a web server to rocky1's cloud-config in `vm.yaml`: install `nginx`, write a page that shows the hostname, and enable the service. Then rebuild the guest so cloud-init runs again: change the instance ID or delete and recreate the root disk from the image (your data disk is separate, so it survives).
-   ```yaml Added to the cloud-config
-   packages:
-     - qemu-guest-agent
-     - nginx
-   write_files:
-     - path: /usr/share/nginx/html/index.html
-       content: |
-         <h1>Hello from the rocky1 VM</h1>
-   runcmd:
-     - [systemctl, enable, --now, qemu-guest-agent]
-     - [systemctl, enable, --now, nginx]
-   ```
-2. Check from inside and from a pod:
+1. **Add nginx to rocky1's cloud-config.** Edit `apps/vms/rocky1/vm.yaml` and add the lines from the annotated example to the existing `userData`. Apply, then restart so the VM gets a fresh cloud-init disk with the new user data:
    ```bash
-   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'systemctl is-active nginx; curl -s localhost | head -3; sudo firewall-cmd --state 2>/dev/null || echo no-firewalld'
+   kubectl apply -f apps/vms/rocky1/vm.yaml
+   virtctl -n vms restart rocky1
+   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=5m
+   ```
+   You should see `virtualmachine.kubevirt.io/rocky1 configured`, `VM rocky1 was scheduled to restart`, then `condition met`.
+
+2. **Make cloud-init run again.** The restart gave the guest the new user data, but cloud-init remembers it already set rocky1 up. Clear its memory and reboot:
+   ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo cloud-init clean --logs --reboot'
+   ```
+   The connection drops as the guest reboots; that's expected. Wait a minute or two, then check:
+   ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'cloud-init status --wait; systemctl is-active nginx; curl -s localhost | head -3; sudo firewall-cmd --state 2>/dev/null || echo no-firewalld'
+   ```
+   You should see `status: done`, `active`, `<h1>Hello from the rocky1 VM</h1>` and either `no-firewalld` or `not running`. If SSH refuses with a "host key has changed" warning, that's because `cloud-init clean` made the guest generate new host keys: the warning names a known-hosts file and line number, so delete that line and try again. If `status: error`, read `sudo cloud-init status --long` in the guest; a YAML indentation slip in the user data is the usual cause. If firewalld *is* running, add `- [firewall-cmd, --permanent, --add-service=http]` and `- [firewall-cmd, --reload]` to `runcmd` and repeat steps 1 and 2.
+
+3. **Reach it from a pod through the Service.**
+   ```bash
    kubectl -n vms run webtest --rm -it --restart=Never --image=busybox -- wget -qO- http://rocky1-web
    ```
-3. Write `apps/vms/rocky1/ingress.yaml`: an Ingress with class `traefik` for host `rocky1.lab.test` to `rocky1-web:80`. Apply it, add `rocky1.lab.test` to `/etc/hosts` on your desktop pointing at the lab-k3s host, and browse to it.
+   You should see the `<h1>` line. That's the Service from Day 2 finally having something to connect to.
+
+4. **Write the Ingress.** Create `apps/vms/rocky1/ingress.yaml`: an Ingress named `rocky1` in `vms`, `ingressClassName: traefik`, one rule for host `rocky1.lab.test`, path `/` with `pathType: Prefix`, backend Service `rocky1-web` port `80`. It's the same shape as your week 1 Ingress. Apply and test with an explicit `Host` header, which works before you touch any hosts file:
    ```bash
    kubectl apply -f apps/vms/rocky1/ingress.yaml
+   kubectl -n vms get ingress rocky1
    curl -s -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
    ```
-4. Add HTTPS: terminate TLS at Traefik with a self-signed certificate in a Secret (as in week 5) and add a `tls` section. Keep the key out of git for now.
-5. Break it on purpose: inside the guest, run `sudo systemctl stop nginx`. Find the symptom at each layer: Traefik's answer (502 or 504), the Service's endpoints (still there, because the pod is fine), and the guest. Note that readiness probes on VMs exist for exactly this (`readinessProbe` in the VMI spec); add an HTTP readiness probe on port 80 and repeat.
-6. Commit: `git add . && git commit -m "feat: nginx in rocky1 behind traefik ingress"`.
+   You should see the Ingress with `CLASS traefik` and `HOSTS rocky1.lab.test`, and curl prints the `<h1>` line. A `404 page not found` comes from Traefik itself and means no rule matched: check the host name spelling and the `ingressClassName`. Then add `<lab-k3s host IP>  rocky1.lab.test` to `/etc/hosts` on your desktop and browse to `http://rocky1.lab.test`.
+
+5. **Add HTTPS.** As in week 5, make a self-signed certificate, store it in a TLS Secret (not in git), and add a `tls` section to the Ingress:
+   ```bash
+   openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout /tmp/rocky1.key -out /tmp/rocky1.crt \
+     -subj "/CN=rocky1.lab.test" -addext "subjectAltName=DNS:rocky1.lab.test"
+   kubectl -n vms create secret tls rocky1-tls --cert=/tmp/rocky1.crt --key=/tmp/rocky1.key
+   rm /tmp/rocky1.key
+   ```
+   Add to the Ingress `spec`:
+   ```yaml
+     tls:
+       - hosts: [rocky1.lab.test]
+         secretName: rocky1-tls
+   ```
+   Apply and test: `curl -sk https://rocky1.lab.test/` (from the desktop with the hosts entry). `-k` accepts the self-signed certificate. You should see the `<h1>` line.
+
+6. **Break it on purpose: stop nginx in the guest.**
+   ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo systemctl stop nginx'
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
+   kubectl -n vms get endpointslices -l kubernetes.io/service-name=rocky1-web
+   ```
+   You should see `502` and the endpoint **still listed**. Read the layers: Traefik reached the Service, the Service still had the pod (the pod is Ready because the VM is running), and the guest refused the connection. Now add the readiness probe to `spec.template.spec` in `vm.yaml` (see the reference below), apply, and restart rocky1 (probe changes need a new launcher pod). Start nginx if the restart didn't (`sudo systemctl start nginx`), then stop it again and repeat the three commands. Within about 30 seconds you should see `503`, the endpoint gone (`<unset>`), and `kubectl -n vms get vmi rocky1` showing `READY False`. Start nginx again and watch everything recover. What it teaches: a VM is a pod with a whole operating system inside, so "the pod is fine" tells you very little unless you add a probe.
+
+7. **Commit.** The TLS Secret stays out of git; only the Ingress and the VM change go in.
+   ```bash
+   git add apps/vms/rocky1 && git commit -m "feat: nginx in rocky1 behind traefik ingress"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml apps/vms/rocky1/ingress.yaml
@@ -195,6 +523,9 @@ metadata:
   namespace: vms
 spec:
   ingressClassName: traefik
+  tls:
+    - hosts: [rocky1.lab.test]
+      secretName: rocky1-tls
   rules:
     - host: rocky1.lab.test
       http:
@@ -207,107 +538,319 @@ spec:
                 port:
                   number: 80
 ```
-```yaml Readiness probe in the VM template spec
+```yaml Readiness probe in the VM template spec (same level as domain:)
       readinessProbe:
         httpGet:
           port: 80
         initialDelaySeconds: 60
         periodSeconds: 10
+        failureThreshold: 3
 ```
 :::
 
 ### Check yourself
-- Why install nginx with cloud-init rather than by hand?
-- With nginx stopped, why did the Service keep its endpoint until you added a readiness probe?
-- What extra firewall layer can a VM have that a pod doesn't?
+
+:::details Why install nginx with cloud-init rather than by hand?
+So the VM's manifest in git describes the whole server. A VM rebuilt from the image and the manifest comes back with nginx and the page; one set up by hand comes back without them.
+:::
+
+:::details You changed the user data and rebooted, but nginx wasn't installed. Why?
+Cloud-init runs `packages`, `write_files` and `runcmd` only on an instance's first boot. You need a fresh instance or `cloud-init clean` before the next boot. Also, the VM must be restarted (not just the guest rebooted) to get the new user data at all.
+:::
+
+:::details With nginx stopped, why did the Service keep its endpoint until you added a readiness probe?
+Endpoints follow pod readiness. Without a probe the launcher pod is Ready whenever the VM is running, regardless of what runs inside it. The probe made readiness depend on port 80 answering.
+:::
+
+:::details What extra firewall layer can a VM have that a pod doesn't?
+The guest's own firewall (firewalld on Rocky). Traffic can pass the Service and masquerade and still be dropped inside the guest.
+:::
 
 Docs: ing kvsvc kvprobes
 
 ## Day 4: Optional: a second network with Multus and a bridge
 Goal: Attach rocky1 to the libvirt network on the host as a second interface, using Multus and the bridge CNI plugin, so lab machines can reach it directly.
 
+:::note
+**Outside reading needed today (only if you do this optional day):** the K3s documentation page **"Multus and IPAM plugins"** (Docs link `k3smultus` at the bottom of this day). Read the section that installs Multus with a K3s `HelmChart`, and copy its manifest. Why you must read it: Multus has to be told where K3s keeps its CNI configuration and plugin binaries, those paths are K3s-specific and have changed between K3s releases, and I can't promise the values I'd give here match your K3s version. Read it before step 1. About 10 minutes.
+
+This day is optional. If you're short of time, skip to Day 5; nothing later depends on it, and the gate doesn't use it.
+:::
+
 ### Learn (25 min)
-- Multus is a CNI "meta-plugin": the cluster's normal CNI (Flannel on K3s) still gives every pod its first interface, and Multus adds more interfaces described by `NetworkAttachmentDefinition` objects (NADs).
-- K3s keeps CNI files in its own paths. The K3s docs give a HelmChart for Multus with those paths set; use the version they show, or a newer one, and keep the two charts at the same version.
-- The `bridge` CNI plugin, which K3s ships, connects an interface to a Linux bridge on the node. Connecting to `virbr0`, the libvirt network bridge on your host, puts the VM on 192.168.122.0/24 beside lab-kubeadm's VMs. With no IPAM in the NAD, the guest asks libvirt's DHCP server for an address itself.
-- On the VM side, the interface uses `bridge` binding and the network refers to the NAD with `multus.networkName`. This is optional: skip to Day 5 if you're short of time, and don't build the gate on it.
-- **How to learn this:**
-  - **Anchor:** Multus gives a second NIC through a NetworkAttachmentDefinition.
-  - **Inspect or break:** `kubectl get net-attach-def` and launcher pod events.
-  - **Recall:** Say what the NAD contains.
-  - **Log and link:** Log CNI errors in `notes/mistakes.md`. Day 5 locks down.
-- **Tutorial (optional):** [Interfaces and Networks - KubeVirt user guide](https://kubevirt.io/user-guide/network/interfaces_and_networks/). Go to: multus. Why: shows how a Multus network and a bridge interface are declared on a VM. About 10 min.
+
+#### The problem: one pod, one network card
+Every pod gets exactly one network interface, on the pod network. For containers that's almost always enough. VMs are different: real servers often have two network cards, for example one on the application network and one on a management or storage LAN. A VM imported from an old data centre may expect a fixed address on a specific LAN. For that, the VM needs a second network card plugged into something other than the pod network.
+
+#### The extension lead
+Kubernetes asks one **CNI plugin** (on K3s, Flannel) to wire up each new pod. CNI (Container Network Interface) is just the rule for how Kubernetes says "this pod needs networking, please plug it in".
+
+**Multus** is an extension lead plugged into that socket. Kubernetes still calls one plugin, now Multus, and Multus calls Flannel for the first interface exactly as before. Then it looks at the pod's annotations and, for each extra network asked for, calls another CNI plugin to add another interface. Where the analogy breaks down: an extension lead doesn't change the first socket, and Multus mostly doesn't either, but because Multus now sits in front of Flannel, a broken Multus can break networking for *every new pod*, not only VMs. Treat it with care.
+
+```text What Multus adds
+                    kubelet: "network for this new pod, please"
+                               │
+                            Multus
+               ┌───────────────┴────────────────┐
+         Flannel (always)                 bridge plugin (only if asked)
+               │                                 │
+     eth0 on pod network 10.42.x.x       net1 on virbr0 → 192.168.122.0/24
+```
+
+#### What describes the extra network: the NAD
+The extra networks are Kubernetes objects called **NetworkAttachmentDefinitions** (NADs, API group `k8s.cni.cncf.io/v1`). A NAD is mostly a block of CNI JSON: which plugin to call and its settings.
+
+```yaml NAD, annotated
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: libvirt-br          # VMs refer to this name
+  namespace: vms            # usable by VMs in this namespace
+spec:
+  config: |                 # plain CNI configuration, as a JSON string
+    {
+      "cniVersion": "0.3.1",
+      "name": "libvirt-br",
+      "type": "bridge",      # the CNI "bridge" plugin, which K3s ships with
+      "bridge": "virbr0",    # an EXISTING Linux bridge on the node: libvirt's default network
+      "ipam": {}             # no address management: the plugin hands out no IP
+    }
+```
+
+The `bridge` plugin connects the pod's extra interface to a Linux bridge on the node, like plugging a cable into a switch. `virbr0` is the switch libvirt created for its `default` network, the one your lab-kubeadm VMs use (`192.168.122.0/24`, see the baseline page). So rocky1's second card ends up on the same "switch" as `cp1`, `worker1` and the rest.
+
+Why `"ipam": {}`? IPAM (IP Address Management) is the part of CNI that picks an address. Here you want the opposite: you want the *guest* to ask for an address with DHCP, and libvirt already runs a DHCP server (dnsmasq) on `virbr0`. Empty IPAM means "just plug the cable in".
+
+#### On the VM side
+The VM needs a second interface and a second network, linked by name:
+```yaml VM spec additions, annotated
+        interfaces:
+          - name: default
+            masquerade: {}        # unchanged: pod network
+          - name: lan
+            bridge: {}            # bridge binding: the guest's NIC sits directly on virbr0 (no NAT)
+      networks:
+        - name: default
+          pod: {}
+        - name: lan
+          multus:
+            networkName: libvirt-br   # the NAD's name (same namespace)
+```
+Bridge binding is fine here. The live-migration limit from Day 1 is about bridge binding on the *pod* network. On a secondary network the guest's MAC address and L2 segment travel with it, so KubeVirt allows migration as long as the target node has the same bridge. On single-node lab-k3s that's moot anyway.
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| CNI | The standard way Kubernetes asks a plugin to wire up a pod's networking |
+| Multus | A CNI plugin that calls other plugins, so a pod can have several interfaces |
+| NetworkAttachmentDefinition (NAD) | An object holding the CNI config for one extra network |
+| `bridge` plugin | A CNI plugin that connects an interface to a Linux bridge on the node |
+| IPAM | The part of CNI that assigns IP addresses; empty here so the guest uses DHCP |
+| `virbr0` | libvirt's bridge for the `default` network, `192.168.122.0/24` |
 
 ### Do
-1. Deploy Multus with the HelmChart from the K3s docs (host-local variant, which needs no extra IPAM daemon), saved as `clusters/lab-k3s/multus/multus.yaml`:
+1. **Install Multus from the K3s docs.** Save the `HelmChart` manifest you copied from the K3s page (the variant that needs no extra IPAM daemon) as `clusters/lab-k3s/multus/multus.yaml`. Its shape is roughly this; use the paths and settings from the page, not from here:
+   ```yaml Shape only: copy the real values from the K3s docs
+   apiVersion: helm.cattle.io/v1
+   kind: HelmChart
+   metadata:
+     name: multus
+     namespace: kube-system
+   spec:
+     repo: https://rke2-charts.rancher.io
+     chart: rke2-multus
+     targetNamespace: kube-system
+     valuesContent: |-
+       # cni_conf paths for K3s go here, exactly as the K3s page shows
+   ```
+   Apply and check:
    ```bash
    kubectl apply -f clusters/lab-k3s/multus/multus.yaml
    kubectl -n kube-system get pods | grep -i multus
    kubectl get crd network-attachment-definitions.k8s.cni.cncf.io
    ```
-2. Check the bridge exists and note its name and subnet: `ip -4 a show virbr0` and `sudo virsh net-dumpxml default | grep -E 'bridge|range'`.
-3. Write the NAD in `vms`:
-   ```yaml apps/vms/rocky1/nad-libvirt.yaml
-   apiVersion: k8s.cni.cncf.io/v1
-   kind: NetworkAttachmentDefinition
-   metadata:
-     name: libvirt-br
-     namespace: vms
-   spec:
-     config: |
-       {
-         "cniVersion": "0.3.1",
-         "name": "libvirt-br",
-         "type": "bridge",
-         "bridge": "virbr0",
-         "ipam": {}
-       }
+   You should see a `helm-install-multus-...` job `Completed`, a `multus-...` pod `Running`, and the CRD listed. Then prove normal pods still work: `kubectl -n default run ping --rm -it --restart=Never --image=busybox -- nslookup kubernetes.default.svc.cluster.local` should start a pod within seconds and print `Address: 10.43.0.1`. If new pods are stuck in `ContainerCreating` with CNI errors in `kubectl describe pod`, Multus is misconfigured: delete the HelmChart, then look in K3s's CNI config folder (the K3s page names it) for a leftover `00-multus.conf` and remove it, because a stale file there keeps breaking new pods.
+
+2. **Check the bridge on the host.**
+   ```bash
+   ip -4 a show virbr0
+   sudo virsh net-dumpxml default | grep -E 'bridge|range'
    ```
-4. Add a second interface `lan` with `bridge: {}` and a network `lan` with `multus: {networkName: libvirt-br}` to rocky1, restart it, and check the guest got a 192.168.122.x address on its second NIC (`ip -4 a`; run `sudo nmcli device connect eth1` if NetworkManager didn't bring it up). Then from the host and from a lab-kubeadm VM, if it's running, `ping` that address.
-5. Break it on purpose: point the NAD at a bridge name that doesn't exist (`virbr9`), restart the VM, and read the launcher pod's events for the CNI error. Put it back. If the second NIC gets no DHCP address at all on your host, write down what you tried; firewall and libvirt rules on your host decide this, and it's fine to remove the second interface and move on.
-6. Commit what worked: `git add . && git commit -m "feat: optional multus bridge to libvirt network"`.
+   You should see `inet 192.168.122.1/24` on `virbr0`, a `<bridge name='virbr0' .../>` line and a DHCP `<range start='192.168.122.2' end='192.168.122.254'/>` (your range may be narrower). If `virbr0` doesn't exist, the libvirt `default` network isn't started: `sudo virsh net-start default`.
 
-**Break/fix.** Step 5 above: a NAD pointing at a missing bridge.
+3. **Write the NAD** as `apps/vms/rocky1/nad-libvirt.yaml`, from the annotated version above, and apply it:
+   ```bash
+   kubectl apply -f apps/vms/rocky1/nad-libvirt.yaml
+   kubectl -n vms get network-attachment-definitions
+   ```
+   You should see `libvirt-br` listed.
 
-:::details Break/fix answer (try it first)
-The launcher pod fails to start with a CNI error naming the missing bridge. Restore the bridge name.
-:::
+4. **Give rocky1 a second network card.** Add the `lan` interface and network to `vm.yaml` as in the annotated example, apply, and restart:
+   ```bash
+   kubectl apply -f apps/vms/rocky1/vm.yaml && virtctl -n vms restart rocky1
+   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=5m
+   kubectl -n vms get vmi rocky1 -o jsonpath='{range .status.interfaces[*]}{.name}{" "}{.ipAddress}{" "}{.interfaceName}{"\n"}{end}'
+   ```
+   You should see two lines, roughly `default 10.42.0.41 eth0` and `lan 192.168.122.143 eth1`. The `lan` address only appears once the guest agent reports it; if it's empty, look inside:
+   ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'ip -4 a; nmcli device status'
+   ```
+   If `eth1` is there but `disconnected`, bring it up with `sudo nmcli device connect eth1` (in the same ssh command) and check again. Then from the host, and from a lab-kubeadm VM if one is running: `ping -c 3 192.168.122.143` (your address). You should see replies. You've reached a Kubernetes VM directly from the libvirt LAN, with no Service and no NAT.
+
+   Also look at what Multus recorded on the launcher pod:
+   ```bash
+   kubectl -n vms get pod -l vm.kubevirt.io/name=rocky1 -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' | jq
+   ```
+   You should see two entries: the default `flannel` network (marked `"default": true`) and `vms/libvirt-br`.
+
+5. **Break it on purpose: a bridge that doesn't exist.** Change `"bridge": "virbr0"` to `"virbr9"` in the NAD, apply, restart rocky1, and read the events:
+   ```bash
+   kubectl apply -f apps/vms/rocky1/nad-libvirt.yaml && virtctl -n vms restart rocky1
+   kubectl -n vms get pods -l vm.kubevirt.io/name=rocky1
+   kubectl -n vms describe pod -l vm.kubevirt.io/name=rocky1 | grep -A3 FailedCreatePodSandBox
+   ```
+   You should see the launcher pod stuck in `ContainerCreating` and an event roughly like `Failed to create pod sandbox: ... error adding container to network "libvirt-br": ... could not lookup "virbr9": Link not found` (the exact wording depends on the plugin version). What it teaches: a broken secondary network stops the **whole pod** from starting, so the VM doesn't boot at all. Put `virbr0` back, apply and restart. If the second NIC never got a DHCP address on your host in step 4, write down what you tried. Host firewall and libvirt rules decide this, and it's fine to remove the second interface and move on.
+
+6. **Commit what worked.**
+   ```bash
+   git add clusters/lab-k3s/multus apps/vms/rocky1 && git commit -m "feat: optional multus bridge to libvirt network"
+   ```
 
 ### Check yourself
-- What does Multus add, and what does it leave to the cluster's main CNI?
-- Why can the guest get a 192.168.122.x address with no IPAM in the NAD?
-- Which binding does the secondary interface use, and what does that mean for live migration?
+
+:::details What does Multus add, and what does it leave to the cluster's main CNI?
+Multus adds extra interfaces described by NetworkAttachmentDefinitions. The first interface, on the pod network, is still created by the main CNI (Flannel on K3s), which Multus calls first.
+:::
+
+:::details Why can the guest get a 192.168.122.x address with no IPAM in the NAD?
+The bridge plugin only connects the interface to `virbr0`. The guest then asks for an address with DHCP like any machine on that LAN, and libvirt's dnsmasq on `virbr0` answers.
+:::
+
+:::details Which binding does the secondary interface use, and what does that mean for live migration?
+`bridge`. On a secondary (Multus) network KubeVirt still allows live migration, provided the target node has the same network. The restriction you met on Day 1 applies to bridge binding on the pod network.
+:::
+
+:::details Why is a broken Multus install more dangerous than a broken VM?
+Multus sits in front of the main CNI, so if it's misconfigured every new pod in the cluster can fail to get networking, not just VMs.
+:::
 
 Docs: multus k3smultus kvnet
 
 ## Day 5: NetworkPolicy on a VM
 Goal: Lock rocky1 down with NetworkPolicy: default deny, then allow SSH from an admin pod, HTTP from Traefik, and DNS out.
 
+:::note
+**Outside reading needed today: none.** Everything you need is on this page, including a recap of NetworkPolicy from the earlier weeks.
+:::
+
 ### Learn (20 min)
-- KubeVirt's docs say VMIs and pods are treated the same by NetworkPolicy, because the VM's labels are on its launcher pod. K3s enforces NetworkPolicy with its embedded controller.
-- NetworkPolicy applies to the pod network interface only. Traffic on a Multus bridge interface bypasses it, so a secondary network needs its own controls.
-- Allowing Traefik means allowing traffic from its pods in `kube-system`: combine a `namespaceSelector` and a `podSelector` in the same `from` entry.
-- **How to learn this:**
-  - **Anchor:** NetworkPolicy applies to the launcher pod, so default-deny blocks the VM too.
-  - **Inspect or break:** `kubectl describe netpol` and connection tests from an admin pod.
-  - **Recall:** List the three allows the VM needs.
-  - **Log and link:** Log lockouts in `notes/mistakes.md`. Day 6 rebuilds.
-- **Tutorial (optional):** [NetworkPolicy - KubeVirt user guide](https://kubevirt.io/user-guide/network/networkpolicy/). Go to: Create NetworkPolicy to Deny All Traffic. Why: gives the project's own default-deny and allow examples for VM pods. About 10 min.
+
+#### The problem: on the pod network, everyone can knock
+Right now any pod in the cluster can reach rocky1 on any port, and rocky1 can reach anything, including the internet. A real server would sit behind a firewall that allows only what it needs: SSH from admins, HTTP from the web front end, DNS out. In Kubernetes that firewall is **NetworkPolicy**, and because a VM's traffic goes through its launcher pod, the same policies you wrote for pods work for VMs without any changes. KubeVirt's own docs say VMs and pods are treated the same.
+
+#### The guest list
+Think of a NetworkPolicy as a guest list on a door.
+- With no policy selecting a pod, there is no list: everyone gets in and out.
+- As soon as **any** policy selects a pod for a direction (Ingress = in, Egress = out), that direction switches to "only people on a list". The lists of every policy that selects the pod are **added together**: policies can only allow, never deny.
+- So the usual pattern is a **default-deny** policy that selects every pod and allows nothing, and then small policies that each add one allowed path.
+
+Where the analogy breaks down: the bouncer only stands at one door, the pod-network interface. Traffic on a second interface added by Multus (Day 4) never passes that door, so NetworkPolicy doesn't see it. A secondary network needs its own controls (the guest's firewall, or the host's).
+
+On lab-k3s, policies are enforced by the NetworkPolicy controller embedded in K3s, so no extra install is needed.
+
+#### Who exactly is "Traefik"?
+The trickiest rule is "allow HTTP from Traefik". The request reaches rocky1 from the Traefik pod, which lives in `kube-system`. A `from` entry can contain a `namespaceSelector` and a `podSelector`:
+
+```yaml The difference one dash makes
+from:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+    podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+    # ONE entry with both: pods labelled traefik AND in kube-system
+
+from:
+  - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+  - podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+    # TWO entries: anything in kube-system, OR traefik-labelled pods in THIS namespace (vms)
+```
+A `podSelector` on its own always means "pods in the policy's own namespace". Leaving out the `namespaceSelector` therefore looks for Traefik in `vms`, finds nothing, and blocks the Ingress. That is today's break-it. `kubernetes.io/metadata.name` is a label Kubernetes puts on every namespace automatically, holding its name.
+
+#### Don't forget DNS
+Default-deny on egress blocks DNS lookups too, and almost everything starts with a DNS lookup. So the second policy you always write is "allow egress to CoreDNS on port 53, UDP and TCP". On K3s, CoreDNS pods are in `kube-system` with the label `k8s-app: kube-dns`.
+
+#### One policy, annotated
+```yaml rocky1-ssh, annotated
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rocky1-ssh
+  namespace: vms
+spec:
+  podSelector:
+    matchLabels:
+      app: rocky1            # which pods this protects: rocky1's launcher pod
+  policyTypes: [Ingress]     # this policy is about traffic coming IN
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              role: admin    # only pods labelled role=admin in namespace vms
+      ports:
+        - {protocol: TCP, port: 22}   # the port on the pod, which masquerade forwards to the guest
+```
+
+#### Words you just met
+
+| Word | Plain meaning |
+|---|---|
+| NetworkPolicy | A list of allowed traffic for the pods it selects |
+| Default deny | A policy selecting all pods and allowing nothing, so only explicit allows work |
+| `policyTypes` | Which directions this policy restricts: Ingress, Egress or both |
+| `namespaceSelector` | Choose source or destination pods by their namespace's labels |
+| `kubernetes.io/metadata.name` | Automatic label on every namespace holding its name |
 
 ### Do
-1. Write `apps/vms/netpol/` with four policies for namespace `vms`: `default-deny` (ingress and egress for all pods), `allow-dns` (egress to kube-dns on 53 UDP and TCP), `rocky1-ssh` (ingress on 22 to `app: rocky1` only from pods labelled `role: admin` in `vms`), and `rocky1-web` (ingress on 80 to `app: rocky1` from the Traefik pods in `kube-system`).
-2. Apply them and test each path:
+1. **Write four policies** in `apps/vms/netpol/policies.yaml`, all in namespace `vms`:
+   - `default-deny`: `podSelector: {}`, `policyTypes: [Ingress, Egress]`, no rules.
+   - `allow-dns`: all pods may send to CoreDNS (`k8s-app: kube-dns` in `kube-system`) on 53 UDP and TCP.
+   - `rocky1-ssh`: the annotated example above.
+   - `rocky1-web`: ingress to `app: rocky1` on TCP 80 from pods labelled `app.kubernetes.io/name: traefik` in `kube-system` (one `from` entry with both selectors).
+
+   Before applying, check the Traefik label is right on your cluster:
+   ```bash
+   kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik
+   ```
+   You should see one `traefik-...` pod. If none, run `kubectl -n kube-system get pods --show-labels | grep traefik` and use the label you see.
+
+2. **Apply and test each path.**
    ```bash
    kubectl apply -f apps/vms/netpol/
+   kubectl -n vms get netpol
    kubectl -n vms run admin --rm -it --restart=Never --labels=role=admin --image=busybox -- nc -zv -w 3 rocky1-ssh 22
    kubectl -n vms run other --rm -it --restart=Never --image=busybox -- nc -zv -w 3 rocky1-ssh 22
    curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
    ```
-   Expected: admin connects, other times out, the Ingress answers 200.
-3. Test the VM's outbound traffic: from inside the guest, `curl -sI https://dl.rockylinux.org` now fails (egress denied), while `getent hosts kubernetes.default.svc.cluster.local` works. Add an egress rule if you want the VM to reach the internet for updates, and decide whether it belongs in git.
-4. Note that `virtctl ssh` and `virtctl console` still work: they go through the API server and the node, not the pod network's ingress path. Write down why that matters for a locked-down VM.
-5. Break it on purpose: remove the `namespaceSelector` from the Traefik rule so it only has `podSelector: app.kubernetes.io/name=traefik`. The Ingress times out, because that selector now looks for Traefik pods in `vms`. Put it back.
-6. Commit: `git add . && git commit -m "feat: networkpolicy for vms namespace"`.
+   You should see four policies listed, then `rocky1-ssh (10.43.88.12:22) open` from `admin`, `nc: rocky1-ssh (10.43.88.12:22): Connection timed out` from `other`, and `200` from curl. Read it: `admin` matched the guest list; `other` resolved the name fine (DNS is allowed) but its packets were silently dropped, which looks like a **timeout**, not a refusal. A `bad address 'rocky1-ssh'` error from either pod means DNS is blocked: check `allow-dns`. Also check `kubectl -n vms get vmi rocky1` still shows `READY True`. If the readiness probe from Day 3 started failing, your NetworkPolicy controller is blocking the kubelet's probe from the node, and you'd need a rule allowing the node's IP; K3s's controller normally lets node traffic through.
+
+3. **Test the VM's outbound traffic.**
+   ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'getent hosts kubernetes.default.svc.cluster.local; curl -sI -m 5 https://dl.rockylinux.org | head -1 || echo blocked'
+   ```
+   You should see the API server's address, then `blocked` (curl gives up after 5 seconds). DNS is on the list; the internet isn't. If you want rocky1 to reach the internet for `dnf update`, you'd add an egress policy for `app: rocky1` to `0.0.0.0/0` on port 443 (and 80). Decide whether that belongs in git and write your decision in `notes/week-25.md`.
+
+4. **Notice that `virtctl ssh` still worked** in step 3, even though no pod has `role: admin` here. `virtctl ssh` and `virtctl console` don't enter through the pod network's front door: they go from your kubectl through the API server and KubeVirt's per-node agent into the VM. Write down why that matters: NetworkPolicy protects the VM from other *workloads*, but anyone with RBAC permission to use `virtctl` on `vms` can still get in, so RBAC is part of the VM's security too. (If `virtctl ssh` is blocked on your release, note that instead.)
+
+5. **Break it on purpose: drop the namespaceSelector.** In `rocky1-web`, delete the `namespaceSelector` lines so only `podSelector: app.kubernetes.io/name=traefik` remains, apply, and test:
+   ```bash
+   kubectl apply -f apps/vms/netpol/
+   curl -s -o /dev/null -m 10 -w '%{http_code}\n' -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
+   ```
+   You should see `504` (Traefik gave up waiting) or `000` (curl gave up first). What it teaches: a lone `podSelector` means "in *this* namespace", so the rule now admits Traefik pods in `vms`, of which there are none. Put the `namespaceSelector` back, apply, and you get `200` again.
+
+6. **Commit.**
+   ```bash
+   git add apps/vms/netpol notes && git commit -m "feat: networkpolicy for vms namespace"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml apps/vms/netpol/policies.yaml
@@ -382,45 +925,138 @@ spec:
 :::
 
 ### Check yourself
-- Why does a NetworkPolicy `podSelector` match a VM?
-- Which traffic does NetworkPolicy not see, and why?
-- Why did removing the `namespaceSelector` break the Ingress?
+
+:::details Why does a NetworkPolicy `podSelector` match a VM?
+The VM's template labels are copied onto its launcher pod, and all its pod-network traffic passes through that pod. The policy selects the pod, so it filters the VM.
+:::
+
+:::details Which traffic does NetworkPolicy not see, and why?
+Traffic on secondary interfaces added by Multus, such as the `virbr0` bridge from Day 4. NetworkPolicy is enforced on the pod-network interface only. Also `virtctl ssh`/`console`, which reach the VM through the API server rather than through the pod network.
+:::
+
+:::details Why did removing the `namespaceSelector` break the Ingress?
+A `podSelector` without a `namespaceSelector` selects pods in the policy's own namespace (`vms`). Traefik runs in `kube-system`, so it no longer matched and its traffic was dropped.
+:::
+
+:::details Why did the blocked pod see a timeout rather than "connection refused"?
+NetworkPolicy drops the packets silently. A refusal would need something to answer; a drop leaves the client waiting until it gives up.
+:::
 
 Docs: kvnp np npdecl
 
 ## Day 6 (weekend): Networking from git, and a gate rehearsal
 Goal: Rebuild rocky1 with its Services, Ingress and policies from git, and rehearse the "reachable by name from a normal pod" part of the gate. Allow about 3 hours.
 
+:::note
+**Outside reading needed today: none.** This is a rehearsal of things you've done this week. Each step reminds you of the idea it uses, and worked answers are in the hidden boxes.
+:::
+
 ### Learn (10 min)
-- Gate: "A VM with an imported root disk and a data disk, reachable by name through a Service from a normal pod, defined entirely in git manifests, and recoverable after you delete and recreate it." You now have every piece; this weekend checks they fit together.
-- A rebuild test only counts if you start from the repo, not from what's already in the cluster.
-- **How to learn this:**
-  - **Anchor:** Services, Ingress and policies belong in git next to the VM.
-  - **Inspect or break:** Rebuild and run name-based reachability tests.
-  - **Recall:** List every object in the networking set.
-  - **Log and link:** Log gaps in `notes/mistakes.md`. Week 26 covers migration.
+
+#### What the gate asks, and what this weekend checks
+The phase 6 gate, which you'll pass next weekend, says: *"A VM with an imported root disk and a data disk, reachable by name through a Service from a normal pod, defined entirely in git manifests, and recoverable after you delete and recreate it."* After this week you have every piece. Today checks they fit together, from the repo alone.
+
+#### Why a rebuild only counts from the repo
+If you rebuild by re-running commands from your shell history, you're testing your memory, not the repo. The honest test is: delete the objects, run **one** command that reads only the repo, and see what comes back. Anything missing was never in git.
+
+#### Kustomize as the "one command"
+You've used Kustomize since week 2. A `kustomization.yaml` is a list of files that belong together, and `kubectl apply -k <folder>` applies the whole list. One rule bites people today: **when a kustomization lists a folder, that folder must have its own `kustomization.yaml`.** So a tree looks like this:
+
+```text The tree you're building
+apps/vms/
+  kustomization.yaml          resources: [rocky1, netpol]
+  rocky1/
+    kustomization.yaml        resources: [root-dv.yaml, data-dv.yaml, vm.yaml, svc.yaml, ingress.yaml]
+    root-dv.yaml  data-dv.yaml  vm.yaml  svc.yaml  ingress.yaml  (nad-libvirt.yaml if you kept Day 4)
+  netpol/
+    kustomization.yaml        resources: [policies.yaml]
+    policies.yaml
+```
+
+#### Delete carefully: the data lives in the DataVolumes
+`kubectl delete -k apps/vms` deletes **everything** the kustomization lists, including the standalone root and data DataVolumes you set up in week 24 precisely so they'd survive. For a rebuild test, delete the other objects by name and keep the disks. (Deleting disks too is a different test: "can I rebuild from nothing?", which re-imports the image and loses `/data`.)
+
+#### What still isn't in git
+The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it contains a private key. A rebuild needs it re-created by hand. Write it in the procedure as a manual step; week 29 shows how to keep secrets in git safely.
 
 ### Do
-1. Make `apps/vms/rocky1/kustomization.yaml` list the DataVolumes, VM, Services and Ingress, and `apps/vms/kustomization.yaml` include `rocky1/` and `netpol/` (and the NAD if you kept it).
-2. Delete the VM, Services, Ingress and policies (`kubectl delete -k apps/vms` keeps nothing, so first check the DataVolumes are standalone and decide whether to keep them by deleting the other objects by name).
-3. Apply `kubectl apply -k apps/vms`, wait for the VM, and from a normal pod with `role: admin` check `rocky1-ssh` and `rocky1-web` by name, and the Ingress from your desktop. Check `/data` kept its files.
-4. Write the rebuild steps and timings in `notes/week-25.md` and a draft gate procedure in `notes/phase-06.md`.
-5. Commit, push, open a pull request and merge:
+1. **Write the kustomizations** as in the tree above (add `nad-libvirt.yaml` to `rocky1/` if you kept Day 4). Check they render before applying anything:
+   ```bash
+   kubectl kustomize apps/vms | grep -E '^kind:' | sort | uniq -c
+   ```
+   You should see a count per kind, roughly `2 DataVolume`, `1 Ingress`, `4 NetworkPolicy`, `2 Service`, `1 VirtualMachine`. An error like `accumulating resources ... must build at directory: not a valid directory: ... missing kustomization file` means a listed folder has no `kustomization.yaml`.
+
+2. **Check the cluster matches git before you delete anything.**
+   ```bash
+   kubectl diff -k apps/vms
+   ```
+   No output means the cluster matches the repo. Output shows the differences in `diff` format (lines with `-` are live, `+` are from git). If you see something only in the cluster, fix the repo first, or the rebuild will lose it.
+
+3. **Delete everything except the disks.** Start a timer when you press Enter on the apply in step 4.
+   ```bash
+   kubectl -n vms delete vm rocky1
+   kubectl -n vms delete svc rocky1-ssh rocky1-web
+   kubectl -n vms delete ingress rocky1
+   kubectl delete -f apps/vms/netpol/policies.yaml
+   kubectl -n vms get vm,vmi,svc,ingress,netpol,dv
+   ```
+   You should see only the two DataVolumes left (`rocky1-root` and `rocky1-data`, both `Succeeded`). If the data DataVolume disappeared with the VM, it was still a template inside `vm.yaml`: go back to week 24 Day 6.
+
+4. **Rebuild from the repo and time it.**
+   ```bash
+   kubectl apply -k apps/vms
+   time kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m
+   ```
+   Re-create the manual Secret (`kubectl -n vms create secret tls rocky1-tls ...` as on Day 3) if you still have the certificate files; otherwise make a new one. You should see every object `created` (the DataVolumes say `unchanged`, because a finished DataVolume isn't imported again) and the wait end with `condition met` after a minute or two.
+
+5. **Test the gate's networking part by name from a normal pod.** The NetworkPolicies are back, so use an admin-labelled pod:
+   ```bash
+   kubectl -n vms run admin --rm -it --restart=Never --labels=role=admin --image=busybox -- sh -c 'nc -zv -w 3 rocky1-ssh 22'
+   kubectl -n kube-system run webcheck --rm -it --restart=Never --image=busybox -- wget -qO- -T 5 http://rocky1-web.vms
+   curl -s -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'ls -l /data; systemctl is-active nginx'
+   ```
+   Expected: `open` for SSH; the second command **times out**, because it runs in `kube-system` but isn't Traefik, so the `rocky1-web` policy rejects it. Good: the policies came back too. The curl through Traefik prints the `<h1>` page, and `/data` still holds your files from week 24. If `nginx` isn't active, check that the cloud-init change from Day 3 is in the `vm.yaml` in git.
+
+6. **Break/fix: remove a Service and see how it presents.**
+   ```bash
+   kubectl -n vms delete svc rocky1-web
+   kubectl -n vms run admin --rm -it --restart=Never --labels=role=admin --image=busybox -- nslookup rocky1-web
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
+   kubectl apply -k apps/vms
+   ```
+   Predict the answers before you open the box below.
+
+:::details Break/fix answer (try it first)
+`nslookup` fails with `NXDOMAIN` (`can't find rocky1-web...`): a Service's DNS name exists only while the Service exists. Traefik answers with an error rather than the page, usually `404` (it drops a route whose Service is missing) or `503`, depending on the Traefik version. Meanwhile the VM is perfectly healthy: `virtctl ssh` still works. A missing Service is a **naming** failure, not a VM failure. `kubectl apply -k apps/vms` brings it back, because it's in git.
+:::
+
+7. **Write it down.** In `notes/week-25.md`: the rebuild steps, how long step 4 took, and the manual Secret. In `notes/phase-06.md`: a first draft of your gate procedure (delete, apply, test by name, check `/data`).
+
+8. **Commit, push, open a pull request and merge.**
    ```bash
    git add . && git commit -m "notes: week 25 vm networking" && git push -u origin phase-06/week-25-vm-networking
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
-
-**Break/fix.** Rebuild and test reachability by name; then remove the Service and see how the failure presents.
-
-:::details Break/fix answer (try it first)
-Name lookups return NXDOMAIN and the Ingress returns 503 when there are no endpoints. A missing Service is a naming failure, not a VM failure.
-:::
+   You should see the PR URL printed, then a merge message, and `main` fast-forwarded with this week's files.
 
 ### Check yourself
-- From a fresh apply, how long until rocky1 answers on its Service name?
-- Which object would you delete to make rocky1 unreachable from pods but still reachable with `virtctl ssh`?
-- Is there anything in the running cluster that isn't in `apps/vms`?
+
+:::details From a fresh apply, how long until rocky1 answers on its Service name?
+Your own number from step 4. Typically one to three minutes on lab-k3s: the launcher pod starts, the guest boots, the probe's 60-second initial delay passes, and only then does the endpoint appear.
+:::
+
+:::details Which object would you delete to make rocky1 unreachable from pods but still reachable with `virtctl ssh`?
+The Service (`rocky1-ssh`), or tighten the NetworkPolicy. `virtctl ssh` goes through the API server, not through the Service or the pod network's ingress path.
+:::
+
+:::details Is there anything in the running cluster that isn't in `apps/vms`?
+The TLS Secret `rocky1-tls`, created by hand on purpose. `kubectl diff -k apps/vms` won't show it because diff only compares what's in the repo. If you kept Multus, its HelmChart is in `clusters/lab-k3s/multus/`, not `apps/vms`.
+:::
+
+:::details Why do you delete objects by name instead of running `kubectl delete -k apps/vms`?
+The kustomization includes the standalone DataVolumes, so `delete -k` would delete the disks and their data. The test is "recover the VM", not "lose the data".
+:::
 
 Docs: kvsvc kvnp kust

@@ -14,44 +14,44 @@ Get comfortable with the basic objects and the tools around them, and put your w
 ## Concepts: What you need to understand
 
 ### Everything is desired state
-You declare objects in YAML; `kubectl apply` sends them to the API server, which stores them (SQLite on K3s, etcd on kubeadm). Controllers loop forever to make reality match.
+You write down what you want in a YAML file, and `kubectl apply` hands it to the API server, which saves it (in SQLite on K3s, etcd on kubeadm). Controllers are small programs that loop forever, compare what you asked for with what really exists, and fix any gap. It is like a thermostat: you set 20 degrees, and the heating switches on and off by itself to hold it.
 
-- **How to learn this:** Anchor on a loop: you write the spec, controllers compare it with reality and act. Edit a live object with `kubectl edit` and watch the controller undo or keep it; say the loop out loud from memory.
+**Taught in:** [Week 1, Day 3](#week-1)
 
 Docs: objs comp
 
 ### Pods, ReplicaSets, Deployments
-A Pod is one or more containers sharing a network namespace and volumes, and it is disposable. A Deployment owns ReplicaSets that keep N identical Pods running and roll them over on change.
+A Pod is one or more containers that share a network address and storage, and it is disposable: if it dies, it is not repaired, it is replaced. A Deployment is the manager: it owns a ReplicaSet, which keeps N identical Pods running, and it swaps in new ones when you change the recipe. Think of a shop manager who always keeps three cooks on shift and hires replacements.
 
-- **How to learn this:** Anchor on ownership: Deployment owns ReplicaSet owns Pod. Delete a pod and a ReplicaSet and see what comes back; sketch the chain from memory and log any selector mismatch in `notes/mistakes.md`.
+**Taught in:** [Week 1, Day 2](#week-1), [Week 1, Day 3](#week-1)
 
 Docs: pods rs deploy
 
 ### Services and Ingress
-A Service gives a stable virtual IP and DNS name (`web.shop.svc.cluster.local`) to whichever Pods match its label selector. Ingress routes HTTP by host and path to Services; K3s ships Traefik as its controller.
+Pods come and go and their addresses change, so a Service gives them one stable virtual IP and DNS name (`web.shop.svc.cluster.local`) that forwards to whichever Pods match its label selector. Ingress sits in front like a receptionist who reads the web address and path and sends each visitor to the right Service; K3s ships Traefik as that receptionist.
 
-- **How to learn this:** Anchor on a selector that becomes endpoints. Break the label and read the empty endpoints; trace a request hop by hop without notes.
+**Taught in:** [Week 1, Day 4](#week-1)
 
 Docs: svc ing k3snet
 
 ### Config and probes
-ConfigMaps and Secrets inject settings as environment variables or files. A failing *liveness* probe restarts the container; a failing *readiness* probe takes the Pod out of Service endpoints; a *startup* probe protects slow boots.
+ConfigMaps and Secrets keep settings out of the container image and hand them in as environment variables or files. Probes are health questions Kubernetes asks your app. A failing *liveness* probe restarts the container; a failing *readiness* probe quietly takes the Pod out of the Service so it gets no traffic; a *startup* probe gives slow apps time to boot before the other two begin.
 
-- **How to learn this:** Anchor on who reacts to a probe failure: restart, or removal from endpoints. Make each probe fail on purpose and say from memory which one acted.
+**Taught in:** [Week 1, Day 5](#week-1)
 
 Docs: cm sec probes
 
 ### Storage
-A PersistentVolumeClaim asks for storage; a StorageClass provisions the PersistentVolume. On K3s the default class is `local-path`, a directory on the node.
+A container's own disk is wiped when it is replaced, so lasting data needs a separate disk. A PersistentVolumeClaim is a rental request ("I need 1 GiB"), and a StorageClass is the company that provisions a PersistentVolume to fit it. On K3s the default class is `local-path`, which simply uses a directory on the node.
 
-- **How to learn this:** Anchor on claim, class, volume. Delete a pod and then the claim to see data survive then vanish; write a PVC from memory.
+**Taught in:** [Week 1, Day 6](#week-1)
 
 Docs: pv k3sst
 
 ### Helm and Kustomize
-Helm installs templated charts with a values file and keeps release history you can roll back. Kustomize patches plain YAML with a base and overlays, and is built into `kubectl apply -k`. Both are in the CKA scope.
+Both tools solve "one app, many settings". Helm installs a templated chart, filling in blanks from a values file, and remembers each release so you can roll back. Kustomize keeps plain YAML as a base and layers small patches (overlays) on top for each environment, and is built into `kubectl apply -k`. Both are in the CKA scope.
 
-- **How to learn this:** Anchor on templates (Helm) versus patches (Kustomize). Break a value or patch target and read the error; write one of each from memory and note which you reach for first.
+**Taught in:** [Week 2, Day 5](#week-2), [Week 2, Day 6](#week-2)
 
 Docs: helm kust
 
