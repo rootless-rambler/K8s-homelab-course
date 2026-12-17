@@ -1077,6 +1077,8 @@ Node prep is usually the slowest stage (package downloads), and it is the one yo
    cd ~/k8s-lab
    for v in cp1:11 worker1:21 worker2:22; do infra/destroy-vm.sh ${v%%:*} ${v##*:}; done
    kubectl config delete-context lab-kubeadm
+   kubectl config delete-user kubernetes-admin
+   kubectl config delete-cluster kubernetes
    sudo virsh list --all
    ```
    `virsh list --all` should show none of the three. Leave the base image and the `default` network alone; they are not part of the cluster.
