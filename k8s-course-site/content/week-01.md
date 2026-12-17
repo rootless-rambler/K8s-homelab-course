@@ -8,7 +8,22 @@ summary: Create the private `k8s-lab` repo, install K3s on Rocky Linux 10, then 
 lede: By day 7 you'll have a single-node K3s cluster on Rocky Linux 10 running a small web app with a database, all defined in the private `k8s-lab` repo you create on day 0, and you can rebuild it from scratch in minutes.
 links: labdoc k3s kdocs
 ---
-Eight sessions, Days 0 to 7, of about 1.5 hours an evening (Day 0 is shorter). Assumes you know Linux and Podman, and that K3s goes straight onto the Rocky server as one node. Each day: learn, do, then check yourself.
+Eight sessions, Days 0 to 7, of about 1.5 to 2 hours an evening. If Kubernetes is new to you, expect the first pass to take longer, and that is fine. Day 0 is shorter. Each day has the same shape: **Learn** (plain-English explanation, read it first), **Do** (steps, each with what you should see), then **Check yourself** (questions with answers hidden until you click).
+
+:::note
+**Before you start, have these ready.** This week assumes you can use a Linux terminal (cd, ls, a text editor such as nano or vim) and have used containers a little, for example with Podman. It does not assume you know anything about Kubernetes or git.
+- **A Rocky Linux 10 machine** that you can log into and run `sudo` on. A spare PC, a laptop or a VM all work. 4 GB of RAM and 20 GB of free disk is enough for this week, and the [Homelab baseline](#baseline) page lists the sizes for the whole course. For now, read only its first section, "The host and the three clusters", and skip the rest until later weeks.
+- **A free GitHub account** (or another git host), because Day 0 pushes your work there.
+- **An internet connection** on that machine, because it downloads K3s and container images.
+- **A second device with a browser** is handy from Day 4, but the same machine works too.
+:::
+
+#### How to read these pages
+- Code blocks are commands to type in the terminal. Do not type a leading `$`. Anything after a `#` on a line is a comment for you, not part of the command.
+- Names like `you@example.com` or `you` in a URL are placeholders. Replace them with your own.
+- **If a day needs you to read something on another website, it says so in a box at the top of the day, in bold.** Links at the bottom of a day are extra reading, never required.
+- Where a step shows "you should see", your output will not match character for character: names, ages and random letters differ. If the *meaning* is different, stop and use the troubleshooting hints before carrying on.
+- I have written the expected output from how the tools behave, but not every command has been run end to end on a real lab. If something differs from the page, the page may be wrong. Note it in `notes/mistakes.md`.
 
 ### This week's git habit
 - Day 0 creates the private `k8s-lab` repo, with secrets kept out from the first commit.
@@ -20,25 +35,51 @@ Eight sessions, Days 0 to 7, of about 1.5 hours an evening (Day 0 is shorter). A
 1. Type every manifest by hand after the first time you see it. Copy-pasting teaches very little.
 2. Break things on purpose, then read `kubectl describe` and the pod events to find out why.
 3. Commit your work to the `k8s-lab` repo at the end of each day, starting with the repo itself on day 0.
-4. Keep the official Kubernetes docs and the K3s docs open as your reference.
+4. Keep the official Kubernetes docs and the K3s docs open as your reference, but you should not need them to follow the days.
 
 ## Day 0: Create the k8s-lab repo
 Goal: A private repo with the course layout, with secrets kept out from the first commit, ready to hold everything you build from Day 1 onwards. Allow about 1 hour.
 
+:::note
+**Outside reading needed today: one short step on github.com.** Step 7 has you add an SSH key and create a repository in GitHub's website. Everything else is on this page.
+:::
+
 ### Learn (15 min)
-- A git repository records snapshots of a tree of files. Each commit points at its parent, so history is a chain you can walk back along, compare, and restore from.
-- `.gitignore` stops files from being staged, but it only works for files that were never committed. That is why kubeconfigs, keys and real Secret manifests go into it before the first commit.
-- gitleaks scans staged changes for anything that looks like a credential. Run as a pre-commit hook, it refuses the commit before a secret ever reaches history.
-- The layout splits work by purpose: `apps/` holds things that run, `clusters/` holds per-cluster settings, `phase-*` folders hold exercises, `drills/` holds exam practice, and `notes/` is your write-up. Git does not track empty folders, so each starts with a `.gitkeep` file.
-- **How to learn this:**
-  - **Anchor:** A commit is a snapshot with a parent; `.gitignore` only affects files git has never tracked.
-  - **Break it:** Create a fake `kubeconfig-test` file and a fake private key, try to commit them, and see which guard (ignore rule or gitleaks) stops each.
-  - **Recall:** Sketch the repo layout and say what lives in each top-level folder.
-  - **Log in `notes/mistakes.md`:** Anything that nearly got committed, and which guard caught it.
-  - **Next:** Day 1 installs K3s, and from then on every day ends with a commit to this repo.
+
+#### What git is
+Git is a save-game system for a folder. Each time you "commit", git takes a snapshot of every file and writes a note saying what changed. You can look back at any snapshot, compare two of them, or go back to one if you break something. Because every snapshot remembers which snapshot came before it, history is a chain:
+
+```text A chain of commits
+first commit ← second commit ← third commit ← (you are here)
+```
+
+Why this course starts with git: by the end you will be able to destroy your whole cluster and rebuild it from this one folder. Anything that is only in your head or only on the cluster is lost. Anything in git comes back.
+
+#### What a repo is, and what "remote" means
+A **repo** (repository) is just a folder that git is watching. Your copy on the server is the **local** repo. GitHub holds another copy, called the **remote**, usually named `origin`. `git push` sends your new commits there, so the work survives if the server dies.
+
+#### Why a `.gitignore` before the first commit
+Some files must never go into git: kubeconfigs (they contain the keys to your cluster), private keys, and real Secrets. Git remembers everything forever, so a password committed once is in the history even after you delete the file. A `.gitignore` is a list of file name patterns that git will refuse to add. It only helps for files git has never saved, which is why you write it first.
+
+#### A second guard: gitleaks
+Ignore rules only work if the file name matches a pattern you thought of. **gitleaks** is a scanner that reads the *contents* of what you are about to commit and looks for things that look like credentials. You will run it as a **pre-commit hook**: a small check that git runs automatically just before each commit and that can say "no, stop".
+
+Two guards, two different ways to fail: the ignore list catches by *name*, gitleaks catches by *content*. You will break each on purpose in step 8.
+
+#### The folders
+Git does not save empty folders, so each starts with an empty file called `.gitkeep`. The layout:
+
+| Folder | What goes there |
+|---|---|
+| `apps/` | Things you keep running, one folder per app |
+| `clusters/` | Settings for each cluster (`lab-k3s` now, more later) |
+| `phase-01-foundations/` | The exercises from this course, week by week |
+| `drills/` | Timed exam practice and break/fix puzzles |
+| `infra/` | Scripts and config for the machines themselves |
+| `notes/` | Your own write-up, one file per week, plus `mistakes.md` |
 
 ### Do
-1. Install git and the pre-commit framework on the Rocky host, and set your identity. Make sure `~/.local/bin` is on your `PATH` so `pre-commit` is found:
+1. **Install git and the pre-commit tool, and tell git who you are.** The name and email are stamped on every commit you make. They do not need to be real, but use the same email as your GitHub account if you want GitHub to link commits to you.
    ```bash
    sudo dnf install -y git python3-pip
    pip install --user pre-commit
@@ -46,14 +87,18 @@ Goal: A private repo with the course layout, with secrets kept out from the firs
    git config --global user.email "you@example.com"
    git config --global init.defaultBranch main
    ```
-2. Create the repo and the folders from the course layout. The `.gitkeep` files let git track the empty folders:
+   Check it worked: `pre-commit --version` should print a version number. If it says "command not found", your `~/.local/bin` folder is not on your `PATH`: run `echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.bashrc && source ~/.bashrc` and try again. If `pip` instead complains about an "externally-managed-environment", install it in its own virtual environment: `python3 -m venv ~/.venvs/tools && ~/.venvs/tools/bin/pip install pre-commit`, then add `~/.venvs/tools/bin` to your `PATH` the same way.
+
+2. **Create the repo and folders:**
    ```bash
    mkdir ~/k8s-lab && cd ~/k8s-lab && git init
    mkdir -p notes clusters/lab-k3s clusters/lab-kubeadm apps infra drills/breakfix drills/solutions \
      phase-01-foundations/week-01 phase-01-foundations/week-02
    find . -type d -empty -not -path './.git*' -exec touch {}/.gitkeep \;
    ```
-3. Write `.gitignore` before anything else, so nothing sensitive can be staged by accident:
+   You should see `Initialized empty Git repository in /home/you/k8s-lab/.git/`. The `find` line drops a `.gitkeep` file into every empty folder so git will track them.
+
+3. **Write `.gitignore` before anything else.** Each line is a pattern for names git will refuse to add:
    ```bash
    cat > .gitignore <<'EOF'
    # credentials never enter history
@@ -72,7 +117,9 @@ Goal: A private repo with the course layout, with secrets kept out from the firs
    *.tfstate.*
    EOF
    ```
-4. Add gitleaks as a pre-commit hook, stage the config (pre-commit refuses to run with an unstaged config), and run it once. The first run builds gitleaks, which can take a minute; if it complains that Go is missing, run `sudo dnf install -y golang` and try again:
+   What the odd ones mean: `*` matches anything, so `*.key` ignores any file ending in `.key`. `!*-sealed-secret.yaml` is an exception: a "sealed" (encrypted) secret *is* safe to commit, which you will meet in phase 7. One side effect to remember for later: because `*.crt` and `*.pem` are ignored, a certificate you really do want in git needs `git add -f`.
+
+4. **Add gitleaks as a pre-commit hook.** The config file below tells pre-commit which tool to run and which version.
    ```bash
    cat > .pre-commit-config.yaml <<'EOF'
    repos:
@@ -85,82 +132,141 @@ Goal: A private repo with the course layout, with secrets kept out from the firs
    pre-commit install
    pre-commit run --all-files
    ```
-5. Write a short `README.md` (what the repo is, the two clusters, and "rebuild: clone, then `kubectl apply -k`"), a first `notes/week-01.md` with a heading and one line on what you plan to learn, and an empty `notes/mistakes.md` with a heading.
-6. Make the first commit. Read `git status` first: nothing secret should be listed.
+   `pre-commit install` should print `pre-commit installed at .git/hooks/pre-commit`. The first `run` downloads and builds gitleaks, which can take a minute or two. You should end up with a line that finishes in `Passed`. If it complains that Go is missing, run `sudo dnf install -y golang` and try again. If it says the `rev` does not exist, open the gitleaks releases page on GitHub, copy the newest version tag, and put it in the config instead.
+
+5. **Write three small files.** `README.md`: what the repo is, and one line saying "rebuild: clone, then `kubectl apply -k`". `notes/week-01.md`: a heading and one sentence on what you hope to learn. `notes/mistakes.md`: a heading, nothing else yet. Use any editor, for example `nano README.md`.
+
+6. **Make the first commit.** First look at what git is about to save, because this is your last chance to catch a mistake:
    ```bash
    git add -A
    git status
    git commit -m "feat: repo skeleton"
    git log --oneline
    ```
-7. Create a private repo called `k8s-lab` on GitHub (or your git host), make sure your SSH key is registered with it, and push:
-   ```bash
-   git remote add origin git@github.com:you/k8s-lab.git
-   git push -u origin main
-   ```
-8. Break it on purpose, in two ways. First, create a kubeconfig-style file and try to stage it. Then create a fake private key, force-add it past the ignore rules, and try to commit:
+   `git status` should list `new file:` lines for `.gitignore`, the `.gitkeep` files, your notes and README. Nothing that looks like a secret. The commit will pause for a second while gitleaks runs, and show `Passed`. `git log --oneline` should show one line: a short code such as `74c5cdf` and your message. That code is the commit's ID.
+
+7. **Put a copy on GitHub.** This is the step that needs the website.
+   1. Make an SSH key, so GitHub knows it is really you without a password. Press Enter to accept the defaults (a passphrase is optional but a good idea):
+      ```bash
+      ssh-keygen -t ed25519 -C "you@example.com"
+      cat ~/.ssh/id_ed25519.pub
+      ```
+      The `cat` prints one long line starting `ssh-ed25519`. That is your **public** key, and it is safe to share. The file without `.pub` is your **private** key. Never share it and never commit it.
+   2. In your browser, sign in to GitHub. Go to **Settings, then SSH and GPG keys, then New SSH key**. Paste the line you copied and save. (GitHub's layout changes now and then. If you cannot find it, search GitHub's docs for "adding a new SSH key to your account".)
+   3. Go to **New repository**. Name it `k8s-lab`, choose **Private**, and do **not** tick any "add a README" boxes, because your folder already has one.
+   4. Back in the terminal, test the key, then connect and push. Replace `you` with your GitHub username:
+      ```bash
+      ssh -T git@github.com
+      git remote add origin git@github.com:you/k8s-lab.git
+      git push -u origin main
+      ```
+      The first time, `ssh` asks "Are you sure you want to continue connecting?". Type `yes`. You should then see a message like `Hi you! You've successfully authenticated, but GitHub does not provide shell access.` That message is a success. After the push, refresh the repo page on GitHub: your files are there.
+
+8. **Break it on purpose, in two ways.** First, try to add a kubeconfig-style file, which the ignore list should stop. Then create a fake private key and force it past the ignore list, which gitleaks should stop:
    ```bash
    touch kubeconfig-test
-   git add kubeconfig-test            # refused: the path is ignored
+   git add kubeconfig-test
    { echo '-----BEGIN OPENSSH PRIVATE KEY-----'; head -c 200 /dev/urandom | base64; \
      echo '-----END OPENSSH PRIVATE KEY-----'; } > fake-key-test.txt
    git add -f fake-key-test.txt
    git commit -m "test: this should be blocked"
    ```
-   Read both messages. Then clean up and confirm the tree is clean:
+   What you should see: the first `git add` prints `The following paths are ignored by one of your .gitignore files: kubeconfig-test`. The `commit` is refused: gitleaks prints `Failed` and a finding for `fake-key-test.txt` with the rule `private-key`, and no commit is made. (`-f` means "force": it says "add this even though it is ignored". The ignore list can be overruled by you, but gitleaks still reads the contents.)
+
+   Now clean up and confirm the tree is clean:
    ```bash
    git restore --staged fake-key-test.txt
    rm -f kubeconfig-test fake-key-test.txt
    git status
    ```
+   `git status` should say `nothing to commit, working tree clean`.
 
-:::details Stuck? Reference solution for step 8
-The first `git add` prints "The following paths are ignored by one of your .gitignore files" because `kubeconfig*` matches the name, and `git check-ignore -v kubeconfig-test` shows which rule did it. The commit of the fake key is stopped by the gitleaks hook, which reports a finding for `fake-key-test.txt` (rule `private-key`) and exits non-zero, so no commit is created. If the commit goes through, the hook is not installed: run `pre-commit install` again, then `git reset --soft HEAD~1`, unstage the file and delete it.
-
-If gitleaks does not catch the key, check that the file contains the full BEGIN and END lines with random text between them. Different rules match different patterns, which is why the hook is a safety net, not a licence to be careless.
+:::details Stuck? What if the commit of the fake key was NOT blocked?
+The hook is not installed. Run `pre-commit install` again. Then undo the bad commit with `git reset --soft HEAD~1`, unstage the file with `git restore --staged fake-key-test.txt`, and delete it. (`reset --soft HEAD~1` means "undo the last commit but keep my changes".) If gitleaks still does not complain, check that the file has the full BEGIN and END lines with random text between them. Different rules catch different patterns, which is why the hook is a safety net and not permission to be careless.
 :::
 
 ### Check yourself
-- Why must `.gitignore` exist before the first commit rather than after you notice a mistake?
-- If a kubeconfig was pushed last week and deleted today, is the credential safe? What do you do?
-- Which folder would a timed CKA task go in, and which folder would a Deployment you keep running go in?
+Try to answer out loud first.
+
+:::details Why must `.gitignore` exist before the first commit, rather than after you notice a mistake?
+Git remembers everything it has saved. Adding a file to `.gitignore` afterwards stops *future* commits, but the old commit still holds the secret and anyone with the repo can read it.
+:::
+
+:::details If a kubeconfig was pushed last week and deleted today, is the credential safe? What do you do?
+No. It is still in the history. Treat it as leaked: rotate it (for K3s that means regenerating the cluster's certificates or reinstalling), then clean the history or recreate the repo.
+:::
+
+:::details Which folder would a timed CKA task go in, and which would a Deployment you keep running go in?
+The timed task goes in `drills/`. The Deployment you keep running goes in `apps/` (and today's practice manifests go under `phase-01-foundations/`).
+:::
 
 Docs: grec gignore gleaks precommit gbook
 
 ## Day 1: Install K3s on Rocky Linux 10
 Goal: A working single-node cluster, and a clear picture of what is running inside it.
 
+:::note
+**Outside reading needed today: none to follow along.** If the install fails, the first place to look is K3s's own [requirements page](https://docs.k3s.io/installation/requirements) (see the Firewalld and RHEL sections). I have not been able to confirm every detail for Rocky Linux 10, so that page is the source of truth if mine disagrees.
+:::
+
 ### Learn (20 min)
-- The control plane (API server, scheduler, controller manager, datastore) decides what should run. The node components (kubelet, container runtime, kube-proxy) run it.
-- K3s bundles all of this into one binary and one systemd service, and uses containerd rather than Podman. Your rootless Podman setup stays separate and untouched.
-- **How to learn this:**
-  - **Anchor:** The control plane decides what should run; the node components run it. K3s packs both into one binary and one systemd service.
-  - **Break it:** Run `sudo systemctl stop k3s`, watch `kubectl get nodes` fail, start it again and time the recovery. Read `sudo journalctl -u k3s -n 50` as you do.
-  - **Recall:** With no notes, name the six components and say which side of the line each sits on.
-  - **Log in `notes/mistakes.md`:** Any firewall or SELinux step you missed, and the symptom it caused.
-  - **Next:** Day 2 runs your first workload on this cluster, so know where the logs are before you break things.
-- **Tutorial (optional):** [Requirements | K3s](https://docs.k3s.io/installation/requirements). Go to: the Firewalld and RHEL 10 sections. Why: a short official checklist of the firewall and cgroup prerequisites on the Red Hat family, to check against your own install steps. About 5 min.
+
+#### What Kubernetes is
+You have run containers with Podman. Imagine you now have 50 containers over 10 computers. Who decides which computer runs which container? Who restarts one that crashes at 3am? Who lets the others find it? **Kubernetes** (often written K8s) is that manager: you describe what you want running, and it does the work of making it so, on whichever computers it has.
+
+#### The words
+- A **node** is one computer (or VM) that runs containers.
+- A **cluster** is a group of nodes managed together as one.
+- The **control plane** is the brain. It decides what should run where. It has four parts:
+  - the **API server**: the front desk. Everything, including your commands, goes through it;
+  - the **datastore**: the cluster's notebook, where every object and its desired state are saved;
+  - the **scheduler**: picks which node runs each new pod;
+  - the **controller manager**: runs the loops from Day 3 that keep reality matching what you asked for.
+- The **node components** are the hands that do the work on each machine:
+  - the **kubelet**: a foreman on each node who takes orders from the control plane and makes sure the right containers are running;
+  - the **container runtime** (containerd here, a cousin of what Podman uses): actually starts the containers;
+  - **kube-proxy**: sets up the networking rules that let Services work (Day 4).
+
+#### What K3s is
+Normal Kubernetes is several programs that you install and join together by hand (you will do that in week 8). **K3s** is Kubernetes squeezed into one program and one service, which makes it quick to install on a single machine. Everything above is still there, just packaged together. Because there is only one machine, it is both the brain and the hands, which is why it will show up later as both "control-plane" and a worker.
+
+K3s uses its own containerd, not Podman. Your Podman setup is separate and untouched.
+
+#### What `kubectl` and a kubeconfig are
+`kubectl` ("kube-control", people say "cube-cuttle" or "cube-C-T-L") is the remote control: it sends your commands to the API server. It finds the API server's address and your login in a file called a **kubeconfig**, by default `~/.kube/config`. That file is effectively the keys to the cluster, so it is in your `.gitignore` and you never share it.
 
 ### Do
-1. Open the firewall ports K3s needs. If you keep firewalld on, allow the API server and trust the pod and service networks:
+1. **Open the firewall.** Rocky runs a firewall called firewalld. The first rule lets you reach the cluster's front desk (port 6443). The next two tell the firewall to trust traffic from the cluster's own internal networks (the pods' `10.42.0.0/16` and the Services' `10.43.0.0/16`), otherwise pods cannot talk to each other.
    ```bash
    sudo firewall-cmd --permanent --add-port=6443/tcp
    sudo firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16
    sudo firewall-cmd --permanent --zone=trusted --add-source=10.43.0.0/16
    sudo firewall-cmd --reload
    ```
-2. Install K3s. SELinux can stay enforcing, because the installer pulls the matching SELinux policy package on Red Hat family systems:
+   Each command should print `success`. `--permanent` means "survive a reboot", and `--reload` applies it now.
+
+2. **Install K3s.** This downloads and runs the official install script. SELinux (Rocky's extra security layer) can stay on: the installer adds the matching rules for K3s automatically.
    ```bash
    curl -sfL https://get.k3s.io | sudo sh -
    sudo k3s kubectl get nodes
    ```
-3. Make `kubectl` work without sudo:
+   The install takes a minute or two and prints a few lines about creating a systemd service. Then you should see:
+   ```text Expected output, roughly
+   NAME     STATUS   ROLES                  AGE   VERSION
+   rocky1   Ready    control-plane,master   30s   v1.3x.x+k3s1
+   ```
+   `STATUS Ready` means the node is healthy. If it says `NotReady`, wait 30 seconds and run it again. (Your node name will be your computer's hostname.)
+
+3. **Make `kubectl` work without `sudo`.** K3s keeps the kubeconfig in a file only root can read. You copy it to your own folder and make yourself the owner:
    ```bash
    mkdir -p ~/.kube
    sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
    sudo chown $USER ~/.kube/config
+   kubectl get nodes
    ```
-4. Set up shell completion and an alias:
+   The last line should show the same node as before. If it says `permission denied` or asks for a username, the copy or the `chown` did not run.
+
+4. **Add a shortcut and tab-completion.** You will type `kubectl` hundreds of times; `k` is quicker, and pressing Tab will finish names for you:
    ```bash
    sudo dnf install -y bash-completion
    echo 'source <(kubectl completion bash)' >> ~/.bashrc
@@ -168,9 +274,50 @@ Goal: A working single-node cluster, and a clear picture of what is running insi
    echo 'complete -o default -F __start_kubectl k' >> ~/.bashrc
    source ~/.bashrc
    ```
-5. Optional: copy the kubeconfig to your desktop, change the `server:` line from `127.0.0.1` to the server's IP, and run `kubectl` from there.
-6. List everything that is running with `kubectl get pods -A`, and look up what each pod is for: CoreDNS, Traefik, metrics-server and the local-path provisioner.
-7. Commit. Record the install steps you ran in `clusters/lab-k3s/install.md` (commands and what each did, but never the kubeconfig or the node token), add a few lines to `notes/week-01.md`, and commit:
+   Test: type `k get no` and press Tab. It should complete to `k get nodes`.
+
+5. **Optional: control it from another computer.** Copy `~/.kube/config` to your desktop and change the `server:` line from `127.0.0.1` to this server's IP address. Skip this if you are happy working on the server.
+
+6. **See what is running inside your new cluster:**
+   ```bash
+   kubectl get pods -A
+   ```
+   `-A` means "all namespaces". A namespace is a folder inside the cluster (Day 2 explains). You should see pods in a namespace called `kube-system`, roughly:
+   ```text Expected output, roughly
+   NAMESPACE     NAME                                      READY   STATUS      RESTARTS   AGE
+   kube-system   coredns-xxxxxxxxxx-xxxxx                  1/1     Running     0          2m
+   kube-system   local-path-provisioner-xxxxxxxxx-xxxxx    1/1     Running     0          2m
+   kube-system   metrics-server-xxxxxxxxx-xxxxx            1/1     Running     0          2m
+   kube-system   helm-install-traefik-xxxxx                0/1     Completed   0          2m
+   kube-system   svclb-traefik-xxxxxxxx-xxxxx              2/2     Running     0          1m
+   kube-system   traefik-xxxxxxxxx-xxxxx                   1/1     Running     0          1m
+   ```
+   What each one is, in a sentence:
+   - **coredns**: the cluster's phone book. It turns names such as `web` into IP addresses (Day 4).
+   - **local-path-provisioner**: creates folders on the node's disk when an app asks for storage (Day 6).
+   - **metrics-server**: measures CPU and memory use, so `kubectl top` works (Day 5).
+   - **traefik**: the receptionist that routes web requests from outside to the right app (Day 4). `svclb-traefik` is the little helper that opens ports 80 and 443 on the node for it.
+   - **helm-install-traefik** `Completed` is a one-time job that installed Traefik. `Completed` is fine and expected; it is not an error.
+
+   It can take a couple of minutes for everything to show `Running`. If a pod stays unhealthy after five minutes, run `kubectl describe pod <name> -n kube-system` and read the bottom.
+
+7. **Break it on purpose: stop the whole cluster.**
+   ```bash
+   sudo systemctl stop k3s
+   kubectl get nodes
+   ```
+   You should see an error like `The connection to the server 127.0.0.1:6443 was refused`. With the service stopped, nothing is answering at the front desk, so `kubectl` has nobody to talk to. Now read the service's own log to see it shutting down:
+   ```bash
+   sudo journalctl -u k3s -n 50
+   ```
+   Then start it again and time how long until `kubectl get nodes` works:
+   ```bash
+   sudo systemctl start k3s
+   kubectl get nodes
+   ```
+   It usually takes 10 to 30 seconds. Remember: `systemctl status k3s` tells you whether the service is running, and `journalctl -u k3s` is where its logs are. You will come back here whenever the cluster misbehaves.
+
+8. **Commit.** Write down what you did in `clusters/lab-k3s/install.md`: the commands from steps 1 to 4 and one line on what each does, in your own words. Do **not** put the kubeconfig or the node token in it. Add a few lines to `notes/week-01.md`, then:
    ```bash
    cd ~/k8s-lab
    git add clusters/lab-k3s notes
@@ -178,60 +325,208 @@ Goal: A working single-node cluster, and a clear picture of what is running insi
    git commit -m "feat(week-01): k3s install notes for lab-k3s"
    git push
    ```
+   `git status` should list only those files.
 
 ### Check yourself
-- Why does `kubectl get nodes` show your node as both control plane and worker?
-- What does `sudo systemctl status k3s` show, and where would you look for its logs?
+:::details Why does `kubectl get nodes` show your node as both control plane and worker?
+K3s has one machine, so that one machine runs the brain (API server, scheduler, controllers, datastore) and also the hands (kubelet, containerd). Normal clusters split these over different machines.
+:::
+
+:::details What does `systemctl status k3s` show, and where are the logs?
+Whether the K3s service is running, plus the last few log lines. The full logs are in the system journal: `sudo journalctl -u k3s`.
+:::
+
+:::details Name the parts of the control plane, and the parts of a node.
+Control plane: API server, datastore, scheduler, controller manager. Node: kubelet, container runtime (containerd), kube-proxy.
+:::
 
 Docs: k3sq k3sreq comp compl k9s labdoc
 
 ## Day 2: Pods and kubectl fundamentals
-Goal: Run a pod, inspect it, break it, and read the error. This is the debugging loop you'll use for the rest of your Kubernetes life.
+Goal: Run a pod, inspect it, break it, and read the error. This is the debugging loop you will use for the rest of your Kubernetes life.
+
+:::note
+**Outside reading needed today: none.** Everything is on this page.
+:::
 
 ### Learn (20 min)
-- A pod is one or more containers sharing a network namespace and storage. If you've used `podman pod`, the idea is the same.
-- Labels and selectors: how Kubernetes groups and finds objects.
-- Namespaces: a way to partition one cluster.
-- **How to learn this:**
-  - **Anchor:** A pod is the smallest runnable unit, and the `Events` block in `kubectl describe` is your first debugging tool.
-  - **Break it:** Besides the bad image, give a pod a label, then delete the label with `kubectl label pod web app-` and see what still finds it.
-  - **Recall:** Write `kubectl run ... --dry-run=client -o yaml` and name five fields of a pod spec without looking.
-  - **Log in `notes/mistakes.md`:** The exact error text (`ImagePullBackOff`, `ErrImagePull`) and the event line that explained it.
-  - **Next:** A deleted bare pod stays gone, which is the problem Day 3's Deployment solves.
-- **Tutorial (optional):** [Viewing Pods and Nodes](https://kubernetes.io/docs/tutorials/kubernetes-basics/explore/explore-intro/). Go to: Troubleshooting with kubectl. Why: a guided walk-through of get, describe, logs and exec on a throwaway cluster, so you can practise without touching lab-k3s. About 15 min.
+
+#### Container, image, pod
+You know these from Podman, so briefly:
+- An **image** is the frozen recipe: an app plus everything it needs, packed into a file. `nginx` is an image.
+- A **container** is a running copy of an image.
+- A **Pod** is Kubernetes' smallest unit: a little room that holds one container (sometimes two or three that must work as a team). Everything in the room shares one network address and can share storage. Kubernetes never runs a bare container; it always runs a pod. If you have used `podman pod`, the idea is the same.
+
+Almost every pod has exactly one container, so "the pod" and "the app" mean the same thing for now.
+
+#### How you talk to Kubernetes
+Every `kubectl` command is a request to the API server (the front desk from Day 1). Four verbs cover most of what you will do:
+
+| Command | Plain meaning |
+|---|---|
+| `kubectl get` | List things: a short table |
+| `kubectl describe` | Show one thing in detail, including its **Events** (a diary of what happened to it) |
+| `kubectl logs` | Show what the app inside printed |
+| `kubectl exec` | Run a command inside the container, like a remote shell |
+
+`describe` and its Events section are the most useful debugging tool you have. Whenever something is stuck, start there.
+
+#### YAML: how you describe a thing
+You can create a pod with one command, but real work is done with **manifests**: text files in YAML that describe what you want. You send the file to the API server with `kubectl apply -f file.yaml`. YAML is nested lists and key: value pairs, where indentation (spaces only, never tabs) shows what belongs to what.
+
+Nobody types a manifest from a blank page. You ask `kubectl` to write a draft: `kubectl run ... --dry-run=client -o yaml` means "work out what you *would* create, but do not create it, and print it as YAML". Then you save, edit and apply that file.
+
+#### Labels and namespaces
+- A **label** is a sticky note on an object, such as `app: web`. You can filter by it: `kubectl get pods -l app=web`. Day 3 shows why labels matter so much.
+- A **namespace** is a folder inside the cluster. Names only need to be unique within one, and you can delete a whole folder at once. Everything so far has lived in the namespace `default`. Pass `-n lab` to work in a namespace called `lab`.
+
+#### `create` versus `apply`
+`kubectl create -f file.yaml` says "make this new thing" and fails if it already exists. `kubectl apply -f file.yaml` says "make the cluster match this file", creating it if it is missing and updating it if it is not. You will nearly always use `apply`.
 
 ### Do
-1. Run a pod the quick way, then inspect it:
+1. **Run a pod the quick way, then look at it from four angles:**
    ```bash
    kubectl run web --image=docker.io/library/nginx:stable
    kubectl get pods -o wide
+   ```
+   You should see `pod/web created`, then a table. The STATUS starts at `ContainerCreating` (the image is downloading) and becomes `Running` after a few seconds. Run `get pods` again until it does. `-o wide` adds the pod's IP address and which node it runs on.
+   ```bash
    kubectl describe pod web
+   ```
+   A long page. The parts to know: **Status** and **IP** near the top; **Containers** (which image, whether it is running); **Conditions**; and at the very bottom **Events**, a diary such as `Scheduled`, `Pulling`, `Pulled`, `Created`, `Started`. If a pod is ever stuck, the reason is usually in Events.
+
+   Next, make nginx write something to its log, then read it. Take the pod's IP from `-o wide` and request a page from it, then read the logs:
+   ```bash
+   curl http://10.42.0.15      # use YOUR pod's IP
    kubectl logs web
+   ```
+   You should see the nginx welcome page's HTML, and then a log line showing your request (`"GET / HTTP/1.1" 200`). Finally, step inside the container:
+   ```bash
    kubectl exec -it web -- sh
    ```
-2. Generate YAML instead of writing it from nothing, saving it in the repo, then edit and apply it:
+   `-it` connects your keyboard to the container, and `--` separates kubectl's own options from the command to run (`sh`). You get a prompt inside the pod. Look around with `ls` and `cat /etc/os-release`, then leave with `exit` (or Ctrl+D).
+
+2. **Generate a YAML draft, save it in the repo, and apply it.**
    ```bash
    mkdir -p ~/k8s-lab/phase-01-foundations/week-01/pods && cd ~/k8s-lab
    kubectl run web2 --image=docker.io/library/nginx:stable --dry-run=client -o yaml > phase-01-foundations/week-01/pods/web2.yaml
+   cat phase-01-foundations/week-01/pods/web2.yaml
+   ```
+   Nothing was created yet. The `cat` shows what kubectl drafted:
+   ```yaml What kubectl wrote
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     creationTimestamp: null
+     labels:
+       run: web2
+     name: web2
+   spec:
+     containers:
+     - image: docker.io/library/nginx:stable
+       name: web2
+       resources: {}
+     dnsPolicy: ClusterFirst
+     restartPolicy: Always
+   status: {}
+   ```
+   Reading it: `kind: Pod` says what this is; `metadata` holds the name and labels (note `kubectl run` automatically added the label `run: web2`); `spec` is what you want: one container with this image. `creationTimestamp: null` and `status: {}` are leftovers you can ignore. Now create the pod from the file:
+   ```bash
    kubectl apply -f phase-01-foundations/week-01/pods/web2.yaml
    ```
-3. Use the bridge from Podman: run a container with `podman`, run `podman kube generate <name> > phase-01-foundations/week-01/pods/from-podman.yaml`, read the YAML it produces, strip it down to the essentials, and apply it to the cluster. You can also try the reverse with `podman kube play`.
-4. Use `kubectl explain pod.spec.containers` to read the built-in API docs for any field.
-5. Add a label to a pod, then filter with `kubectl get pods -l app=web`.
-6. Create a namespace called `lab` and run a pod in it with `-n lab`.
-7. Break it on purpose: use an image name that doesn't exist and watch the pod go to `ImagePullBackOff`. Find the reason in the `Events` section of `kubectl describe`.
-8. Commit. Fix the bad image name in your saved YAML (or delete that file) so the repo holds only working manifests, then:
+   You should see `pod/web2 created`. Run the same command again: this time it says `pod/web2 unchanged`, because the file already matches the cluster. That is `apply` doing its job. Now try `create` on the same file:
+   ```bash
+   kubectl create -f phase-01-foundations/week-01/pods/web2.yaml
+   ```
+   You should get an error ending `pods "web2" already exists`. That is the difference between the two commands.
+
+3. **The Podman bridge.** Kubernetes can read YAML that Podman writes. Start a container with Podman, ask Podman to describe it as Kubernetes YAML, and look at what you get:
+   ```bash
+   podman run -d --name pm-nginx docker.io/library/nginx:stable
+   podman kube generate pm-nginx > phase-01-foundations/week-01/pods/from-podman.yaml
+   cat phase-01-foundations/week-01/pods/from-podman.yaml
+   ```
+   You will see a Pod manifest, probably with extra annotations and fields that Kubernetes does not need. Open it in your editor and cut it down to the essentials: `apiVersion`, `kind`, `metadata.name`, and one container with a name and an image, like the `web2.yaml` above. Apply it with `kubectl apply -f`, check it with `kubectl get pods`, and remove the Podman container with `podman rm -f pm-nginx`. You can also try the reverse later with `podman kube play`.
+
+4. **Read the built-in manual.** `kubectl explain` documents every field without leaving the terminal:
+   ```bash
+   kubectl explain pod.spec.containers
+   kubectl explain pod.spec.containers.image
+   ```
+   You should see a description of each field. Use this any time you forget what a field is called or does.
+
+5. **Labels.** List labels, add one, and filter by it:
+   ```bash
+   kubectl get pods --show-labels
+   kubectl label pod web app=web
+   kubectl get pods -l app=web
+   ```
+   You should see `web` have both `run=web` and `app=web` labels, and the filtered list should show only `web`.
+
+6. **Namespaces.** Create one and run a pod inside it:
+   ```bash
+   kubectl create namespace lab
+   kubectl run web --image=docker.io/library/nginx:stable -n lab
+   kubectl get pods
+   kubectl get pods -n lab
+   kubectl get pods -A
+   ```
+   Notice you now have two pods both called `web`: one in `default`, one in `lab`. `kubectl get pods` shows only `default`, `-n lab` shows only `lab`, and `-A` shows both.
+
+7. **Break it on purpose: two ways.**
+   First, a bad image name:
+   ```bash
+   kubectl run bad --image=docker.io/library/nginx:no-such-tag
+   kubectl get pods
+   ```
+   After a few seconds the status becomes `ErrImagePull`, then `ImagePullBackOff` ("I tried to download it, it failed, and I am waiting before I try again, for longer each time"). Find out why:
+   ```bash
+   kubectl describe pod bad
+   ```
+   At the bottom, in Events, you should see lines like `Failed to pull image ... not found`. Write the status word and the event line in `notes/mistakes.md`.
+
+   Second, take away a label and see what can still find the pod:
+   ```bash
+   kubectl label pod web app-
+   kubectl get pods -l app=web
+   ```
+   The trailing dash means "remove this label". The filtered list is now empty (`No resources found`), because the sticky note is gone. Remember this: it is exactly how a Service will lose its pods on Day 4.
+
+   Finally, see what a bare pod's weakness is:
+   ```bash
+   kubectl delete pod web
+   kubectl get pods
+   ```
+   It is gone, and nothing brings it back. Day 3's Deployment is the fix.
+
+8. **Clean up and commit.** Remove everything you created so tomorrow starts clean, and keep only working YAML in the repo:
+   ```bash
+   kubectl delete pod web2 bad --ignore-not-found
+   kubectl delete pod pm-nginx pm-nginx-pod --ignore-not-found
+   kubectl delete namespace lab
+   kubectl get pods -A
+   ```
+   (The Podman-generated pod has whatever name Podman gave it; if it is still there, find it with `kubectl get pods` and delete it by name.) `get pods -A` should show only the `kube-system` pods from Day 1. Then:
    ```bash
    git add phase-01-foundations/week-01/ && git commit -m "feat(week-01): first pods from generated yaml" && git push
    ```
 
 :::note
-Images you build in Podman are not visible to K3s, which has its own containerd image store. Pull from a registry, or import with `podman save` and `sudo k3s ctr images import`.
+A tip for step 3: images you build in Podman are not visible to K3s, which has its own containerd image store. Pull from a registry, or import with `podman save` and `sudo k3s ctr images import`.
 :::
 
 ### Check yourself
-- What is the difference between `kubectl create` and `kubectl apply`?
-- What happens to a bare pod when you delete it?
+:::details What is the difference between `kubectl create` and `kubectl apply`?
+`create` only makes new things and fails if the thing exists. `apply` makes the cluster match your file, creating or updating as needed. You saw `already exists` from `create` in step 2.
+:::
+
+:::details What happens to a bare pod when you delete it?
+It is gone for good. Nothing owns it, so nothing recreates it.
+:::
+
+:::details Where do you look first when a pod will not start?
+`kubectl describe pod <name>`, and read the Events section at the bottom.
+:::
 
 Docs: pods labels ns qref dbgpod podgen
 
@@ -504,243 +799,854 @@ Docs: deploy rs objs labels rollout
 ## Day 4: Services and Ingress
 Goal: Reach your app from inside the cluster by name, and from your network through a hostname.
 
+:::note
+**Outside reading needed today: none.** Everything is on this page. Step 5 has you edit a file on your desktop (`/etc/hosts`); the page explains how.
+:::
+
 ### Learn (25 min)
-- Pods are disposable and their IPs change, so a Service gives a stable name and virtual IP in front of a set of pods, chosen by label selector.
-- Service types: ClusterIP (internal), NodePort (a port on the host), LoadBalancer (K3s handles this with its built-in ServiceLB).
-- Ingress: HTTP routing by hostname and path. K3s ships Traefik as the ingress controller.
-- Cluster DNS: services resolve as `name.namespace.svc.cluster.local`.
-- **How to learn this:**
-  - **Anchor:** A Service is a label selector that becomes a list of endpoints; an Ingress is routing rules that Traefik reads and turns into proxy config.
-  - **Break it:** Beyond the selector break in step 7, set `targetPort` to the wrong number and compare the symptom (connection refused or 502) with the empty-endpoints 503.
-  - **Recall:** On paper, trace a browser request to a pod hop by hop (DNS, node port, Traefik, Service, pod) with no notes.
-  - **Log in `notes/mistakes.md`:** Each symptom with the hop it pointed at, for example "503, empty endpoints, selector typo".
-  - **Next:** Day 5 adds probes, and a failing readiness probe removes a pod from exactly the endpoints list you inspected today.
-- **Tutorial (optional):** [Using a Service to Expose Your App](https://kubernetes.io/docs/tutorials/kubernetes-basics/expose/expose-intro/). Go to: Step 1: Creating a new Service. Why: a different angle on how labels tie a Service to its pods, on a fresh cluster. About 10 min.
+
+#### The problem: pods keep changing address
+On Day 3 you deleted a pod and a replacement appeared, with a new name and a new IP address. If another app had been talking to the old IP, it would now be talking to nothing. Pod addresses are not something to rely on.
+
+#### Service: a permanent front desk
+A **Service** is a permanent address and name that sits in front of a group of pods. Think of the front desk at a company: the phone number never changes, even though the staff behind it come and go. You call the number; the desk passes you to whoever is free.
+
+How does the Service know which pods are "its staff"? The same way a ReplicaSet does: a **selector** that matches the pods' labels. The Service says "send traffic to every pod wearing the sticky note `app: web`". The live list of matching pods and their addresses is called the Service's **endpoints**, and Kubernetes keeps it up to date as pods come and go. If the selector matches nothing, the list is empty and the Service has nobody to send traffic to.
+
+A Service has:
+- a **name**, `web`, which cluster DNS (the phone book from Day 1) turns into an IP address. From another pod in the same namespace you just use `http://web`. The full name is `web.default.svc.cluster.local`: `web` is the Service, `default` is the namespace.
+- a **port**: the number the front desk answers on.
+- a **targetPort**: the port the *pod* is listening on. They can differ. Here both are 80.
+
+#### Service types: who can call the front desk
+| Type | Who can reach it |
+|---|---|
+| `ClusterIP` (the default) | Only things inside the cluster |
+| `NodePort` | Also from outside, on a high port (30000 to 32767) on the node's own IP |
+| `LoadBalancer` | Also from outside, on a normal port; K3s has a built-in helper for this (you will use it in later weeks) |
+
+#### Ingress: a receptionist who reads the address
+Opening a different port for every app gets silly. What you want is one door, port 80, with a receptionist who looks at which *website name* you asked for and sends you to the right Service: `web.lab.test` goes to the web Service, `web2.lab.test` goes to another.
+
+That is **Ingress**, but note there are two pieces:
+- An **Ingress** object is just the rules: "host `web.lab.test`, path `/`, send to Service `web`". It does nothing on its own.
+- An **ingress controller** is the program that reads those rules and acts on them. K3s comes with one called **Traefik**, which you saw running on Day 1.
+
+#### The whole journey of one request
+```text Browser to pod
+you type http://web.lab.test
+  1. /etc/hosts (or DNS) turns web.lab.test into your server's IP address
+  2. the request arrives at the server, port 80  → Traefik is listening there
+  3. Traefik reads the Ingress rules: host web.lab.test → Service "web"
+  4. the Service picks one of its endpoints (a healthy matching pod)
+  5. the pod's nginx answers, and the reply goes back the same way
+```
+Memorise this chain. When something is broken, the skill is finding *which step* failed, and the symptom tells you: no answer at all is steps 1 or 2; "404 page not found" from Traefik means step 3 found no matching rule; "503 service unavailable" means the Service has no endpoints (step 4); and the nginx page means all of it worked.
 
 ### Do
-1. Write a ClusterIP Service for your Day 3 Deployment, saved as `phase-01-foundations/week-01/web/service.yaml`. Check that `kubectl get endpoints web` lists the pod IPs.
-2. Test it from inside the cluster with a throwaway pod:
+Make sure your Day 3 Deployment `web` is still running with 2 replicas: `kubectl get deploy web`. If not, apply it again from `phase-01-foundations/week-01/web/deployment.yaml`.
+
+1. **Write a Service.** Type this into `phase-01-foundations/week-01/web/service.yaml` and apply it:
+   ```yaml service.yaml
+   apiVersion: v1
+   kind: Service
+   metadata:
+     name: web
+   spec:
+     selector:
+       app: web          # send traffic to pods with this label
+     ports:
+       - port: 80        # the front desk answers on 80
+         targetPort: 80  # and passes it to port 80 in the pod
+   ```
+   ```bash
+   cd ~/k8s-lab
+   kubectl apply -f phase-01-foundations/week-01/web/service.yaml
+   kubectl get svc web
+   kubectl get endpoints web
+   ```
+   You should see:
+   ```text Expected output, roughly
+   NAME   TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE
+   web    ClusterIP   10.43.112.34   <none>        80/TCP    5s
+
+   NAME   ENDPOINTS                     AGE
+   web    10.42.0.21:80,10.42.0.22:80   5s
+   ```
+   The two addresses under ENDPOINTS are the IPs of your two pods. Compare them with `kubectl get pods -o wide`: they match. (You may also see a warning that `Endpoints` is deprecated. It is harmless and the command still works. The newer way to see the same list is `kubectl get endpointslices -l kubernetes.io/service-name=web`.)
+
+2. **Call the Service by name, from inside the cluster.** Run a throwaway pod that has `curl`, make one request, and delete itself:
    ```bash
    kubectl run tmp --rm -it --image=docker.io/curlimages/curl --restart=Never -- curl http://web
    ```
-3. Change the Service to NodePort and reach it from your desktop. Open the port in firewalld first, since NodePorts live in the 30000 to 32767 range.
-4. Open HTTP and HTTPS on the host:
+   You should see the nginx welcome page HTML (`Welcome to nginx!`), then `pod "tmp" deleted`. The pod found your Service by its name because of cluster DNS. Try the full name too: `... -- curl http://web.default.svc.cluster.local`.
+
+3. **Make it reachable from outside with a NodePort.** Edit `service.yaml` and add one line under `spec:`: `type: NodePort`. Apply it, then look at the port Kubernetes chose:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/service.yaml
+   kubectl get svc web
+   ```
+   The PORT(S) column now reads like `80:31234/TCP`. The number after the colon (here 31234, yours will differ) is the NodePort. First test from the server itself, which needs no firewall change:
+   ```bash
+   curl http://localhost:31234        # use YOUR port
+   ```
+   You should get the nginx page. To reach it from another computer you must open that port in the firewall, then use the server's IP (find it with `hostname -I`):
+   ```bash
+   sudo firewall-cmd --permanent --add-port=31234/tcp && sudo firewall-cmd --reload
+   curl http://192.168.1.50:31234     # from the other computer; use YOUR server IP and port
+   ```
+   If the second `curl` hangs, the port is not open in the firewall. NodePorts work but are clumsy: a different weird number for every app. Ingress is the tidy way.
+
+4. **Open web ports on the server** for Traefik, then change the Service back to plain `ClusterIP` (delete the `type: NodePort` line and re-apply). The Ingress will do the outside-world job from here:
    ```bash
    sudo firewall-cmd --permanent --add-service=http --add-service=https
    sudo firewall-cmd --reload
+   kubectl apply -f phase-01-foundations/week-01/web/service.yaml
    ```
-5. Write an Ingress with a host rule such as `web.lab.test` pointing at your Service, saved as `phase-01-foundations/week-01/web/ingress.yaml`. Add that name to `/etc/hosts` on your desktop, pointing at the server IP, and browse to it.
-6. Add a second Deployment and Service (in `phase-01-foundations/week-01/web2/`) and route a second hostname (or a path) to it through the same Ingress.
-7. Break it: change the Service selector label so it matches nothing. Look at the empty endpoints and work out why you get a 503 or 404.
-8. Commit. Put the selector back, set the Service type back to ClusterIP, re-apply, and check `kubectl get endpoints web` is populated again. Then:
+   `get svc web` should be back to `ClusterIP`. (If you left the NodePort firewall rule, you can remove it later; it does no harm.)
+
+5. **Write an Ingress.** Save as `phase-01-foundations/week-01/web/ingress.yaml`:
+   ```yaml ingress.yaml
+   apiVersion: networking.k8s.io/v1
+   kind: Ingress
+   metadata:
+     name: web
+   spec:
+     rules:
+       - host: web.lab.test          # the website name to match
+         http:
+           paths:
+             - path: /               # any path
+               pathType: Prefix
+               backend:
+                 service:
+                   name: web         # send to the Service called web
+                   port:
+                     number: 80
+   ```
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/ingress.yaml
+   kubectl get ingress
+   ```
+   You should see the Ingress with the node's IP address in the ADDRESS column. Now test it from the server *without* touching any hosts file, by pretending to be a browser that typed the hostname (`-H "Host: ..."` sets that name):
+   ```bash
+   curl -H "Host: web.lab.test" http://localhost
+   ```
+   You should get the nginx page. That proves steps 2 to 5 of the journey work.
+
+   Now step 1 of the journey: teaching a computer that `web.lab.test` means your server. `.test` is a made-up name that no real DNS knows, so you put it in a hosts file on the computer where you will use the browser:
+   - Linux and Mac: `sudo nano /etc/hosts`
+   - Windows: open Notepad **as administrator** and open `C:\Windows\System32\drivers\etc\hosts`
+
+   Add one line at the bottom, with your server's IP (from `hostname -I`) and the name:
+   ```text hosts file line
+   192.168.1.50   web.lab.test
+   ```
+   Save, then open `http://web.lab.test` in the browser. You should see "Welcome to nginx!". If it does not load, the `curl -H` test above tells you whether the problem is the cluster (that failed) or the hosts line and firewall (that worked).
+
+6. **A second app on the same door.** Add another Deployment and Service for a different web server so you can tell them apart (it says "It works!" instead of nginx's page). Generate drafts instead of writing them from scratch:
+   ```bash
+   mkdir -p phase-01-foundations/week-01/web2
+   kubectl create deployment web2 --image=docker.io/library/httpd:2.4 --replicas=1 --dry-run=client -o yaml > phase-01-foundations/week-01/web2/deployment.yaml
+   kubectl create service clusterip web2 --tcp=80:80 --dry-run=client -o yaml > phase-01-foundations/week-01/web2/service.yaml
+   kubectl apply -f phase-01-foundations/week-01/web2/
+   ```
+   Check with `kubectl get deploy,svc,endpoints web2`: the Service should have one endpoint. (The generated Deployment labels its pods `app: web2` and the generated Service selects `app: web2`, so they match. You can check with `cat` on both files.)
+
+   Now add a second rule to `ingress.yaml`: put this right after the first rule, aligned with it (under `rules:`), then re-apply:
+   ```yaml second rule
+       - host: web2.lab.test
+         http:
+           paths:
+             - path: /
+               pathType: Prefix
+               backend:
+                 service:
+                   name: web2
+                   port:
+                     number: 80
+   ```
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/ingress.yaml
+   curl -H "Host: web2.lab.test" http://localhost
+   curl -H "Host: web.lab.test" http://localhost
+   ```
+   The first should say `It works!` and the second should return the nginx page: same door, two apps, decided by the hostname. Add `web2.lab.test` to the hosts file line too if you want to use the browser.
+
+7. **Break it: make the Service match nothing.** Edit `web/service.yaml` and change the selector to `app: webb`. Apply, then look:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/service.yaml
+   kubectl get endpoints web
+   curl -i -H "Host: web.lab.test" http://localhost
+   ```
+   The endpoints list is now `<none>`, and Traefik answers `503 Service Unavailable` (the Service has no pods behind it). The pods are healthy; the Service just cannot see them, because the labels no longer match.
+
+   A second, different failure: put the selector back to `app: web`, then change `targetPort` to `8080` and apply. The endpoints are listed again, but now they point at port 8080, where nothing is listening, so you will usually get `502 Bad Gateway` from Traefik, or a refused connection. Compare the three symptoms: 404 (no Ingress rule matched the hostname), 503 (no endpoints), 502 (endpoints exist but the pod is not answering). Write each symptom and the step it pointed at in `notes/mistakes.md`.
+
+8. **Fix it and commit.** Set the selector back to `app: web`, `targetPort` back to `80`, and the type to ClusterIP, re-apply, and check `kubectl get endpoints web` shows two addresses again. Then:
    ```bash
    cd ~/k8s-lab
    git add phase-01-foundations/week-01 && git commit -m "feat(week-01): nginx deployment and service with ingress" && git push
    ```
 
-:::details
-```text service.yaml and ingress.yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: web
-spec:
-  selector:
-    app: web
-  ports:
-    - port: 80
-      targetPort: 80
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: web
-spec:
-  rules:
-    - host: web.lab.test
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: web
-                port:
-                  number: 80
-```
+### Check yourself
+:::details What does a Service do that a pod IP cannot?
+It gives a permanent name and address that survives pods being replaced, and spreads requests over whichever pods currently match its selector.
 :::
 
-### Check yourself
-- What does a Service do that a pod IP can't?
-- Which component actually receives your browser's request, and where does it send it?
+:::details Which component actually receives your browser's request, and where does it send it?
+Traefik (the ingress controller) receives it on port 80. It reads the Ingress rules, picks the Service that matches the hostname, and the Service sends it to one of its endpoints.
+:::
+
+:::details You get a 503 from Traefik. What do you check first?
+`kubectl get endpoints <service>`. If it is empty, the Service's selector does not match any pod's labels.
+:::
 
 Docs: svc ing dns k3snet dbgsvc
 
 ## Day 5: Config, Secrets, limits and probes
 Goal: Make an app configurable and self-healing, and see how Kubernetes enforces resource limits.
 
-### Learn (25 min)
-- ConfigMaps hold plain configuration. Secrets hold sensitive values, but they are only base64-encoded by default, not encrypted, so treat them as sensitive and never commit real ones to git.
-- Both can be injected as environment variables or mounted as files.
-- Requests are what the scheduler reserves. Limits are the cap the kernel enforces.
-- Liveness probes restart a stuck container. Readiness probes keep traffic away until it's ready.
-- **How to learn this:**
-  - **Anchor:** Requests are for the scheduler, limits are for the kernel, readiness controls traffic and liveness controls restarts.
-  - **Break it:** Trigger one `OOMKilled`, one `Pending` from an oversized request, and one restart loop from a bad liveness path. Read `Last State` and the events for each.
-  - **Recall:** Say out loud which probe removes a pod from a Service and which restarts it, then which of env vars and mounted files update live.
-  - **Log in `notes/mistakes.md`:** Each failure's status word and the one field that caused it.
-  - **Next:** Day 6 moves to data that must survive all these restarts.
-- **Tutorial (optional):** [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/). Go to: Define a liveness command, then Define readiness probes. Why: small self-contained pod examples that show each probe type failing and recovering. About 20 min.
-
-### Do
-1. Save a custom `index.html` as `phase-01-foundations/week-01/web/index.html`, put it in a ConfigMap and mount it into your nginx pods at `/usr/share/nginx/html`. Edit the ConfigMap, then see how long the change takes to appear.
-2. Create a Secret with `kubectl create secret generic`, expose it to a pod as an environment variable, and decode it with `kubectl get secret -o yaml` plus `base64 -d` to see how thin the protection is.
-3. Add CPU and memory requests and limits to your Deployment.
-4. Set the memory limit too low for a memory-hungry process until the pod is `OOMKilled`. Find the reason in `kubectl describe pod` (look for `Last State`).
-5. Set a CPU request larger than your node has and watch pods sit in `Pending`. Read the scheduling event.
-6. Add a readiness probe and a liveness probe on `/`. Point the liveness probe at a path that doesn't exist and watch the restart count climb.
-7. Run `kubectl top pods` (metrics-server is built into K3s) to see real usage.
-8. Commit. Restore `web/deployment.yaml` to a working state (sensible limits, a request that fits the node, both probes on `/`), apply it, and save the ConfigMap as a manifest. Do not save the Secret: it was created with `kubectl` on purpose, and `*-secret.yaml` is in `.gitignore` as a second guard.
-   ```bash
-   cd ~/k8s-lab
-   kubectl create configmap web-html --from-file=phase-01-foundations/week-01/web/index.html --dry-run=client -o yaml > phase-01-foundations/week-01/web/configmap.yaml
-   git add phase-01-foundations/week-01/web && git status
-   git commit -m "feat(week-01): web config, limits and probes" && git push
-   ```
-
-:::details
-```text The container part of the Deployment
-kubectl create configmap web-html --from-file=index.html
-kubectl create secret generic web-secret --from-literal=API_KEY=change-me
-
-# spec.template.spec in deployment.yaml
-containers:
-  - name: nginx
-    image: docker.io/library/nginx:stable
-    env:
-      - name: API_KEY
-        valueFrom:
-          secretKeyRef: {name: web-secret, key: API_KEY}
-    resources:
-      requests: {cpu: 50m, memory: 64Mi}
-      limits: {memory: 128Mi}
-    readinessProbe:
-      httpGet: {path: /, port: 80}
-      periodSeconds: 5
-    livenessProbe:
-      httpGet: {path: /, port: 80}
-      initialDelaySeconds: 5
-      periodSeconds: 10
-    volumeMounts:
-      - {name: html, mountPath: /usr/share/nginx/html}
-volumes:
-  - name: html
-    configMap: {name: web-html}
-```
+:::note
+**Outside reading needed today: none.** Everything is on this page. Two exercises pull a small test image (`polinux/stress`) from Docker Hub, which your cluster downloads for you.
 :::
 
+### Learn (25 min)
+
+#### Settings should not be baked into the app
+If the welcome page text or a database address is written into the container image, changing it means building a new image. Kubernetes lets you keep settings *outside* the image and hand them to the pod when it starts. Two objects do this:
+- A **ConfigMap** holds ordinary settings: a card of key-value pairs or a whole file's text.
+- A **Secret** holds sensitive values, such as passwords. It works the same way, but be careful about the word "secret": by default the values are only **base64-encoded**, which is a way of writing text, not a lock. Anyone who can read the Secret can decode it in one command, and you will do exactly that in step 2. Secrets are handled with more care by the cluster (not printed in some places, can be locked down with permissions), but never think of one as encrypted, and never commit a real one to git.
+
+Either can reach the app in two ways:
+- as **environment variables**: set once, when the container starts. Changing the ConfigMap or Secret later does **not** change a running container's variables. You must restart the pod.
+- as **files**: the ConfigMap's keys appear as files in a folder inside the container. When you edit the ConfigMap, the files are updated in the running pod after a short delay (up to about a minute or two).
+
+#### Requests and limits: reserving a table versus a spending cap
+Every container can declare two numbers for CPU and for memory:
+- A **request** is what you *reserve*. The scheduler (Day 1) only puts the pod on a node that has this much free, like booking a table for four. It is a promise about placement, not a cap on use.
+- A **limit** is the cap. Go over a memory limit and the kernel kills the container (status **`OOMKilled`**, "out of memory killed"). Go over a CPU limit and the container is merely slowed down, not killed.
+
+Units: `100m` of CPU means 100 "millicores", a tenth of one core. `128Mi` is 128 mebibytes of memory (about 134 MB).
+
+If a pod asks for more than any node can offer, the scheduler cannot place it and it sits in **`Pending`**.
+
+#### Probes: asking the app "are you OK?"
+A **probe** is a check that the kubelet runs against your container on a timer, such as "request `/` and expect a success code". There are two you need today:
+- **Liveness probe**: "are you alive, or stuck?" If it fails enough times in a row, the kubelet **restarts the container**. The fix for a frozen app.
+- **Readiness probe**: "are you ready for customers?" If it fails, the pod is **removed from the Service's endpoints** (Day 4's list) but **not restarted**. The fix for an app that is still warming up or temporarily overloaded.
+
+(There is also a *startup* probe for very slow starters. You will meet it later.) The one thing to remember: **liveness restarts, readiness hides.**
+
+### Do
+Here is the final Deployment you are working towards, so you can see the whole shape first. Do not save it yet: you will build it up in pieces below by editing your Day 3 file, and you can compare at the end.
+
+```yaml deployment.yaml, where you will end up today
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: nginx
+          image: docker.io/library/nginx:stable
+          ports:
+            - containerPort: 80
+          env:
+            - name: API_KEY                 # an environment variable inside the container
+              valueFrom:
+                secretKeyRef:               # whose value comes from a Secret
+                  name: web-secret
+                  key: API_KEY
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}   # reserve a small slice
+            limits: {memory: 128Mi}              # cap memory at 128 MiB
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: 80}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: html                    # mount the volume named "html"...
+              mountPath: /usr/share/nginx/html   # ...at this folder in the container
+      volumes:
+        - name: html
+          configMap:
+            name: web-html                  # ...which is filled from this ConfigMap
+```
+
+1. **A ConfigMap as a file.** Make a custom page and turn it into a ConfigMap:
+   ```bash
+   cd ~/k8s-lab
+   echo '<h1>Hello from a ConfigMap, version 1</h1>' > phase-01-foundations/week-01/web/index.html
+   kubectl create configmap web-html --from-file=phase-01-foundations/week-01/web/index.html
+   kubectl describe configmap web-html
+   ```
+   You should see `configmap/web-html created`, and the describe shows a key called `index.html` holding your text. Now add the `volumes:` section and the `volumeMounts:` lines from the final file above to your `web/deployment.yaml` (type them), and apply:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   kubectl rollout status deploy/web
+   curl -H "Host: web.lab.test" http://localhost
+   ```
+   You should see your heading. The ConfigMap key became a file named `index.html` in nginx's folder, replacing nginx's default page. Now change the ConfigMap and time how long the pod takes to notice:
+   ```bash
+   echo '<h1>Hello from a ConfigMap, version 2</h1>' > phase-01-foundations/week-01/web/index.html
+   kubectl create configmap web-html --from-file=phase-01-foundations/week-01/web/index.html --dry-run=client -o yaml | kubectl apply -f -
+   kubectl exec deploy/web -- cat /usr/share/nginx/html/index.html
+   ```
+   Run the last line every ten seconds or so. At first it prints version 1; within about a minute or two it switches to version 2, with no restart. (The `--dry-run ... | kubectl apply -f -` pattern is the standard way to update a ConfigMap from a file.)
+
+2. **A Secret as an environment variable, and why it is not secret.**
+   ```bash
+   kubectl create secret generic web-secret --from-literal=API_KEY=change-me
+   ```
+   Now add the `env:` block from the final file to the Deployment and apply it (the pods are replaced because their blueprint changed). Check the variable reached the container:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   kubectl rollout status deploy/web
+   kubectl exec deploy/web -- printenv API_KEY
+   ```
+   You should see `change-me`. Now look at how Kubernetes stored it, and decode it:
+   ```bash
+   kubectl get secret web-secret -o yaml
+   echo Y2hhbmdlLW1l | base64 -d
+   ```
+   The YAML shows `API_KEY: Y2hhbmdlLW1l`, which looks scrambled. The `base64 -d` line turns it straight back into `change-me`. That is how thin the protection is: anyone who can run `kubectl get secret` can read it.
+
+   Two more facts to prove to yourself. First, change the Secret and see the running pod ignore it:
+   ```bash
+   kubectl create secret generic web-secret --from-literal=API_KEY=new-value --dry-run=client -o yaml | kubectl apply -f -
+   kubectl exec deploy/web -- printenv API_KEY
+   ```
+   It still says `change-me`: environment variables are fixed when the container starts. `kubectl rollout restart deploy/web` makes new pods, and after that the value is `new-value`. Second, this Secret exists only in the cluster, not in your repo, on purpose. Remember that: if you wipe the cluster, you must recreate it, or the pods will fail with `CreateContainerConfigError`. Day 7 handles this with a script.
+
+3. **Add requests and limits** to the Deployment (copy the `resources:` block from the final file in), apply, and look at what Kubernetes recorded:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   kubectl describe pod -l app=web | grep -A4 -E "Limits|Requests"
+   ```
+   You should see the `128Mi` limit and the `50m` and `64Mi` requests.
+
+4. **Break it: get a pod `OOMKilled`.** nginx will not use much memory, so use a test image whose whole job is to eat it. Save this as `phase-01-foundations/week-01/pods/oom.yaml` and apply it:
+   ```yaml oom.yaml
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     name: oom
+   spec:
+     restartPolicy: Never       # do not restart it, so you can read what happened
+     containers:
+       - name: stress
+         image: docker.io/polinux/stress
+         command: ["stress"]
+         args: ["--vm", "1", "--vm-bytes", "200M", "--vm-hang", "1"]   # try to use 200 MB
+         resources:
+           limits:
+             memory: 100Mi      # but only 100 MiB is allowed
+   ```
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/pods/oom.yaml
+   kubectl get pod oom
+   kubectl describe pod oom
+   ```
+   After a few seconds the status becomes `OOMKilled` (the pod runs, grabs memory, and is killed when it passes 100 MiB). In the describe output look under `State` (or `Last State`): `Reason: OOMKilled` and `Exit Code: 137`. That is how you recognise a memory-limit kill. Delete it: `kubectl delete pod oom`.
+
+5. **Break it: a pod that asks for too much.** Save this as `phase-01-foundations/week-01/pods/big.yaml`, apply it, and look:
+   ```yaml big.yaml
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     name: big
+   spec:
+     containers:
+       - name: nginx
+         image: docker.io/library/nginx:stable
+         resources:
+           requests:
+             cpu: "100"        # one hundred CPU cores. Your machine does not have that.
+   ```
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/pods/big.yaml
+   kubectl get pod big
+   kubectl describe pod big
+   ```
+   The pod stays `Pending` forever. In Events you should see a `FailedScheduling` line saying something like `0/1 nodes are available: 1 Insufficient cpu`. The scheduler looked at the only node, saw it could not reserve 100 cores, and gave up. Delete it: `kubectl delete pod big`. Note how different this is from `OOMKilled`: `Pending` means it never started; `OOMKilled` means it started and was killed.
+
+6. **Add probes, then break the liveness probe.** Add the `readinessProbe` and `livenessProbe` blocks from the final file and apply. Both ask nginx for `/`. Then change the **liveness** probe's path to something that does not exist, `/nope`, and apply again:
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   kubectl get pods -w
+   ```
+   Watch for a minute (stop with Ctrl+C). nginx answers `404` for `/nope`, which counts as a failed probe. After a few failures in a row the RESTARTS column for the new pod climbs from 0 to 1, then 2. Look at why:
+   ```bash
+   kubectl describe pod -l app=web | grep -E "Liveness|Killing|Unhealthy"
+   ```
+   You should see `Liveness probe failed: HTTP probe failed with statuscode: 404` and `Container nginx failed liveness probe, will be restarted`. **Liveness restarts.**
+
+   Now the contrast: put liveness back to `/`, and change the **readiness** path to `/nope`. Apply, and watch the pod:
+   ```bash
+   kubectl get pods
+   kubectl get endpoints web
+   ```
+   The new pod shows `0/1` under READY and 0 restarts: it is running but not ready, and it is not in the endpoints list (the old, ready pods are). **Readiness hides.** Put readiness back to `/` and apply.
+
+7. **See real usage.** metrics-server is built into K3s:
+   ```bash
+   kubectl top pods
+   ```
+   You should see CPU and memory for each pod, such as `web-xxxx  1m  3Mi`. If you get `Metrics API not available`, wait a minute and retry.
+
+8. **Clean up and commit.** Make sure `web/deployment.yaml` matches the final version at the top (both probes on `/`, `replicas: 2`) and apply it. Save the ConfigMap as a manifest. Do **not** save the Secret; it was created with `kubectl` on purpose, and `*-secret.yaml` is in `.gitignore` as a second guard.
+   ```bash
+   cd ~/k8s-lab
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   kubectl create configmap web-html --from-file=phase-01-foundations/week-01/web/index.html --dry-run=client -o yaml > phase-01-foundations/week-01/web/configmap.yaml
+   git add phase-01-foundations/week-01 && git status
+   git commit -m "feat(week-01): web config, limits and probes" && git push
+   ```
+   Check that `git status` lists no password before you commit. Log each failure in `notes/mistakes.md`: its status word and the one field that caused it (`OOMKilled`: memory limit; `Pending`: cpu request; restart loop: liveness path).
+
 ### Check yourself
-- Why can editing a Secret or ConfigMap not update an environment variable in a running pod?
-- What's the difference between a pod being `Pending` and `CrashLoopBackOff`?
+:::details Why can editing a Secret or ConfigMap not update an environment variable in a running pod?
+Environment variables are copied into the container once, when it starts. Files mounted from a ConfigMap are refreshed in the running pod; env vars are not, so you need a restart.
+:::
+
+:::details What is the difference between a pod being `Pending` and `CrashLoopBackOff`?
+`Pending` means it has not started yet, usually because the scheduler cannot find a node with enough resources. `CrashLoopBackOff` means it started, crashed, and Kubernetes keeps restarting it with longer waits between tries.
+:::
+
+:::details Which probe restarts the container, and which removes the pod from a Service?
+Liveness restarts. Readiness takes the pod out of the Service's endpoints without restarting it.
+:::
+
+:::details What is the difference between a request and a limit?
+A request is what the scheduler reserves when placing the pod. A limit is the cap enforced while it runs: over a memory limit means `OOMKilled`, over a CPU limit means slowed down.
+:::
 
 Docs: cm sec res probes
 
 ## Day 6: Persistent storage and a database
 Goal: Run a stateful app and prove its data survives the pod being destroyed.
 
+:::note
+**Outside reading needed today: none.** Everything is on this page.
+:::
+
 ### Learn (25 min)
-- Container filesystems are ephemeral, so data you want to keep needs a volume.
-- PersistentVolumeClaim (PVC): a request for storage. PersistentVolume (PV): the storage that satisfies it. StorageClass: how storage is provisioned.
-- K3s includes the local-path provisioner as the default StorageClass, which creates directories on the node's disk. It's simple and fine for a lab, but it isn't replicated.
-- A reclaim policy of `Delete` means deleting the PVC deletes the data.
-- **How to learn this:**
-  - **Anchor:** Container storage is disposable; a PersistentVolumeClaim ties data to a claim, not to a pod.
-  - **Break it:** Delete the pod and check the row survives; then delete the Deployment and PVC and look in `/var/lib/rancher/k3s/storage/` to see the data go.
-  - **Recall:** Write a PVC and the volume mount for a database from memory, then name the access mode and reclaim policy you got.
-  - **Log in `notes/mistakes.md`:** Anything that stayed `Pending` and the reason local-path gave.
-  - **Next:** Day 7 combines every object from this week into one app you can rebuild from git.
-- **Tutorial (optional):** [Run a Single-Instance Stateful Application](https://kubernetes.io/docs/tasks/run-application/run-single-instance-stateful-application/). Go to: Deploy MySQL, then Accessing the MySQL instance. Why: the official walk-through of a MySQL Deployment with a PersistentVolumeClaim, to compare with your own database. About 20 min.
+
+#### The problem: a container's own disk is a whiteboard
+Anything a container writes to its own filesystem vanishes when the container is replaced, and you now know pods get replaced all the time. For a web server that does not matter. For a database it is a disaster: every restart would wipe your data.
+
+The answer is to keep the data somewhere that outlives the pod and plug it into the new pod.
+
+#### Three objects: locker, rental request, locker company
+Think of a storage-locker business.
+- A **PersistentVolume (PV)** is one actual locker: a real piece of storage.
+- A **PersistentVolumeClaim (PVC)** is your rental request: "I need 1 GiB, to be used by one tenant at a time." Your pod refers to the *claim*, never to a specific locker.
+- A **StorageClass** is the locker company's rulebook: how to build a locker when a request comes in. This is called **dynamic provisioning**: you ask, and a PV is created for you.
+
+The key idea: the claim, not the pod, owns the data. Delete the pod and the new pod plugs into the same claim and finds the same files.
+
+On K3s the default StorageClass is `local-path`. Its "lockers" are just folders on the server's disk under `/var/lib/rancher/k3s/storage/`. That is simple and fine for a lab, but the data lives on one machine and is not copied anywhere, so it is not safe for data you care about. (Week 6 meets better options.)
+
+Two settings worth knowing:
+- **Access mode** `ReadWriteOnce` means one node at a time can write it. Right for a single database.
+- **Reclaim policy** `Delete` means that when you delete the claim, the locker and its contents are deleted too. You will prove this in step 7.
+
+local-path also uses `WaitForFirstConsumer`: it does not build the folder until a pod actually needs it. So a new PVC shows `Pending` until something uses it. That is normal, not a fault.
+
+#### Why a database Deployment uses `Recreate`
+Normally a Deployment starts the new pod before stopping the old one. A database must never have two copies writing to the same files, so for it you set the strategy to `Recreate`: stop the old, then start the new.
 
 ### Do
-1. Run `kubectl get storageclass` and note the default.
-2. Write a PVC requesting 1Gi, saved as `phase-01-foundations/week-01/db/pvc.yaml`, and apply it. Note that it may stay `Pending` until a pod uses it, which is normal with local-path.
-3. Write a Deployment (1 replica) for PostgreSQL or MariaDB, saved as `phase-01-foundations/week-01/db/deployment.yaml`. Take the password from a Secret, and mount the PVC at the database's data directory.
-4. Create a table and insert a row with `kubectl exec`.
-5. Delete the pod. When the replacement starts, confirm your row is still there.
-6. Find where the data lives on the host disk under `/var/lib/rancher/k3s/storage/`.
-7. Delete the Deployment and PVC, then check that the data directory is gone. This is the reclaim policy in action.
-8. Commit. Create the Secret with `kubectl` only, never as a file, then check `git status` lists no password before you commit:
+1. **Look at what storage the cluster offers.**
+   ```bash
+   kubectl get storageclass
+   ```
+   You should see one line, roughly `local-path (default)   rancher.io/local-path   Delete   WaitForFirstConsumer`. The `(default)` means claims that do not name a class get this one. `Delete` is the reclaim policy.
+
+2. **Write the claim.** Save as `phase-01-foundations/week-01/db/pvc.yaml` (create the folder first) and apply it:
+   ```yaml pvc.yaml
+   apiVersion: v1
+   kind: PersistentVolumeClaim
+   metadata:
+     name: db-data
+   spec:
+     accessModes: [ReadWriteOnce]      # one node at a time
+     resources:
+       requests:
+         storage: 1Gi                  # how much space
+   ```
+   ```bash
+   mkdir -p ~/k8s-lab/phase-01-foundations/week-01/db && cd ~/k8s-lab
+   kubectl apply -f phase-01-foundations/week-01/db/pvc.yaml
+   kubectl get pvc
+   ```
+   The STATUS is `Pending`. That is expected: nothing uses it yet, and local-path waits.
+
+3. **Write a PostgreSQL Deployment.** First create its password as a Secret with `kubectl`, never as a file:
+   ```bash
+   kubectl create secret generic db-secret --from-literal=POSTGRES_PASSWORD=change-me
+   ```
+   Then type this into `phase-01-foundations/week-01/db/deployment.yaml`:
+   ```yaml deployment.yaml
+   apiVersion: apps/v1
+   kind: Deployment
+   metadata:
+     name: db
+   spec:
+     replicas: 1
+     strategy:
+       type: Recreate                  # never two pods on one volume
+     selector:
+       matchLabels:
+         app: db
+     template:
+       metadata:
+         labels:
+           app: db
+       spec:
+         containers:
+           - name: postgres
+             image: docker.io/library/postgres:17
+             envFrom:
+               - secretRef:
+                   name: db-secret     # every key in the Secret becomes an env var
+             env:
+               - name: PGDATA          # keep data in a sub-folder of the mount
+                 value: /var/lib/postgresql/data/pgdata
+             volumeMounts:
+               - name: data
+                 mountPath: /var/lib/postgresql/data
+         volumes:
+           - name: data
+             persistentVolumeClaim:
+               claimName: db-data      # plug in the claim from step 2
+   ```
+   `envFrom` is a shortcut: instead of listing variables one by one, it turns *every* key in the Secret into a variable. The official Postgres image reads `POSTGRES_PASSWORD` to set its admin password. `PGDATA` points at a sub-folder because Postgres refuses to start if the mount's top folder already contains something, which a fresh volume can.
+   ```bash
+   kubectl apply -f phase-01-foundations/week-01/db/deployment.yaml
+   kubectl rollout status deploy/db
+   kubectl get pvc
+   kubectl get pv
+   ```
+   The claim should now be `Bound`, and `get pv` shows a new volume with a long name like `pvc-8f3a...`. Kubernetes built the locker the moment the pod needed it. If the pod is not Ready, `kubectl logs deploy/db` shows why.
+
+4. **Put some data in.** Run SQL inside the pod, creating a table and inserting a row, then read it back:
+   ```bash
+   kubectl exec deploy/db -- psql -U postgres -c "create table t(x int); insert into t values (1);"
+   kubectl exec deploy/db -- psql -U postgres -c "select * from t;"
+   ```
+   You should see `INSERT 0 1` after the first command, then a table with one row: `x` is `1`.
+
+5. **Kill the pod and check the data survived.**
+   ```bash
+   kubectl delete pod -l app=db
+   kubectl get pods -w
+   ```
+   Wait until the new `db-...` pod is `1/1 Running` (Ctrl+C to stop watching), then query again. If you get a connection error, Postgres is still starting; wait five seconds and retry:
+   ```bash
+   kubectl exec deploy/db -- psql -U postgres -c "select * from t;"
+   ```
+   The row is still there. The pod was replaced, but the claim and its data were not.
+
+6. **Find the data on the host.** The locker is just a folder:
+   ```bash
+   sudo ls /var/lib/rancher/k3s/storage/
+   ```
+   You should see a folder like `pvc-8f3a..._default_db-data`. (`sudo` is needed because the folder belongs to root.) Look inside it with `sudo ls` and you will see the `pgdata` folder.
+
+7. **Break it: delete the claim and watch the data go.** Delete the Deployment first (so nothing is using the claim), then the claim:
+   ```bash
+   kubectl delete deploy db
+   kubectl delete pvc db-data
+   kubectl get pv
+   sudo ls /var/lib/rancher/k3s/storage/
+   ```
+   `get pv` shows no volumes, and the folder is gone (it can take a few seconds). That is the reclaim policy `Delete`. The data survives a *pod* being deleted but not the *claim*. Remember this before you ever delete a PVC.
+
+8. **Commit.** The Secret was made with `kubectl` and is not in the repo. Check `git status` shows no password before you commit:
    ```bash
    cd ~/k8s-lab
    git add phase-01-foundations/week-01/db && git status
    git commit -m "feat(week-01): postgres with a persistent volume claim" && git push
    ```
 
-:::details
-```text PostgreSQL with a PVC and a Secret
-kubectl create secret generic db-secret --from-literal=POSTGRES_PASSWORD=change-me
-
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: {name: db-data}
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 1Gi}}
----
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: db}
-spec:
-  replicas: 1
-  strategy: {type: Recreate}     # never two pods on one volume
-  selector: {matchLabels: {app: db}}
-  template:
-    metadata: {labels: {app: db}}
-    spec:
-      containers:
-        - name: postgres
-          image: docker.io/library/postgres:17
-          envFrom: [{secretRef: {name: db-secret}}]
-          env: [{name: PGDATA, value: /var/lib/postgresql/data/pgdata}]
-          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
-      volumes:
-        - name: data
-          persistentVolumeClaim: {claimName: db-data}
-
-# then:
-kubectl exec -it deploy/db -- psql -U postgres -c "create table t(x int); insert into t values (1);"
-kubectl delete pod -l app=db
-kubectl exec -it deploy/db -- psql -U postgres -c "select * from t;"
-```
-:::
-
 :::note
-If you want a preview of what's next, read about StatefulSets, which exist for exactly this kind of workload.
+If you want a preview of what is next, read about StatefulSets, which exist for exactly this kind of workload. They are optional reading for much later.
 :::
 
 ### Check yourself
-- Why can't you safely run 3 replicas of this database Deployment against one local-path volume?
-- What would you need before this setup was safe for data you care about? (Think backups.)
+:::details Why can you not safely run 3 replicas of this database Deployment against one local-path volume?
+Three database processes writing to the same files would corrupt them. `ReadWriteOnce` and a single folder on one node mean it is built for one writer. Real replicated databases need their own replication, not just more pods.
+:::
+
+:::details What would you need before this setup was safe for data you care about?
+Backups at the very least: the data sits on one disk on one machine, with no copy. Ideally also replicated storage and a database that handles failover.
+:::
+
+:::details What survives when you delete a pod, and what does not survive when you delete the PVC?
+The data survives pod deletion because the claim owns it. Deleting the PVC deletes the volume and, with the `Delete` reclaim policy, the data.
+:::
 
 Docs: pv sc k3sst sts
 
 ## Day 7: Mini project, rebuild and review
-Goal: Combine everything into one small app, then prove you can destroy the cluster and rebuild it from git. Allow about 2 hours.
+Goal: Combine everything into one small app, then prove you can destroy the cluster and rebuild it from git. Allow about 2 to 3 hours.
 
-### Learn (15 min)
-- This project is the proof that you can build, break and rebuild with nothing but the repo. The `k8s-lab` repo you created on Day 0 is what makes the rebuild possible: anything not committed is gone after the wipe.
-- Every object you have met this week appears again here, so each one you cannot explain is the next thing to revise.
-- **How to learn this:**
-  - **Anchor:** The week's objects are one chain: Deployment, Service, Ingress, config, storage. Each one exists because the previous one has a gap.
-  - **Break it:** Delete the app pod, then the database pod, and watch the recovery. Wipe K3s and rebuild from the repo, noting every manual fix you needed.
-  - **Recall:** Without notes, explain what happens between `kubectl apply -f deployment.yaml` and a container starting.
-  - **Log in `notes/mistakes.md`:** Every step the rebuild needed that was not in git; each is a gap in the repo.
-  - **Next:** Week 2 starts with everyday git on the commits you have just made, then branches, bisect and the tools that speed you up.
+:::note
+**Outside reading: only if something does not match.** This project uses Wiki.js, a wiki that stores its pages in PostgreSQL. The settings below are written from Wiki.js's documented environment variables, but I have not run this exact setup. If the app cannot connect to its database, the place to check the current variable names is the Wiki.js install docs at `docs.requarks.io` (look for the Docker and database sections). Everything else is on this page.
+:::
+
+### Learn (20 min)
+
+#### What you are building
+Until now you ran single objects. A real app is several objects that depend on each other. Here is the whole picture, and it is Days 3 to 6 joined together:
+
+```text The wiki project
+browser → Ingress (wiki.lab.test) → Service "wiki" → wiki pods (the app)
+                                                          │ talks to "wiki-db" by name
+                                                          ▼
+                              Service "wiki-db" → database pod → PVC (the data)
+
+Settings: a ConfigMap (host, port, user, database name)
+Password: a Secret, created by a script that is NOT in git
+```
+
+Two things are new compared with the last four days:
+- **The app finds the database by its Service name.** The app is told `DB_HOST=wiki-db`. Cluster DNS turns that name into the database Service's address (Day 4). That means the database needs its own Service, even though nothing outside the cluster talks to it.
+- **Order does not matter as much as you would think.** If the wiki pod starts before the database is ready, it will fail to connect and crash, Kubernetes restarts it, and eventually the database is up and it works. You may see a restart or two. That is the self-healing from Day 5, not a bug.
+
+#### One command to deploy it all: Kustomize
+You will keep the project in one folder with a file called `kustomization.yaml` that lists the other files. Then `kubectl apply -k .` (the `-k` means "use Kustomize") applies them all in one go. This is also the thing that makes the rebuild possible: the folder is the whole app. (Kustomize can do much more, such as patching per environment. That is week 2.)
+
+#### Why a script for the password
+The password must be in the cluster but not in git. So you write a small script that creates the Secret, keep the script out of git too, and run it by hand after a rebuild. This is a stop-gap: in phase 7 you will meet Sealed Secrets, which let you commit an *encrypted* secret safely.
 
 ### Do
-1. Pick a small app with a database. Good options are a wiki, a link shortener, or a simple note-taking app that publishes a container image.
-2. Deploy it using what you've learned: a Deployment, a database with a PVC, a Secret for credentials, a ConfigMap for settings, a Service, an Ingress with a hostname, and probes and resource limits on every container.
-3. Organise the manifests in the `k8s-lab` repo under `phase-01-foundations/week-01/project/`, one folder per app, and add a `kustomization.yaml` so a single `kubectl apply -k .` deploys everything. Kustomize is built into `kubectl`.
+Build this in two halves, checking each works before you start the next. That is how you build anything bigger than a pod: one piece, test, next piece.
+
+1. **Prepare the folder, and protect the script first.** Add the script's name to `.gitignore` *before* you write it, so it cannot be committed by accident:
+   ```bash
+   cd ~/k8s-lab
+   echo 'create-secrets.sh' >> .gitignore
+   mkdir -p phase-01-foundations/week-01/project && cd phase-01-foundations/week-01/project
+   ```
+
+2. **Write the secrets script** and create the Secret. This makes a random database password that only the cluster knows:
+   ```bash
+   cat > create-secrets.sh <<'EOF'
+   #!/usr/bin/env bash
+   kubectl create secret generic wiki-secret --from-literal=DB_PASS="$(openssl rand -hex 16)"
+   EOF
+   chmod +x create-secrets.sh
+   ./create-secrets.sh
+   ```
+   You should see `secret/wiki-secret created`. Run `git status` from the repo root: `create-secrets.sh` must **not** appear. If it does, your `.gitignore` line is missing.
+
+3. **First half: the database.** Write the manifests below. They use the same pieces as Day 6, plus a Service, a readiness probe and resource limits (every container in this project gets probes and limits). Type them yourself using Day 6 as your guide, and compare with the reference solution if you get stuck:
+   - `db-pvc.yaml`: a 1Gi PersistentVolumeClaim called `wiki-db-data`.
+   - `db.yaml`: a Deployment called `wiki-db` (Postgres, `Recreate` strategy, the PVC mounted) **and** a Service called `wiki-db` on port 5432, in one file separated by a line of `---`.
+
+   Apply and check:
+   ```bash
+   kubectl apply -f db-pvc.yaml -f db.yaml
+   kubectl rollout status deploy/wiki-db
+   kubectl get pods,svc,pvc
+   ```
+   You should see the database pod `1/1 Running`, a `wiki-db` Service, and the claim `Bound`. Check the database answers: `kubectl exec deploy/wiki-db -- pg_isready -U wiki` should print `accepting connections`.
+
+4. **Second half: the app.** Write:
+   - `app-config.yaml`: a ConfigMap with the database settings (host `wiki-db`, port, user, database name, type).
+   - `app.yaml`: a Deployment `wiki` for the app, whose container gets the ConfigMap's values as environment variables and the password from the Secret.
+   - `service.yaml`: a Service `wiki` that forwards port 80 to the app's port 3000.
+   - `ingress.yaml`: an Ingress for `wiki.lab.test`.
+
+   Apply, then watch the app start:
+   ```bash
+   kubectl apply -f app-config.yaml -f app.yaml -f service.yaml -f ingress.yaml
+   kubectl get pods -w
+   kubectl logs deploy/wiki -f
+   ```
+   Wiki.js takes a minute to start. In the logs you should see it connect to the database and then report that it is listening on port 3000 (stop the log with Ctrl+C). The pod may restart once if it came up before the database did. If it keeps crashing, `kubectl logs deploy/wiki --previous` shows why the last attempt died; a database connection error means the settings or the password do not match.
+
+   Then add `wiki.lab.test` to your hosts file (Day 4, step 5) and open `http://wiki.lab.test`. You should see Wiki.js's first-run setup page asking you to create an administrator. Use any email and a throwaway password, finish the wizard, and create a page. That proves the whole chain: browser, Ingress, Service, app, database, volume.
+
+:::details Reference solution: all the manifests (try your own first)
+```yaml db-pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wiki-db-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+```
+```yaml db.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wiki-db
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: wiki-db
+  template:
+    metadata:
+      labels:
+        app: wiki-db
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:17
+          env:
+            - name: POSTGRES_USER
+              value: wiki
+            - name: POSTGRES_DB
+              value: wiki
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wiki-secret
+                  key: DB_PASS
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "wiki", "-d", "wiki"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "wiki", "-d", "wiki"]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: wiki-db-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wiki-db
+spec:
+  selector:
+    app: wiki-db
+  ports:
+    - port: 5432
+      targetPort: 5432
+```
+```yaml app-config.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wiki-config
+data:
+  DB_TYPE: postgres
+  DB_HOST: wiki-db
+  DB_PORT: "5432"
+  DB_USER: wiki
+  DB_NAME: wiki
+```
+```yaml app.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wiki
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wiki
+  template:
+    metadata:
+      labels:
+        app: wiki
+    spec:
+      containers:
+        - name: wiki
+          image: ghcr.io/requarks/wiki:2
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: wiki-config
+          env:
+            - name: DB_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: wiki-secret
+                  key: DB_PASS
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          readinessProbe:
+            httpGet: {path: /, port: 3000}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /, port: 3000}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 5
+```
+```yaml service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: wiki
+spec:
+  selector:
+    app: wiki
+  ports:
+    - port: 80
+      targetPort: 3000
+```
+```yaml ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wiki
+spec:
+  rules:
+    - host: wiki.lab.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: wiki
+                port:
+                  number: 80
+```
+:::
+
+5. **Tie it together with Kustomize.** Add `kustomization.yaml` to the project folder listing every manifest, in this order (the database first). Note it does **not** include `create-secrets.sh`, because the Secret is made separately:
    ```yaml kustomization.yaml
    resources:
      - db-pvc.yaml
@@ -750,38 +1656,70 @@ Goal: Combine everything into one small app, then prove you can destroy the clus
      - service.yaml
      - ingress.yaml
    ```
-4. Keep any real Secret out of git. Create it by hand or with a script that isn't committed (`create-secrets.sh` is not in `.gitignore`, so add it there before you write it).
-5. Commit and push the project, then check from a fresh clone that everything the rebuild needs is in it:
+   Preview what it would send, then apply it. Since everything is already running, you should see `unchanged` on every line:
+   ```bash
+   kubectl kustomize .
+   kubectl apply -k .
+   ```
+
+6. **Commit and push, then prove a fresh clone has everything.** Cloning into a new folder and listing it shows what a rebuild would actually have:
    ```bash
    cd ~/k8s-lab
-   echo 'create-secrets.sh' >> .gitignore
    git add .gitignore phase-01-foundations/week-01/project && git status
-   git commit -m "feat(week-01): app and database project with kustomize" && git push
-   git clone git@github.com:you/k8s-lab.git /tmp/k8s-lab-check && ls /tmp/k8s-lab-check/phase-01-foundations/week-01/project
+   git commit -m "feat(week-01): wiki and database project with kustomize" && git push
+   rm -rf /tmp/k8s-lab-check
+   git clone git@github.com:you/k8s-lab.git /tmp/k8s-lab-check
+   ls /tmp/k8s-lab-check/phase-01-foundations/week-01/project
    ```
-6. Tear down the cluster, reinstall K3s, and redeploy from the fresh clone. Time how long it takes.
+   Check `git status` before committing: `create-secrets.sh` must not be listed. The `ls` should show the six manifests and `kustomization.yaml`, but **no** `create-secrets.sh`. That is correct. It lives only in `~/k8s-lab`.
+
+7. **Break it: kill the pods one at a time.** In one terminal run `kubectl get pods -w`. In another:
+   ```bash
+   kubectl delete pod -l app=wiki
+   ```
+   A replacement appears and the site comes back after a short wait. Now the database:
+   ```bash
+   kubectl delete pod -l app=wiki-db
+   ```
+   The wiki may show errors or restart while the database is away, then recover once the replacement database is ready, and your page is still there (the volume kept the data). Reload `http://wiki.lab.test` to confirm.
+
+8. **The real test: wipe the cluster and rebuild it from git.** Start a timer. This removes K3s and everything in it, including the wiki's data (you will redo the setup wizard):
    ```bash
    sudo /usr/local/bin/k3s-uninstall.sh
    curl -sfL https://get.k3s.io | sudo sh -
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config
-   ~/k8s-lab/phase-01-foundations/week-01/project/create-secrets.sh   # not committed
+   kubectl get nodes
+   ~/k8s-lab/phase-01-foundations/week-01/project/create-secrets.sh
    kubectl apply -k /tmp/k8s-lab-check/phase-01-foundations/week-01/project
+   kubectl get pods -w
    ```
-7. Kill the app pod and the database pod separately and confirm the app recovers.
-8. Commit. Write the rebuild time and every manual fix it needed into `notes/week-01.md` and `notes/mistakes.md`, then:
+   (You do not need to repeat the firewall step from Day 1, because the firewall rules live on the host and survived.) Wait for both pods to be `1/1 Running` and reload the site; the setup wizard appears again. Stop the timer. Everything you did by hand since the wipe, other than the secrets script and the `apply`, is a gap in your repo.
+
+9. **Write it up and commit.** In `notes/week-01.md` write the rebuild time and every manual step you needed. In `notes/mistakes.md` list anything that was not in git, since each is a gap to fix:
    ```bash
    cd ~/k8s-lab
    git add notes && git commit -m "notes: week 1 rebuild time and gaps" && git push
    ```
 
-:::note
-**Review.** Without looking at your notes, explain in your own words what happens between running `kubectl apply -f deployment.yaml` and a container starting. You should be able to name the API server, the datastore, the controller manager, the scheduler, the kubelet and containerd. If you can, the week has done its job.
+### Check yourself: say it in your own words
+Without looking at your notes, explain what happens between running `kubectl apply -f deployment.yaml` and a container starting. Try it out loud first. When you are done, open the answer and compare.
+
+:::details The answer: from `kubectl apply` to a running container
+1. `kubectl` sends your YAML to the **API server**, which checks you are allowed and that the YAML is valid.
+2. The API server saves the Deployment in the **datastore** (SQLite on K3s, etcd on kubeadm). Now it exists as desired state.
+3. The **Deployment controller** (in the controller manager) notices a new Deployment and creates a **ReplicaSet**.
+4. The **ReplicaSet controller** notices the ReplicaSet has fewer pods than it wants and creates **Pod objects**. They exist in the datastore but are not assigned to a node yet.
+5. The **scheduler** notices pods with no node, picks a suitable node for each, and records that choice.
+6. The **kubelet** on that node notices a pod assigned to it, asks **containerd** to pull the image and start the container, and then reports the pod's status back to the API server.
+Notice that nobody commands anyone: every component watches the API server and reacts to what it sees. That is the controller loop from Day 3, repeated at every step.
 :::
 
 ### What comes next
+- Week 2 starts with everyday git on the commits you have just made, then branches, bisect and the tools that speed you up.
 - Helm for packaging and installing third-party apps.
 - A second node, so you can see scheduling, node failure and drains for real.
 - Monitoring with Prometheus and Grafana, then GitOps with Argo CD or Flux.
 - When all that feels natural, the multi-node kubeadm lab.
 
 Docs: kust k3sun gbook
+
