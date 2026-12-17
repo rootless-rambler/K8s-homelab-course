@@ -17,7 +17,7 @@ The site is a single self-contained [`k8s-course-site/index.html`](k8s-course-si
 | 7 | 27–30 | GitOps capstone: Argo CD, Flux, Sealed Secrets | |
 | 8 | 31–34 | Infrastructure as code: Terraform, OpenTofu, Terragrunt, libvirt | `iac-done` |
 
-Each week has 5 evening sessions and 1 weekend session (week 1 has 8, Days 0 to 7, because Day 0 creates the `k8s-lab` repo). Each session has a goal, background, steps with copyable commands, a "break it" exercise, a collapsed reference solution, check-yourself questions, official doc links and a git commit.
+Each week has 5 evening sessions and 1 weekend session (week 1 has 8, Days 0 to 7, because Day 0 creates the `k8s-lab` repo). Each session has a goal, a plain-English explanation of the idea (with an analogy and an annotated example), steps with copyable commands that say what you should see and how to read it, "break it" exercises, collapsed answers to check-yourself questions, and a git commit. Every session says at the top, in a box, whether you need to read anything on another website ("Outside reading needed today"); the doc links at the bottom are optional extras.
 
 The site also has:
 - a git page;
