@@ -17,51 +17,51 @@ The exam was updated in February 2025 to add Helm, Kustomize, operators, extensi
 ## Concepts: What you need to understand
 
 ### Rolling updates and rollbacks
-Changing a Deployment's Pod template creates a new ReplicaSet and shifts Pods over within `maxSurge` and `maxUnavailable`. `kubectl rollout undo` scales the previous ReplicaSet back up.
+Changing a Deployment's Pod template makes a new ReplicaSet, and Pods are moved over a few at a time, limited by `maxSurge` (how many extras may exist) and `maxUnavailable` (how many may be missing). It is like swapping the cooks one at a time so the shop never closes. `kubectl rollout undo` scales the previous ReplicaSet back up.
 
-- **How to learn this:** Anchor on the ReplicaSet swap. Roll out a bad image, undo it, and say from memory how `maxSurge` and `maxUnavailable` shape the pace.
+**Taught in:** [Week 3, Day 1](#week-3)
 
 Docs: deploy
 
 ### Requests, limits and the HPA
-The scheduler places Pods by *requests*; *limits* cap usage (exceed memory and the container is OOM-killed). The HPA scales replicas on observed use against requests, so it needs metrics-server, which K3s includes.
+A *request* is the amount a Pod reserves, and the scheduler uses it to pick a node, like booking a table. A *limit* is a hard ceiling: go over on memory and the container is OOM-killed. The HPA adds or removes replicas based on use compared with the request, like a thermostat, so it needs metrics-server, which K3s includes.
 
-- **How to learn this:** Anchor on requests for placement and limits for enforcement. Cause an OOM kill and an HPA `<unknown>` by removing the request; compute a desired replica count by hand.
+**Taught in:** [Week 3, Day 3](#week-3), [Week 3, Day 4](#week-3)
 
 Docs: res hpa
 
 ### How the scheduler decides
-It filters nodes (resources, `nodeSelector`, affinity, taints) then scores the survivors. A taint repels Pods; only Pods with a matching toleration may land there. A Pending Pod's events in `kubectl describe` say which filter failed.
+A new Pod has no home, and the scheduler first filters out nodes that cannot take it (not enough resources, wrong `nodeSelector`, affinity rules, taints) and then scores the rest to pick the best. A taint on a node is a "keep out" sign; only Pods with a matching toleration may land there. If a Pod stays Pending, the events in `kubectl describe` say which filter failed.
 
-- **How to learn this:** Anchor on filter then score. Make a pod Pending three ways and read each event; name the filters without notes.
+**Taught in:** [Week 4, Day 1](#week-4), [Week 4, Day 2](#week-4), [Week 4, Day 3](#week-4)
 
 Docs: assign taint sched
 
 ### DaemonSets and static pods
-A DaemonSet runs one Pod per eligible node, like a log agent. A static pod is a manifest the kubelet runs straight from disk, which is how kubeadm runs the control plane.
+A DaemonSet runs exactly one Pod on every eligible node, like a security guard on each floor; log agents use it. A static pod is different: it is a manifest file on a node's disk and the kubelet runs it directly, with no controller involved. That is how kubeadm starts the control plane before the cluster even exists.
 
-- **How to learn this:** Anchor on who owns the pod: a controller or the kubelet. Delete each kind and see what returns; recall both manifest folders.
+**Taught in:** [Week 4, Day 4](#week-4)
 
 Docs: ds static
 
 ### Services, DNS, Ingress, Gateway API
-ClusterIP is internal, NodePort opens a port on every node, LoadBalancer asks for an external IP. CoreDNS resolves Service names. Gateway API splits Ingress into GatewayClass, Gateway and HTTPRoute so platform and app teams own separate parts.
+ClusterIP is reachable only inside the cluster, NodePort opens a port on every node, and LoadBalancer asks for an external IP. CoreDNS is the cluster's phone book that turns Service names into IPs. The Gateway API splits Ingress into GatewayClass, Gateway and HTTPRoute, so a platform team can own the entry point while app teams own their routes.
 
-- **How to learn this:** Anchor on the request path. Break one hop at a time and test from the inside out; name each hop in order without notes.
+**Taught in:** [Week 5, Day 1](#week-5), [Week 5, Day 2](#week-5), [Week 5, Day 3](#week-5), [Week 5, Day 4](#week-5)
 
 Docs: svc dns gw
 
 ### NetworkPolicy is additive
-Pods accept all traffic until a policy selects them; then only what some policy allows gets in. Policies never deny explicitly, they only allow. Deny egress and DNS breaks too, so allow port 53 to kube-dns.
+Pods accept all traffic until a policy selects them. After that, only what some policy allows gets in, like a visitor list on an office door. Policies never say "deny"; they only add allowed entries. If you block egress you also block DNS, so allow port 53 to kube-dns.
 
-- **How to learn this:** Anchor on allow-only. Apply default-deny, then egress deny, and see DNS fail; write both policies from memory.
+**Taught in:** [Week 5, Day 5](#week-5)
 
 Docs: np
 
 ### PVs, PVCs and StorageClasses
-Access modes are RWO (one node), ROX, RWX (many nodes) and RWOP (one Pod). Reclaim policy `Delete` removes the volume with its claim; `Retain` keeps it. Expansion needs `allowVolumeExpansion: true`, which `local-path` does not support.
+Access modes say who may mount a volume: RWO (one node), ROX (read-only on many), RWX (read-write on many) and RWOP (one Pod). The reclaim policy decides the volume's fate when its claim is deleted: `Delete` removes it, `Retain` keeps it. Growing a volume needs `allowVolumeExpansion: true`, which `local-path` does not support.
 
-- **How to learn this:** Anchor on binding and lifecycle. Delete a claim under `Retain` and `Delete`, and try expanding on `local-path`; recall the four access modes.
+**Taught in:** [Week 6, Day 2](#week-6), [Week 6, Day 3](#week-6), [Week 6, Day 4](#week-6)
 
 Docs: pv sc
 

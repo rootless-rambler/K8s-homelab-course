@@ -17,51 +17,51 @@ The latest release is KubeVirt v1.10.0 (18 November 2026), built against Kuberne
 ## Concepts: What you need to understand
 
 ### VM, VMI and virt-launcher
-A `VirtualMachine` is the desired VM, which can be stopped. A `VirtualMachineInstance` is the running one. Each VMI lives inside a `virt-launcher` Pod that hosts QEMU/KVM, so the scheduler, Services and NetworkPolicies treat it like any Pod.
+A `VirtualMachine` is the desired VM and can be switched off, like a Deployment. A `VirtualMachineInstance` is the running one, like a Pod. Each VMI lives inside a `virt-launcher` Pod that runs QEMU/KVM, a ship in a bottle, so the scheduler, Services and NetworkPolicies treat it like any other Pod.
 
-**How to learn this:** Anchor on VM as Deployment-like, VMI as Pod-like, with QEMU inside a launcher pod. Inspect `kubectl get vm,vmi,pod`. Recall: draw the chain from memory.
+**Taught in:** [Week 22, Day 1](#week-22), [Week 23, Day 4](#week-23)
 
 Docs: kv
 
 ### The components
-`virt-operator` installs and upgrades KubeVirt; `virt-api` and `virt-controller` run cluster-wide; `virt-handler` is a DaemonSet that manages VMs on each node.
+KubeVirt is several programs with separate jobs. `virt-operator` installs and upgrades it, `virt-api` and `virt-controller` run cluster-wide, and `virt-handler` is a DaemonSet, one per node, that actually manages the VMs on that node.
 
-**How to learn this:** Anchor on operator installs, api serves, controller schedules, handler runs on each node. Inspect `kubectl -n kubevirt get pods -o wide`. Recall: say which one is a DaemonSet.
+**Taught in:** [Week 22, Day 1](#week-22), [Week 22, Day 2](#week-22)
 
 Docs: kvarch
 
 ### CDI and DataVolumes
-The Containerized Data Importer fills PVCs with disk images. A `DataVolume` says "import this URL into a PVC of this size"; a VM can embed one as a `dataVolumeTemplate`.
+A new VM needs a disk with an operating system on it. The Containerized Data Importer fills PVCs with disk images. A `DataVolume` says "import this URL into a PVC of this size", like a removals company filling an empty room, and a VM can embed one as a `dataVolumeTemplate`.
 
-**How to learn this:** Anchor on a DataVolume as a request to fill a PVC. Inspect `kubectl get dv,pvc` and the importer pod logs. Recall: say which disks survive a VM delete.
+**Taught in:** [Week 24, Day 1](#week-24), [Week 24, Day 2](#week-24), [Week 24, Day 5](#week-24)
 
 Docs: cdi
 
 ### virtctl
-A helper CLI for what kubectl can't do: `start`, `stop`, `console`, `vnc`, `ssh`, `expose` and `migrate`.
+`kubectl` knows nothing about VM-specific actions, so `virtctl` is the VM remote control. It handles `start`, `stop`, `console`, `vnc`, `ssh`, `expose` and `migrate`, and should match the cluster's KubeVirt version.
 
-**How to learn this:** Anchor on virtctl as what kubectl cannot do. Practise `virtctl console`, `ssh`, `expose` and `migrate`. Keep it at the cluster's version.
+**Taught in:** [Week 22, Day 4](#week-22), [Week 23, Day 2](#week-23), [Week 23, Day 3](#week-23)
 
 Docs: virtctl
 
 ### Networking
-By default a VM sits on the pod network behind masquerade NAT, so Services and Ingress work as for Pods. Multus adds secondary networks, such as a bridge onto your LAN.
+By default a VM sits on the pod network behind masquerade NAT: the VM hides behind the launcher Pod's IP, a flat behind a shared front door. That is why Services and Ingress work for a VM exactly as for a Pod. Multus can add secondary networks, such as a bridge onto your LAN.
 
-**How to learn this:** Anchor on masquerade NAT behind the launcher pod's IP. Inspect `ip a` in the guest and Service endpoints. Recall: say why a Service works for a VM.
+**Taught in:** [Week 25, Day 1](#week-25), [Week 25, Day 2](#week-25), [Week 25, Day 4](#week-25)
 
 Docs: multus
 
 ### Live migration
-Moving a running VM to another node needs more than one node and shared ReadWriteMany storage (NFS, Ceph). Without it, draining a node stops or evicts the VM instead.
+Live migration moves a running VM to another node without switching it off. It needs at least two nodes, hardware virtualisation on both and shared ReadWriteMany storage (NFS, Ceph) so both nodes can reach the disk. Without that, draining a node stops or evicts the VM instead.
 
-**How to learn this:** Anchor on two nodes, KVM on both and ReadWriteMany storage. Inspect `kubectl get vmim` during a migration. Recall: list the prerequisites.
+**Taught in:** [Week 26, Day 3](#week-26), [Week 26, Day 4](#week-26)
 
 Docs: lm
 
 ### Software emulation
-If `/dev/kvm` is missing you can enable emulation, but VMs run very slowly. Use it only when hardware virtualisation truly isn't available.
+VMs normally use the CPU's hardware virtualisation through `/dev/kvm`. If that is missing you can turn on emulation, where software pretends to be a CPU, but VMs then run very slowly. Treat it as a last resort for when hardware virtualisation truly is not available.
 
-**How to learn this:** Anchor on emulation as a last resort. Compare boot times with and without it, and look for `accel=kvm` on the host.
+**Taught in:** [Week 22, Day 3](#week-22)
 
 Docs: kvinst
 
