@@ -9,58 +9,53 @@ summary: Weighted routing for a canary, header-based routing, retries and timeou
 lede: You route Bookinfo's traffic precisely: a canary that moves from 10% to 100%, routing by header, timeouts and retries, injected delays and errors, and a circuit breaker under load. Each lab uses both Istio's APIs and the Gateway API, and you keep a table of where they differ.
 links: itm shift fault cb
 ---
-In ambient mode, L7 routing happens in the waypoint you created in week 16, so every lab this week assumes `default` is enrolled in ambient and uses the `waypoint`. Istio's own routing objects use `networking.istio.io/v1`; the Gateway API uses `gateway.networking.k8s.io/v1`.
+Week 16 built the mesh and week 17 decided who may talk to whom. This week decides **where requests go and how failures are handled**: send 10% of traffic to a new version, send one tester to a preview, give up on slow calls, retry failed ones, stop hammering a struggling service, and deliberately inject failures to see how the app copes.
 
-### Rule for the week
-- Never attach both a VirtualService and an HTTPRoute to the same service at once: the result is hard to predict. Delete one before you apply the other, and run `istioctl analyze` after every change.
+All of this is L7 work (it needs to read the HTTP request), so in ambient mode it happens in the **waypoint** you created in week 16. Every lab assumes `default` is enrolled in ambient and uses `waypoint`.
+
+#### Two APIs for the same job
+You'll do most labs twice, because Istio has two ways to say "route this traffic":
+- **Gateway API** (`gateway.networking.k8s.io/v1`): `HTTPRoute`, the Kubernetes-wide standard you met in week 5. Istio recommends it for new work, and it's the API ambient was designed around.
+- **Istio's own API** (`networking.istio.io/v1`): `VirtualService` (routing rules) and `DestinationRule` (settings for the destination). Older, Istio-only, and still the only way to do a few things, such as fault injection.
+
+You'll keep a two-column table of the differences in `notes/routing-apis.md` as you go.
+
+:::note
+**Version note.** This week uses Istio 1.32 with the Gateway API standard channel installed in week 16. Ambient's support for `VirtualService` has historically lagged behind its Gateway API support, and some Gateway API fields (retries in particular) have lived in the experimental channel. Where that matters, the day tells you how to check your own cluster rather than trusting this page.
+:::
+
+### Rules for the week
+- Never attach both a VirtualService and an HTTPRoute to the **same** Service at once: the result is hard to predict. Delete one before you apply the other, and run `istioctl analyze` after every change.
+- Week 17's authorisation policies are switched off this week (Day 1 step 1), because they would block the test clients. They're safe in git. **Don't apply `apps/bookinfo/overlays/lab-kubeadm` this week**, since it would bring them back; apply only `apps/bookinfo/routing`. Week 21 puts them back for the gate.
 - Record each difference you find in `notes/routing-apis.md`, as a two-column table.
+
+### This week's git habit
+- Work on the branch `phase-05/week-18-traffic`, created on Day 1.
+- Routing manifests live in `apps/bookinfo/routing/`, test scripts in `drills/istio/`.
+- Commit each canary step separately, so `git log` tells the story of the rollout.
+- Day 6 ends with a push, a pull request and a merge.
 
 ## Day 1: A canary with HTTPRoute weights
 Goal: Move traffic from `reviews-v1` to `reviews-v3` in steps with HTTPRoute weights, measuring the split at each step.
 
-### Learn (20 min)
-- A canary release sends a small share of real traffic to a new version, watches it, and increases the share only while it behaves. Because the mesh does the splitting, the number of pods per version doesn't matter.
-- In the Gateway API, an HTTPRoute whose `parentRefs` is a Service (rather than a Gateway) configures mesh traffic to that Service. This is called GAMMA. Weights on `backendRefs` split traffic; backends are Services, so each version needs its own Service (`bookinfo-versions.yaml` created `reviews-v1`, `reviews-v2`, `reviews-v3`).
-- Weights are relative, not percentages: 9 and 1 is the same as 90 and 10.
-- The route only takes effect where L7 processing happens, which in ambient mode is the waypoint.
-- **How to learn this:**
-  - **Anchor:** A weighted HTTPRoute `backendRefs` list is the Gateway API canary; ambient needs the route attached to a waypoint for east-west traffic.
-  - **Inspect or break:** Count responses per version with a loop at each weight, and read `kubectl get httproute -o yaml` status.
-  - **Recall:** Say what the weights mean when they do not sum to 100.
-  - **Log and link:** Log your measured split versus the configured one in `notes/mistakes.md`. Day 2 redoes this with Istio's own API.
-- **Tutorial (optional):** [Manage traffic](https://istio.io/latest/docs/ambient/getting-started/manage-traffic/). Go to: Split traffic between services. Why: shows the project's own weighted HTTPRoute split on Bookinfo, to compare with yours. About 10 min.
+:::note
+**Outside reading needed today: none.** Everything you need is on this page.
+:::
 
-### Do
-1. Start the branch and confirm the waypoint is in place:
-   ```bash
-   cd ~/k8s-lab && git switch main && git pull && git switch -c phase-05/week-18-traffic
-   mkdir -p apps/bookinfo/routing
-   istioctl waypoint list -n default
-   kubectl get svc | grep reviews
-   kubectl delete httproute reviews --ignore-not-found      # week 16's header route
-   kubectl delete authorizationpolicy,requestauthentication --all -n default
-   ```
-   Week 17's allow-list would block this week's test clients (`curl` calling `reviews` directly, `fortio`). The policies are in git, and you'll re-apply them for the phase gate in week 21. Strict mTLS stays.
-2. Write a measuring script: it calls `reviews` 100 times from the `curl` pod and counts which version answered:
-   ```bash drills/istio/split.sh
-   #!/bin/bash
-   kubectl exec deploy/curl -- sh -c 'for i in $(seq 100); do curl -s http://reviews:9080/reviews/1; echo; done' | \
-     grep -o 'reviews-v[0-9]' | sort | uniq -c
-   ```
-3. Write `reviews-canary.yaml`: an HTTPRoute on the `reviews` Service with weights 90 for `reviews-v1` and 10 for `reviews-v3`. Apply it and measure:
-   ```bash
-   kubectl apply -f apps/bookinfo/routing/reviews-canary.yaml
-   chmod +x drills/istio/split.sh && drills/istio/split.sh
-   ```
-4. Promote in steps: 50/50, then 0/100. After each, run the measurement and commit the new weights, so the history shows the rollout:
-   ```bash
-   git add apps/bookinfo/routing && git commit -m "feat: reviews canary v3 at 50%"
-   ```
-5. Break it on purpose: put the weights on a `backendRef` named `reviews-v4`. Read `kubectl get httproute reviews -o yaml` status (`ResolvedRefs` false) and see what happens to that share of traffic (it fails rather than going elsewhere).
-6. Roll back the way you will in phase 7: `git revert` the last weight change, re-apply, measure. Commit the revert.
+### Learn (25 min)
 
-:::details Stuck? Reference solution (write yours first)
-```yaml apps/bookinfo/routing/reviews-canary.yaml
+#### The problem: every release is a gamble
+With a plain Deployment rolling update (week 1), a new version replaces the old one for *everybody* within a minute. If v3 has a bug that only shows under real traffic, every user hits it. A **canary release** is the cautious alternative: send a small share of real traffic to the new version, watch it, and increase the share only while it behaves. If it misbehaves, turn the share back to zero, and only a few users ever saw it.
+
+The name comes from miners taking a canary underground: if the air went bad, the canary suffered first, and the miners got out. Your 10% of users are the canary. (Where the analogy breaks: you can turn your canary's share back to zero in seconds.)
+
+#### Why the mesh does it better than replicas
+You *could* fake a canary without a mesh: 9 pods of v1 and 1 pod of v3 behind one Service gives roughly 10%. But then the split depends on pod counts: to get 1% you'd need 99 v1 pods. In the mesh, the waypoint decides per request, so the split is whatever you write, whatever the pod counts.
+
+#### The route, annotated
+On week 16 Day 5 you wrote an HTTPRoute whose parent is a **Service**: a GAMMA route, "rules for traffic going to this Service inside the mesh". A canary is the same thing with **weights**:
+
+```yaml apps/bookinfo/routing/reviews-canary.yaml, annotated
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -69,65 +64,174 @@ metadata:
 spec:
   parentRefs:
     - group: ""
-      kind: Service
+      kind: Service         # traffic TO the reviews Service (mesh traffic)...
       name: reviews
       port: 9080
   rules:
-    - backendRefs:
-        - name: reviews-v1
+    - backendRefs:          # ...is shared out between these Services
+        - name: reviews-v1  # one Service per version, from bookinfo-versions.yaml
           port: 9080
-          weight: 90
+          weight: 90        # 90 parts out of (90 + 10)
         - name: reviews-v3
           port: 9080
-          weight: 10
+          weight: 10        # 10 parts out of (90 + 10)
 ```
-:::
+
+Three details:
+- **Backends are Services.** The Gateway API routes to Services, not to pods, so each version needs its own Service. That's what `bookinfo-versions.yaml` (week 16) created: `reviews-v1`, `reviews-v2`, `reviews-v3`, each selecting pods with one `version` label.
+- **Weights are relative, not percentages.** Each backend gets `its weight / sum of weights`. 9 and 1 is the same as 90 and 10; 1 and 1 is 50/50; weight 0 means "none".
+- **The waypoint does the splitting.** The client calls `reviews` as always; the waypoint reads the route, picks a backend per request, and forwards there. No waypoint, no split (the silent no-op from week 16).
+
+#### Measuring: what "roughly 10%" looks like
+You'll measure 100 requests at each step. Random choice wobbles: at 90/10, seeing anywhere from about 4 to 16 v3 answers in 100 is normal. A count of 0, or 40, means something's wrong. If you want a steadier number, measure 300 or 500 requests.
+
+#### Rollback, the git way
+Each weight change is one commit. Undoing a step is `git revert <commit>`, which makes a *new* commit that reverses the old one, then re-applying. The history keeps both the step and its undoing, so you can see what happened and when. Phase 7's GitOps tools do exactly this automatically.
+
+#### Words you just met
+| Word | Plain meaning |
+|---|---|
+| Canary release | Send a small share of real traffic to a new version, increase while it behaves |
+| Weight | A backend's relative share: `weight / sum of weights` |
+| Promote | Increase the new version's share |
+| `git revert` | Make a new commit that undoes an earlier one |
+
+### Do
+1. **Start the branch and set the stage:**
+   ```bash
+   cd ~/k8s-lab && git switch main && git pull && git switch -c phase-05/week-18-traffic
+   mkdir -p apps/bookinfo/routing
+   kubectl config use-context lab-kubeadm
+   istioctl waypoint list -n default
+   kubectl get svc | grep reviews
+   kubectl delete httproute reviews --ignore-not-found              # week 16's header route
+   kubectl delete authorizationpolicy,requestauthentication --all -n default
+   ```
+   You should see the `waypoint` listed, and four `reviews` Services (`reviews`, `reviews-v1`, `-v2`, `-v3`). Week 17's allow-list would block this week's test clients (`curl` calling `reviews` directly, and `fortio` on Day 4), so the policies come off; they're safe in git. Strict mTLS stays.
+
+   Week 16's header route is also in `apps/bookinfo/base/`. Remove it from there so the base can't bring it back and fight today's route: delete `reviews-route.yaml`, remove its line from `apps/bookinfo/base/kustomization.yaml`, and check `kubectl kustomize apps/bookinfo/base | grep -c HTTPRoute` prints `1` (only the ingress route).
+
+2. **Write the measuring script.** It calls `reviews` 100 times from the `curl` pod and counts which version answered (the reply includes the pod name):
+   ```bash drills/istio/split.sh
+   #!/bin/bash
+   # Usage: drills/istio/split.sh [count] [header]    e.g. drills/istio/split.sh 100 "end-user: jason"
+   N=${1:-100}; H=${2:-}
+   kubectl exec deploy/curl -- sh -c "for i in \$(seq $N); do curl -s ${H:+-H '$H'} http://reviews:9080/reviews/1; echo; done" | \
+     grep -o 'reviews-v[0-9]' | sort | uniq -c
+   ```
+   The loop runs *inside* the pod, so it's one `kubectl exec` instead of 100. `\$(seq $N)` is escaped so the pod's shell, not yours, runs `seq`. `${H:+-H '$H'}` adds a header option only when you pass a second argument. Run it before any route:
+   ```bash
+   chmod +x drills/istio/split.sh && drills/istio/split.sh
+   ```
+   ```text Expected output, roughly
+        34 reviews-v1
+        31 reviews-v2
+        35 reviews-v3
+   ```
+   With no route, the `reviews` Service spreads requests over all three versions. If it prints nothing, run one request by hand (`kubectl exec deploy/curl -- curl -s http://reviews:9080/reviews/1`) and read the error.
+
+3. **Apply the 90/10 canary.** Type the annotated route into `apps/bookinfo/routing/reviews-canary.yaml`, apply and measure:
+   ```bash
+   kubectl apply -f apps/bookinfo/routing/reviews-canary.yaml
+   kubectl get httproute reviews -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status}{"\n"}{end}'
+   drills/istio/split.sh
+   ```
+   You should see `Accepted=True` and `ResolvedRefs=True`, then:
+   ```text Expected output, roughly
+        91 reviews-v1
+         9 reviews-v3
+   ```
+   No v2 at all, and roughly 10% v3. Commit this step: `git add apps drills && git commit -m "feat: reviews canary v3 at 10%"`.
+
+4. **Promote in steps: 50/50, then 0/100.** Edit the weights, apply, measure, commit, each time:
+   ```bash
+   # after editing weights to 50 and 50:
+   kubectl apply -f apps/bookinfo/routing/reviews-canary.yaml && drills/istio/split.sh
+   git add apps/bookinfo/routing && git commit -m "feat: reviews canary v3 at 50%"
+   # after editing weights to 0 and 100:
+   kubectl apply -f apps/bookinfo/routing/reviews-canary.yaml && drills/istio/split.sh
+   git add apps/bookinfo/routing && git commit -m "feat: reviews canary v3 at 100%"
+   ```
+   You should see roughly 50/50, then only `reviews-v3`. Refresh the product page in the browser: red stars every time.
+
+5. **Break it: a backend that doesn't exist.** Change `reviews-v3` to `reviews-v4` in the file (keep weights 50/50 so you can see both halves), apply, then:
+   ```bash
+   kubectl get httproute reviews -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
+   kubectl exec deploy/curl -- sh -c 'for i in $(seq 20); do curl -s -o /dev/null -w "%{http_code}\n" http://reviews:9080/reviews/1; done' | sort | uniq -c
+   ```
+   You should see `ResolvedRefs=False BackendNotFound`, and about half `200` and half `500`. The share sent to the missing backend **fails**; it isn't quietly moved to the healthy one. That's the Gateway API's rule, and it's why you check route status after every change. Restore the file with `git checkout apps/bookinfo/routing/reviews-canary.yaml` and re-apply.
+
+6. **Roll back the git way.** Suppose v3 at 100% turned out badly. Undo the last step:
+   ```bash
+   git log --oneline -3
+   git revert --no-edit HEAD
+   kubectl apply -f apps/bookinfo/routing/reviews-canary.yaml && drills/istio/split.sh
+   git log --oneline -4
+   ```
+   You should see the split back at roughly 50/50, and a new commit `Revert "feat: reviews canary v3 at 100%"` on top. The history now tells the whole story, including the rollback. Add your measured splits versus configured weights to `notes/week-18.md`.
 
 ### Check yourself
-- Why does each version need its own Service for HTTPRoute weights?
-- What happens to the share of traffic sent to a backend that doesn't exist?
-- Where is the split actually performed in ambient mode?
+:::details Why does each version need its own Service for HTTPRoute weights?
+`backendRefs` point at Services, not pods. To send traffic to one version only, there must be a Service that selects only that version's pods.
+:::
+
+:::details What happens to the share of traffic sent to a backend that doesn't exist?
+It fails with HTTP 500, and the route's `ResolvedRefs` condition becomes `False` with reason `BackendNotFound`. It is not redirected to the other backends.
+:::
+
+:::details Weights 3 and 1: what split is that?
+75% and 25%. Each backend gets its weight divided by the sum (3/4 and 1/4).
+:::
+
+:::details Where is the split actually performed in ambient mode?
+In the waypoint for the `reviews` Service. The caller just calls `reviews`; the waypoint picks a backend for each request.
+:::
 
 Docs: shift gwhttp gamma
 
 ## Day 2: The same with VirtualService and DestinationRule
 Goal: Redo the canary and header routing with Istio's own API, and record what's different.
 
-### Learn (25 min)
-- A `DestinationRule` defines subsets of a service by pod labels (`version: v1`) and traffic policies for it (load balancing, connection pools, outlier detection, TLS). A `VirtualService` defines routing rules for a host: matches, weighted destinations by subset, timeouts, retries, fault injection, rewrites and mirroring.
-- Subsets select pods by label behind one Service, so Istio's API needs no per-version Services. The Gateway API instead routes to Services, so you create one per version.
-- VirtualService rules are evaluated in order and the first match wins. Put specific matches (headers) before the catch-all.
-- In ambient mode, VirtualServices are applied by the waypoint. Check the Istio docs for your release on how complete VirtualService support is in ambient compared with the Gateway API, and note it.
-- **How to learn this:**
-  - **Anchor:** VirtualService plus DestinationRule says the same thing as HTTPRoute, but subsets live in the DestinationRule.
-  - **Inspect or break:** `istioctl analyze`, `istioctl proxy-config routes` against the waypoint, and a route naming a subset that does not exist.
-  - **Recall:** Map each HTTPRoute field to its VirtualService twin without notes.
-  - **Log and link:** Log differences between the two APIs in `notes/routing-apis.md`. Day 3 adds failure behaviour.
-- **Tutorial (optional):** [Request Routing](https://istio.io/latest/docs/tasks/traffic-management/request-routing/). Go to: Route based on user identity. Why: gives the official VirtualService and DestinationRule subsets example with a header match. About 15 min.
+:::note
+**Outside reading needed today: none.** Everything you need is on this page. One optional check: if `istioctl analyze` warns that VirtualService support in waypoints is limited in your release, the Istio page "Configure waypoint proxies" explains what's covered.
+:::
 
-### Do
-1. Remove the HTTPRoute and apply DestinationRules with subsets for all Bookinfo services:
-   ```bash
-   kubectl delete httproute reviews
-   cd ~/istio-1.32.*
-   kubectl apply -f samples/bookinfo/networking/destination-rule-all.yaml
-   kubectl get destinationrules
-   ```
-2. Write `reviews-vs.yaml`: a VirtualService for host `reviews` that sends `end-user: jason` to subset `v2` and splits everything else 90/10 between `v1` and `v3`. Apply it and test both paths:
-   ```bash
-   cd ~/k8s-lab
-   kubectl apply -f apps/bookinfo/routing/reviews-vs.yaml
-   drills/istio/split.sh
-   kubectl exec deploy/curl -- sh -c 'for i in $(seq 20); do curl -s -H "end-user: jason" http://reviews:9080/reviews/1; echo; done' | grep -o 'reviews-v[0-9]' | sort | uniq -c
-   istioctl analyze -n default
-   ```
-3. Log in as `jason` in the Bookinfo web page (any password) through the gateway and see black stars every time: `productpage` adds the `end-user` header for you.
-4. Break it on purpose: swap the order of the two `http` rules, so the catch-all is first. Jason now gets the split like everyone else. Put it back.
-5. Fill in the first rows of `notes/routing-apis.md`: how each API names versions (subsets vs Services), where weights live, how header matches are written, and the rule order behaviour.
-6. Commit: `git add . && git commit -m "feat: reviews routing with VirtualService and DestinationRule"`.
+### Learn (30 min)
 
-:::details Stuck? Reference solution (write yours first)
-```yaml apps/bookinfo/routing/reviews-vs.yaml
+#### Istio's own routing API: two objects instead of one
+Before the Gateway API existed, Istio had its own routing objects, and most Istio material you'll find online uses them. They split the job in two:
+
+- A **DestinationRule** describes a *destination*: "the `reviews` service comes in these flavours (**subsets**), and here's how to treat connections to it (load balancing, connection limits, health checks)". It doesn't route anything by itself.
+- A **VirtualService** describes *routing*: "requests to `reviews` that match X go to subset v2, the rest are split 90/10", plus timeouts, retries and fault injection.
+
+The restaurant version: the DestinationRule is the menu ("reviews comes as v1, v2 or v3"); the VirtualService is the waiter's instructions ("Jason always gets v2, everyone else mostly v1").
+
+#### Subsets: versions without extra Services
+A subset picks pods **by label**, behind the one `reviews` Service:
+
+```yaml A DestinationRule with subsets, annotated (part of destination-rule-all.yaml)
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: reviews
+spec:
+  host: reviews             # the Service this describes (short name = same namespace)
+  subsets:
+    - name: v1              # a name you'll use in VirtualServices...
+      labels:
+        version: v1         # ...for the reviews pods labelled version=v1
+    - name: v2
+      labels:
+        version: v2
+    - name: v3
+      labels:
+        version: v3
+```
+
+So Istio's API needs **no** per-version Services: the `version` label on the pods is enough. The Gateway API can only route to Services, which is why week 16 applied `bookinfo-versions.yaml`.
+
+#### The VirtualService, annotated
+```yaml apps/bookinfo/routing/reviews-vs.yaml, annotated
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
@@ -135,32 +239,109 @@ metadata:
   namespace: default
 spec:
   hosts:
-    - reviews
-  http:
+    - reviews               # apply to requests addressed to the reviews Service
+  http:                     # a LIST of rules, checked top to bottom; first match wins
     - match:
         - headers:
             end-user:
-              exact: jason
+              exact: jason  # rule 1: header end-user is exactly "jason"...
       route:
         - destination:
             host: reviews
-            subset: v2
-    - route:
+            subset: v2      # ...goes to subset v2 (defined in the DestinationRule)
+    - route:                # rule 2: no match block = matches everything left
         - destination:
             host: reviews
             subset: v1
-          weight: 90
+          weight: 90        # VirtualService weights are percentages and should add up to 100
         - destination:
             host: reviews
             subset: v3
           weight: 10
 ```
-:::
+
+**Order matters.** The VirtualService checks its `http` rules from the top and uses the **first** that matches. A rule with no `match` matches everything, so it must come last, or nothing below it ever runs. Step 4 breaks this on purpose.
+
+#### Mapping one API onto the other
+| Job | Gateway API (HTTPRoute) | Istio (VirtualService + DestinationRule) |
+|---|---|---|
+| Name versions | One Service per version | Subsets by pod label in a DestinationRule |
+| Attach to mesh traffic | `parentRefs` → Service | `hosts: [reviews]` |
+| Weights | `weight` on `backendRefs` (relative) | `weight` on `route` destinations (percent) |
+| Header match | `matches[].headers[]` with `name`/`value` | `match[].headers.<name>.exact` |
+| Rule order | Most specific match wins, by spec rules | First matching rule in the list wins |
+| Destination settings | Not part of the route | DestinationRule `trafficPolicy` |
+
+#### In ambient mode
+VirtualServices are applied by the waypoint, just like HTTPRoutes. Istio's ambient documentation has, in recent releases, described VirtualService support in waypoints as more limited than Gateway API support, and recommends the Gateway API. Everything today is in the supported core, but check `istioctl analyze` output after each apply.
+
+#### Words you just met
+| Word | Plain meaning |
+|---|---|
+| DestinationRule | Istio object describing a destination: subsets and traffic policy |
+| Subset | A named group of a Service's pods, chosen by label |
+| VirtualService | Istio object with routing rules for a host: matches, weights, timeouts, retries, faults |
+| First match wins | A VirtualService uses the first rule in its list that matches the request |
+
+### Do
+1. **Remove the HTTPRoute and apply DestinationRules with subsets** for all Bookinfo services (the sample file has them):
+   ```bash
+   kubectl delete httproute reviews
+   kubectl apply -f ~/istio-1.32.*/samples/bookinfo/networking/destination-rule-all.yaml
+   kubectl get destinationrules
+   ```
+   You should see four DestinationRules: `details`, `productpage`, `ratings`, `reviews`. Run `drills/istio/split.sh`: the split is back to roughly a third each. DestinationRules alone change nothing; they only name the subsets.
+
+   Copy the sample into your repo so it's not only in the download folder: `cp ~/istio-1.32.*/samples/bookinfo/networking/destination-rule-all.yaml apps/bookinfo/routing/`.
+
+2. **Write `reviews-vs.yaml`** from the annotated version above. Apply it and test both paths:
+   ```bash
+   kubectl apply -f apps/bookinfo/routing/reviews-vs.yaml
+   drills/istio/split.sh
+   drills/istio/split.sh 20 "end-user: jason"
+   istioctl analyze -n default
+   ```
+   You should see roughly 90 `reviews-v1` and 10 `reviews-v3`, then 20 `reviews-v2` for Jason, and `✔ No validation issues found` (or warnings to read and note). If everything is still split three ways, the waypoint isn't applying the VirtualService: check `istioctl waypoint list -n default` and the namespace's `use-waypoint` label.
+
+3. **See it from the browser.** Open the product page through the gateway, click **Sign in** and log in as `jason` with any password. You should see black stars (v2) every time you refresh. `productpage` copies the logged-in user into an `end-user` header on its call to `reviews`, so the same rule catches it. Sign out: mostly no stars, now and then red ones.
+
+4. **Break it: put the catch-all first.** Edit `reviews-vs.yaml` and move the second rule (the one with no `match`) above the Jason rule. Apply and measure Jason:
+   ```bash
+   kubectl apply -f apps/bookinfo/routing/reviews-vs.yaml
+   drills/istio/split.sh 20 "end-user: jason"
+   istioctl analyze -n default
+   ```
+   Jason now gets the 90/10 split like everyone else. The catch-all matches every request, so the evaluation never reaches his rule. `istioctl analyze` may or may not warn about an unreachable rule; either way the measurement shows it. Put the order back, re-apply and re-measure.
+
+5. **Look at what the waypoint built** (optional but useful):
+   ```bash
+   istioctl proxy-config routes deploy/waypoint | grep -i reviews
+   ```
+   You should see a route entry for `reviews.default.svc.cluster.local:9080`. This is the Envoy configuration istiod generated from your VirtualService. Add `-o json` to see the full rules if you're curious. If the command complains, your release may need the pod name instead: `istioctl proxy-config routes $(kubectl get pod -l gateway.networking.k8s.io/gateway-name=waypoint -o name)`.
+
+6. **Start `notes/routing-apis.md`** with the first rows: how each API names versions, where weights live and what they mean, how header matches are written, and how rule order works. The table in Learn is a start; write it in your own words.
+
+7. **Commit:**
+   ```bash
+   git add . && git commit -m "feat: reviews routing with VirtualService and DestinationRule"
+   ```
 
 ### Check yourself
-- How does a DestinationRule subset choose pods?
-- Why did swapping the rules change Jason's results?
-- What does the Gateway API need that subsets avoid?
+:::details How does a DestinationRule subset choose pods?
+By pod labels (here `version: v1` and so on), among the pods behind the Service named in `host`.
+:::
+
+:::details Why did swapping the rules change Jason's results?
+A VirtualService uses the first rule that matches. With the no-match catch-all first, every request matched it, so Jason's header rule below it was never reached.
+:::
+
+:::details What does the Gateway API need that subsets avoid?
+A separate Service per version (`reviews-v1`, `-v2`, `-v3`), because HTTPRoute `backendRefs` can only point at Services.
+:::
+
+:::details Does applying a DestinationRule with subsets change where traffic goes?
+No. It only names the subsets (and sets traffic policy). Routing changes when a VirtualService refers to those subsets.
+:::
 
 Docs: itm vsref drref
 

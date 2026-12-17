@@ -9,51 +9,212 @@ summary: Write a `VirtualMachine` manifest with a cloud-init user and SSH key. S
 lede: You write a Fedora VM by hand with a cloud-init user and your SSH key, drive it through every run strategy, connect to it four different ways, and look inside the virt-launcher pod that hosts it. By Sunday the VM is defined in git and you can delete and recreate it without thinking.
 links: kvvm kvrun cloudinit kvaccess
 ---
-All VMs this phase live in namespace `vms`, created last week. This week's VMs boot from container disks, which are disk images shipped as container images. They're quick to start but ephemeral: every boot starts from the image again. Persistent disks come next week.
+Last week you installed the machinery. This week you write real VMs: a Fedora VM, by hand, that creates its own user with your SSH key on first boot. You will turn it on and off in every way KubeVirt offers, connect to it four ways, and open up its launcher pod to see the QEMU process inside.
+
+All VMs this phase live in the namespace `vms`, created last week. This week's VMs boot from **container disks**: disk images shipped as container images. They start quickly but forget everything when the VM restarts, because every boot starts from the image again. That is perfect for learning, and you will see it happen. Disks that keep their data come next week.
+
+Each day has the usual shape: **Learn** (plain-English teaching, read it first), **Do** (steps, each with what you should see), **Check yourself** (answers hidden until you click). If a day needs a page on another website, a box at the top of the day says so in bold. Links at the bottom are optional extras.
 
 ### What you'll have by Sunday
 - `apps/vms/fedora1/`: a VirtualMachine with a cloud-init user `lab`, your SSH public key and the guest agent, managed with Kustomize.
 - SSH access to VMs through `virtctl ssh` and through your own `~/.ssh/config`.
 - `notes/kubevirt-arch.md` extended with what's inside a `virt-launcher` pod.
 
+### This week's git habit
+- Work on the branch `phase-06/week-23-first-vms`; the weekend merges it.
+- VM manifests go under `apps/vms/<name>/`. Public SSH keys may be committed; private keys and passwords never.
+- Every day ends with a commit.
+
 ## Day 1: Write a VirtualMachine
 Goal: Write a VirtualMachine manifest from the API reference, with a container disk, a cloud-init user and your SSH key, and boot it.
 
+:::note
+**Outside reading needed today: none.** The annotated manifest below teaches every field you need, and `kubectl explain` on your own cluster is your reference.
+:::
+
 ### Learn (25 min)
-- A VirtualMachine's `spec.template` describes the VMI it creates, the way a Deployment's template describes its pods. Inside it, `domain` is the virtual hardware (CPU, memory, disks, interfaces) and `volumes` says where each disk's data comes from. Every disk names a volume.
-- `containerDisk` volumes pull a disk image packaged as a container image, such as `quay.io/containerdisks/fedora`. Writes go to a temporary layer that's thrown away when the VMI stops.
-- `cloudInitNoCloud` attaches a small disk with cloud-init data. The guest's cloud-init reads it at first boot to set the hostname, create users, install SSH keys and run commands. User data starts with `#cloud-config`.
-- `runStrategy` says whether the VM should be running. `Halted` means it stays off until you start it; `Always` means KubeVirt keeps a VMI running.
-- The default network is the pod network with `masquerade` binding: the guest sits behind NAT inside its launcher pod, and the pod's IP is the VM's address in the cluster.
-- **How to learn this:**
-  - **Anchor:** A VirtualMachine spec is `template.spec.domain` (CPU, memory, devices) plus `volumes` that back each disk.
-  - **Inspect or break:** `kubectl get vm,vmi,pod`, `kubectl describe vmi`, and the conditions on the VM.
-  - **Recall:** Write a minimal VM manifest from memory.
-  - **Log and link:** Log schema errors in `notes/mistakes.md`. Day 2 drives the lifecycle.
-- **Tutorial (optional):** [Use KubeVirt](https://kubevirt.io/labs/kubernetes/lab1). Go to: Create a Virtual Machine. Why: is a second, minimal container-disk VM manifest to compare with yours. About 15 min.
+
+#### The problem: describing a whole computer in YAML
+A pod spec says "run this image with this command". A VM is a whole computer, so its spec has to describe hardware: how many CPUs, how much memory, which disks plugged into which slots, which network cards, and what the computer should do on its first boot. KubeVirt keeps this familiar by copying the shape of a Deployment.
+
+#### The shape: a VM is a template plus a power switch
+```text The parts of a VirtualMachine
+VirtualMachine
+├─ spec.runStrategy          the power switch: should it be running?
+└─ spec.template             the blueprint for the VMI it creates (like a Deployment's pod template)
+   ├─ metadata.labels        labels that end up on the VMI and its launcher pod
+   └─ spec
+      ├─ domain              the virtual hardware
+      │  ├─ cpu, memory
+      │  └─ devices
+      │     ├─ disks         slots where disks are plugged in
+      │     └─ interfaces    network cards
+      ├─ networks            which network each card is wired to
+      └─ volumes             where each disk's data comes from
+```
+
+#### Disks and volumes: the slot and the cartridge
+This is the part that confuses everyone at first. Think of an old games console:
+- A **disk** (under `domain.devices.disks`) is a **slot** on the console: "there's a slot called `root`, and it's a fast virtio slot".
+- A **volume** (under `volumes`) is the **cartridge**: "the cartridge called `root` contains the Fedora image".
+
+They are matched **by name**. Every disk must have a volume with the same name. The split exists because the same kind of data can be presented in different ways (as a disk, a CD-ROM, or a LUN), and the same kind of slot can hold data from many sources (a container image, a PVC, a cloud-init blob). Where the analogy breaks: you can't swap cartridges while the console is on (mostly; hot-plugging exists but this course doesn't use it).
+
+#### Two kinds of volume today
+- **`containerDisk`**: the disk image comes from a container image, such as `quay.io/containerdisks/fedora`. The launcher pod pulls it like any image. Writes go to a temporary layer that is **thrown away when the VMI stops**. Every boot starts fresh from the image.
+- **`cloudInitNoCloud`**: a tiny generated disk holding first-boot instructions. Inside the guest, the program **cloud-init** looks for this disk at boot and follows the instructions: set the hostname, create users, add SSH keys, install packages, run commands. The instructions (called **user data**) are YAML that must start with the exact line `#cloud-config`.
+
+Cloud-init is like a note taped to a new laptop: "Name this machine fedora1. Make an account called lab. Here's the key to its door." The new owner (cloud-init) follows it on the first boot.
+
+#### The network: masquerade
+Each VM needs a network card (`interfaces`) wired to a network (`networks`), matched by name again. The default is the **pod network** with **masquerade** binding: the guest sits behind a small NAT router inside its own launcher pod. The guest gets a private address; to the rest of the cluster, the VM *is* the pod's IP. Week 25 explains this in depth; today, just copy it.
+
+#### The power switch: runStrategy
+`runStrategy: Halted` means "exists, but off". `Always` means "keep it running". You create the VM `Halted` today so you can see the difference between the VM existing and it running. Day 2 covers all the strategies.
+
+#### The annotated manifest
+```yaml apps/vms/fedora1/vm.yaml (annotated)
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: fedora1
+  namespace: vms
+  labels:
+    app: fedora1
+spec:
+  runStrategy: Halted                # created switched off; "virtctl start" turns it on
+  template:                          # blueprint for the VMI (the running copy)
+    metadata:
+      labels:
+        app: fedora1                 # copied to the VMI and its launcher pod (Services use this in week 25)
+    spec:
+      domain:                        # the virtual hardware
+        cpu:
+          cores: 1                   # one virtual CPU core
+        memory:
+          guest: 2Gi                 # RAM the guest OS sees
+        devices:
+          disks:                     # the SLOTS
+            - name: root             # slot "root"...
+              disk: {bus: virtio}    # ...a virtio disk; the guest sees /dev/vda
+            - name: cloudinit        # slot for the first-boot instructions (/dev/vdb)
+              disk: {bus: virtio}
+          interfaces:                # network cards
+            - name: default
+              masquerade: {}         # guest behind NAT inside the pod
+      networks:
+        - name: default              # matches the interface name above
+          pod: {}                    # wired to the normal pod network
+      volumes:                       # the CARTRIDGES, matched to disks by name
+        - name: root
+          containerDisk:
+            image: quay.io/containerdisks/fedora:latest   # Fedora cloud image packaged as a container image
+        - name: cloudinit
+          cloudInitNoCloud:
+            userData: |              # the note taped to the laptop
+              #cloud-config
+              hostname: fedora1
+              users:
+                - default            # keep the image's own default user ("fedora")
+                - name: lab          # add our user
+                  sudo: ALL=(ALL) NOPASSWD:ALL
+                  shell: /bin/bash
+                  ssh_authorized_keys:
+                    - ssh-ed25519 AAAA...your-public-key... you@rocky
+              packages:
+                - qemu-guest-agent   # helper that reports from inside the guest (Day 5)
+              runcmd:
+                - [systemctl, enable, --now, qemu-guest-agent]
+```
+
+`memory.guest` is what the guest sees. You don't set a pod memory request yourself: KubeVirt adds an overhead for QEMU and sets the launcher pod's request for you (Day 4 measures it).
+
+#### Words you just met
+| Word | Plain meaning |
+|---|---|
+| `domain` | The virtual hardware of the VM |
+| Disk | A slot in the virtual hardware, matched to a volume by name |
+| Volume | Where a disk's data comes from |
+| `containerDisk` | A volume from a container image; changes are lost when the VMI stops |
+| cloud-init | A program in cloud images that configures the machine on first boot |
+| User data | The `#cloud-config` instructions cloud-init follows |
+| `cloudInitNoCloud` | A volume that delivers user data as a small disk |
+| Masquerade | The guest sits behind NAT and uses the pod's IP to the outside |
+| `runStrategy` | The VM's power policy: Halted, Always, and others |
 
 ### Do
-1. Start the branch and make sure you have an SSH key pair on the host:
+1. **Start the branch and make sure you have an SSH key pair.**
    ```bash
    cd ~/k8s-lab && git switch main && git pull && git switch -c phase-06/week-23-first-vms
    ls ~/.ssh/id_ed25519.pub || ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519
+   cat ~/.ssh/id_ed25519.pub
    mkdir -p apps/vms/fedora1
    ```
-2. Write `apps/vms/fedora1/vm.yaml`: a VirtualMachine `fedora1` in `vms` with `runStrategy: Halted`, 1 core, 2 GiB of guest memory, a `root` disk from `quay.io/containerdisks/fedora:latest`, a `cloudinit` disk, and the default pod network with masquerade. The cloud-config sets the hostname, keeps the image's default user, adds a user `lab` with passwordless sudo and your public key, and installs and starts `qemu-guest-agent`. Use `kubectl explain vm.spec.template.spec.domain` to find field names.
-3. Apply it and check its state before starting:
+   You should see one line starting `ssh-ed25519 AAAA...`. That is your **public** key, safe to put in git. The file without `.pub` is the private key; it never leaves `~/.ssh`.
+
+2. **Write the VM.** Type `apps/vms/fedora1/vm.yaml` from the annotated version, pasting your real public key line in place of the placeholder. Check field names against your cluster as you go, for example:
+   ```bash
+   kubectl explain vm.spec.template.spec.domain.memory
+   kubectl explain vm.spec.template.spec.volumes.cloudInitNoCloud
+   ```
+   Then let the API server check your file without creating anything:
+   ```bash
+   kubectl apply -f apps/vms/fedora1/vm.yaml --dry-run=server
+   ```
+   You should see `virtualmachine.kubevirt.io/fedora1 created (server dry run)`. An error such as `unknown field "spec.template.spec.domain.devices.disk"` points at the line to fix (here, `disk` should be `disks`). A message from the `virtualmachine-validator.kubevirt.io` webhook, such as a disk with no matching volume, comes from virt-api checking your VM.
+
+3. **Apply it and look before starting.**
    ```bash
    kubectl apply -f apps/vms/fedora1/vm.yaml
    kubectl -n vms get vm fedora1
-   kubectl -n vms get vmi                  # nothing yet: the VM is Halted
+   kubectl -n vms get vmi
    ```
-4. Start it and watch the states, the VMI and the launcher pod appear:
+   You should see:
+   ```text Expected output, roughly
+   NAME      AGE   STATUS    READY
+   fedora1   5s    Stopped   False
+   No resources found in vms namespace.
+   ```
+   The VM exists, but it is off, so there is no VMI and no pod. That's `Halted`.
+
+4. **Start it and watch the chain appear.** In one terminal:
    ```bash
-   virtctl -n vms start fedora1
    kubectl -n vms get vm,vmi,pods -w
    ```
-   The VM goes through `Starting` to `Running`; the VMI goes through `Scheduling`, `Scheduled` and `Running`.
-5. Break it on purpose: change the disk image to `quay.io/containerdisks/fedora:does-not-exist`, stop and start the VM, and find where the error is reported (`kubectl -n vms get vm` status, the launcher pod's events). Put it back.
-6. Commit: `git add apps && git commit -m "feat: first fedora vm"`.
+   In another:
+   ```bash
+   virtctl -n vms start fedora1
+   ```
+   In the first terminal you should see, over a minute or two: the VM go `Starting` then `Running`; a VMI `fedora1` appear and go `Pending`, `Scheduling`, `Scheduled`, `Running`; and a pod `virt-launcher-fedora1-xxxxx` go `Init`, `PodInitializing`, `Running`. The first start is slower because the Fedora container disk (several hundred MB) is downloaded. Stop the watch with `Ctrl+C`.
+
+   Check it's really booted: `kubectl -n vms get vmi fedora1` should show `Running` with an IP. If the VM sits at `Starting` for many minutes, `kubectl -n vms describe pod -l vm.kubevirt.io/name=fedora1` and read the Events.
+
+5. **Make the file match reality.** `virtctl start` did not just press a button; it changed the live VM's power switch:
+   ```bash
+   kubectl -n vms get vm fedora1 -o jsonpath='{.spec.runStrategy}{"\n"}'
+   ```
+   You should see `Always`. Your file still says `Halted`, so re-applying it now would switch the VM off again (the file wins, as in week 1). Change `runStrategy: Halted` to `runStrategy: Always` in `vm.yaml` so the file says what you want. Day 2 explores this properly.
+
+6. **Break it on purpose: a bad image tag.** Change the image to `quay.io/containerdisks/fedora:does-not-exist`, apply, and look:
+   ```bash
+   kubectl apply -f apps/vms/fedora1/vm.yaml
+   kubectl -n vms get vm fedora1 -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
+   ```
+   You should see a condition like `RestartRequired=True`. Changes to the template only apply the **next time the VM starts**; the running VMI keeps its old spec. So restart it and watch:
+   ```bash
+   virtctl -n vms restart fedora1
+   kubectl -n vms get vm fedora1 -w
+   ```
+   After a little while the STATUS column should show `ErrImagePull` and then `ImagePullBackOff`, the same words you know from pods. The details are in the launcher pod's events:
+   ```bash
+   kubectl -n vms describe pod -l vm.kubevirt.io/name=fedora1 | tail -8
+   ```
+   You should see `Failed to pull image "quay.io/containerdisks/fedora:does-not-exist": ... not found`. The lesson: a VM's problems are often plain pod problems, so read the launcher pod's events. Put the tag back to `latest`, apply, and `virtctl -n vms restart fedora1`.
+
+7. **Commit.**
+   ```bash
+   git add apps/vms && git commit -m "feat: first fedora vm"
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml apps/vms/fedora1/vm.yaml
@@ -109,109 +270,322 @@ spec:
               runcmd:
                 - [systemctl, enable, --now, qemu-guest-agent]
 ```
-A public key is safe to commit; the private key never leaves `~/.ssh`.
+This is the file as you first write it. After step 5 yours says `runStrategy: Always`. A public key is safe to commit; the private key never leaves `~/.ssh`.
 :::
 
 ### Check yourself
-- What's the difference between a disk and a volume in a VMI spec?
-- What happens to files you write inside a container-disk VM when it restarts?
-- Which object does the VM create when you start it, and which object does that create?
+:::details What's the difference between a disk and a volume in a VMI spec?
+A disk is a slot in the virtual hardware (its name and bus, such as virtio). A volume is the data source plugged into it (a container image, a PVC, cloud-init data). They are matched by name, and every disk needs a volume.
+:::
+
+:::details What happens to files you write inside a container-disk VM when it restarts?
+They are lost. Writes go to a temporary layer that is thrown away when the VMI stops; the next boot starts again from the image.
+:::
+
+:::details Which object does the VM create when you start it, and which object does that create?
+The VM creates a VirtualMachineInstance (VMI). For the VMI, virt-controller creates a virt-launcher pod, which runs QEMU.
+:::
+
+:::details You changed the VM's image and nothing happened. Why?
+Template changes apply the next time the VM starts. The VM shows a `RestartRequired` condition until you restart it.
+:::
+
+### Extra reading (optional, not needed to finish today)
+- The [KubeVirt lab "Use KubeVirt"](https://kubevirt.io/labs/kubernetes/lab1), section "Create a Virtual Machine", has a second minimal container-disk VM to compare with yours.
 
 Docs: kvvm kvdisks cloudinit
 
 ## Day 2: Start, stop, restart and run strategies
 Goal: Drive the VM through its lifecycle and see how each run strategy reacts to a shutdown from inside the guest and to a crash.
 
+:::note
+**Outside reading needed today: none.** The run strategy table below is all you need.
+:::
+
 ### Learn (20 min)
-- `virtctl start`, `stop` and `restart` change the VM's desired state. A restart deletes the VMI and creates a new one, so a container-disk VM loses its changes; a reboot from inside the guest keeps the same VMI.
-- The run strategies: `Always` (keep it running, even after a shutdown from inside), `RerunOnFailure` (restart only after a failure, so `poweroff` inside the guest leaves it off), `Manual` (no automatic action; start and stop are up to you), `Halted` (keep it off) and `Once` (run once, never restart).
-- The old boolean `spec.running` is deprecated in favour of `runStrategy`. Old examples on the internet still use it.
-- `virtctl start` and `stop` adjust the run strategy for you where needed; check `kubectl get vm -o yaml` after each to see what changed.
-- **How to learn this:**
-  - **Anchor:** `runStrategy` decides what KubeVirt does when the guest stops or the pod dies: Always, RerunOnFailure, Manual, Halted.
-  - **Inspect or break:** Shutdown from inside the guest and kill the launcher pod under each strategy; record in a table.
-  - **Recall:** State which strategies restart after a guest poweroff.
-  - **Log and link:** Log your table in `notes/week-23.md`. Day 3 connects to the VM.
-- **Tutorial (optional):** [Run Strategies - KubeVirt user guide](https://kubevirt.io/user-guide/compute/run_strategies/). Go to: RunStrategy. Why: lists what each run strategy does, to check your observations. About 10 min.
+
+#### The problem: who decides whether the VM is on?
+A Deployment's pods should always be running; if one stops, it's replaced. VMs are different. Sometimes a user inside the VM types `poweroff` and *means it*. Sometimes the node crashes and the VM should come back. Sometimes you want it off for the weekend. KubeVirt needs to know, for each VM, how to treat each of these events. That's the **run strategy**.
+
+#### Two ways a VM can stop
+- **From inside**: someone runs `poweroff` in the guest. QEMU exits cleanly and the VMI ends as `Succeeded`.
+- **From outside, by accident**: the launcher pod is killed, the node dies, QEMU crashes. The VMI ends as `Failed`.
+
+The run strategy is a rule saying what to do after each.
+
+#### The strategies
+Think of a night-shift caretaker who checks a machine's power light:
+
+| `runStrategy` | Caretaker's rule | After guest `poweroff` | After a crash or pod kill |
+|---|---|---|---|
+| `Always` | "This must always be on." | Starts a new VMI | Starts a new VMI |
+| `RerunOnFailure` | "Turn it back on only if it fell over." | Stays off | Starts a new VMI |
+| `Manual` | "Don't touch it; humans decide." | Stays off | Stays off |
+| `Halted` | "This must be off." | (already off) | (already off) |
+| `Once` | "Run it one time, then leave it." | Stays off | Stays off |
+
+`RerunOnFailure` is often what people really want for a server that users manage themselves: an admin can shut it down from inside and it stays down, but a node crash brings it back.
+
+#### What the virtctl buttons really do
+`virtctl start`, `stop` and `restart` are not magic buttons; they change the VM's desired state:
+- `start` on a `Halted` VM changes `runStrategy` to `Always`.
+- `stop` on an `Always` (or `RerunOnFailure`) VM changes `runStrategy` to `Halted`.
+- With `Manual`, start and stop just start and stop without changing the strategy, because "humans decide" is the whole point.
+- `restart` deletes the VMI and lets the strategy create a new one.
+
+That's why yesterday's `start` changed your live VM to `Always`. If your git file says something different, the next `kubectl apply` wins. You'll check these rules yourself in step 5; behaviour has shifted a little between versions, so trust what your cluster does.
+
+#### Restart versus reboot
+- `virtctl restart` **kills the VMI** and creates a new one: new QEMU process, new launcher pod. For a container disk VM, that means a **fresh disk**.
+- `sudo reboot` inside the guest is like pressing the reset button on a PC: the same QEMU process, the same VMI, the same pod, the same (temporary) disk. Your files survive.
+
+#### Why not `spec.running`?
+Older KubeVirt examples use `spec.running: true/false`. That boolean can only say "on" or "off", not "restart only on failure" or "humans decide", so it was replaced by `runStrategy` and is deprecated. You can't set both. If you copy an old example from the internet, convert `running: true` to `runStrategy: Always` and `running: false` to `runStrategy: Halted`.
+
+#### Words you just met
+| Word | Plain meaning |
+|---|---|
+| Run strategy | The VM's rule for when it should be running |
+| `Succeeded` / `Failed` | How a VMI ended: clean shutdown from inside, or a crash or kill |
+| Restart (virtctl) | Throw away the VMI and start a new one |
+| Reboot (in guest) | The same VMI resets itself; nothing changes in Kubernetes |
+| `spec.running` | The old on/off boolean, deprecated in favour of `runStrategy` |
 
 ### Do
-1. Prove the container disk is ephemeral. Log in with SSH (Day 3 covers it properly): `virtctl -n vms ssh lab@vm/fedora1 -i ~/.ssh/id_ed25519`. Create a file in `/home/lab`, log out, run `virtctl -n vms restart fedora1`, log in again and see it's gone.
-2. Reboot from inside the guest instead (`sudo reboot`): the file survives, and `kubectl -n vms get vmi` shows the same VMI and age.
-3. Try each run strategy. For each, run `sudo poweroff` inside the guest and record what KubeVirt does:
+1. **Set up SSH for ephemeral VMs.** Day 3 explains SSH properly; today you just need it to work. Because every restart of a container-disk VM generates new SSH host keys, your SSH client would complain loudly that the "host identification has changed". For these throwaway lab VMs, turn host key checking off with a small shell function. Add this to `~/.bashrc`, then `source ~/.bashrc`:
+   ```bash ~/.bashrc
+   # SSH into a VM in namespace vms through the API server, without saving host keys (lab only)
+   vssh() {
+     virtctl -n vms ssh -i ~/.ssh/id_ed25519 \
+       -t '-o StrictHostKeyChecking=no' -t '-o UserKnownHostsFile=/dev/null' "$@"
+   }
+   ```
+   `-t` passes an option to the real `ssh` program. Test it: `vssh lab@vm/fedora1 -c hostname`. You should see `fedora1` (plus a harmless "Permanently added" warning). If you see `Permission denied (publickey)`, cloud-init hasn't finished yet or the key in your file is wrong; wait a minute and retry. If `virtctl ssh` rejects `-t`, your version names it differently: check `virtctl ssh --help` for the "local ssh opts" flag.
+
+2. **Prove the container disk is ephemeral.**
+   ```bash
+   vssh lab@vm/fedora1 -c 'echo hello > ~/proof.txt; ls -l ~/proof.txt'
+   virtctl -n vms restart fedora1
+   kubectl -n vms wait vmi fedora1 --for condition=Ready --timeout=5m
+   sleep 30; vssh lab@vm/fedora1 -c 'ls -l ~/proof.txt'
+   ```
+   The first command shows the file. After the restart you should see `ls: cannot access '/home/lab/proof.txt': No such file or directory`. The `lab` user still exists, because cloud-init ran again on the fresh disk, but your file is gone. (The `wait` might return immediately if it catches the old VMI before it's deleted; the `sleep` covers that. If SSH fails, wait a little longer and retry.)
+
+3. **Reboot from inside instead.**
+   ```bash
+   vssh lab@vm/fedora1 -c 'echo hello > ~/proof.txt'
+   kubectl -n vms get vmi fedora1
+   vssh lab@vm/fedora1 -c 'sudo reboot'
+   sleep 60; vssh lab@vm/fedora1 -c 'ls -l ~/proof.txt; uptime'
+   kubectl -n vms get vmi fedora1
+   ```
+   The `reboot` command may end with a "connection closed" message; that's the guest going down. Afterwards the file is still there, `uptime` shows a minute or so, and the VMI has the **same AGE** as before (it was never replaced).
+
+4. **Try each run strategy against a guest poweroff.** For each of `Always`, `RerunOnFailure` and `Manual`, set the strategy, make sure the VM is running, power off from inside, wait, and look:
+   ```bash
+   S=Always        # then repeat with RerunOnFailure, then Manual
+   kubectl -n vms patch vm fedora1 --type=merge -p "{\"spec\":{\"runStrategy\":\"$S\"}}"
+   virtctl -n vms start fedora1 2>/dev/null; kubectl -n vms wait vmi fedora1 --for condition=Ready --timeout=5m; sleep 30
+   vssh lab@vm/fedora1 -c 'sudo poweroff'
+   sleep 45
+   kubectl -n vms get vm fedora1 -o jsonpath='{.spec.runStrategy}{" "}{.status.printableStatus}{"\n"}'
+   kubectl -n vms get vmi
+   ```
+   You should see, roughly:
+   ```text Expected results, roughly
+   Always Running              (a new VMI with a young AGE)
+   RerunOnFailure Stopped      (no VMI, or one in phase Succeeded)
+   Manual Stopped              (no VMI, or one in phase Succeeded)
+   ```
+   Record each in a table in `notes/week-23.md`. `virtctl start` prints an error if the VM is already running; `2>/dev/null` hides that.
+
+5. **Break it on purpose: kill the launcher pod.** This simulates a crash. With `Always`:
    ```bash
    kubectl -n vms patch vm fedora1 --type=merge -p '{"spec":{"runStrategy":"Always"}}'
-   kubectl -n vms patch vm fedora1 --type=merge -p '{"spec":{"runStrategy":"RerunOnFailure"}}'
-   kubectl -n vms patch vm fedora1 --type=merge -p '{"spec":{"runStrategy":"Manual"}}'
-   kubectl -n vms get vm fedora1 -o jsonpath='{.spec.runStrategy}{" "}{.status.printableStatus}{"\n"}'
+   virtctl -n vms start fedora1 2>/dev/null; kubectl -n vms wait vmi fedora1 --for condition=Ready --timeout=5m
+   kubectl -n vms delete pod -l vm.kubevirt.io/name=fedora1
+   kubectl -n vms get vmi -w
    ```
-4. Break it on purpose: with `Always`, delete the launcher pod (`kubectl -n vms delete pod -l vm.kubevirt.io/name=fedora1`). The VM is killed and a new VMI starts. Repeat with `Manual`: it stays stopped. Write the results in a table in `notes/week-23.md`.
-5. Try `virtctl -n vms stop fedora1` while the strategy is `Always` and look at the run strategy afterwards. Then set the strategy back to `Always` in git (the gate needs it running) and apply.
-6. Commit: `git add . && git commit -m "feat: fedora1 runStrategy Always"`.
+   You should see the VMI go `Failed` and disappear, then a new VMI `fedora1` appear and reach `Running`. `Ctrl+C` to stop watching. Repeat with `Manual`: the VM stays stopped. Add both rows to your table: crash under `Always` restarts, under `Manual` stays down.
 
-**Break/fix.** Steps 4 and 5 above: kill the launcher pod under `Always` and `Manual`, then stop under `Always`.
+6. **See what `virtctl stop` does to the strategy.**
+   ```bash
+   kubectl -n vms patch vm fedora1 --type=merge -p '{"spec":{"runStrategy":"Always"}}'
+   virtctl -n vms start fedora1 2>/dev/null
+   virtctl -n vms stop fedora1
+   kubectl -n vms get vm fedora1 -o jsonpath='{.spec.runStrategy}{"\n"}'
+   virtctl -n vms start fedora1
+   kubectl -n vms get vm fedora1 -o jsonpath='{.spec.runStrategy}{"\n"}'
+   ```
+   You should see `Halted` after the stop and `Always` after the start. The buttons edit the spec. So the source of truth must be git: your file says `Always` (from Day 1 step 5), so apply it to be sure the live VM matches: `kubectl apply -f apps/vms/fedora1/vm.yaml`.
+
+7. **Commit.**
+   ```bash
+   git add apps notes && git commit -m "feat: fedora1 runStrategy Always"
+   ```
+
+**Break/fix.** Steps 5 and 6 above: kill the launcher pod under `Always` and `Manual`, then stop under `Always`.
 
 :::details Break/fix answer (try it first)
-`Always` restarts the VMI. `Manual` leaves it stopped. `virtctl stop` under `Always` changes the strategy to `Halted` in some versions, which is why you set it back in git.
+`Always` starts a new VMI after the pod is killed; `Manual` leaves it stopped. `virtctl stop` under `Always` changes the run strategy to `Halted`, and `start` changes it back to `Always`, which is why the file in git must say what you want and be re-applied.
 :::
 
 ### Check yourself
-- What's the difference between `virtctl restart` and `sudo reboot` inside the guest?
-- Which run strategy lets a user shut the VM down from inside and have it stay down, but still recovers from a node crash?
-- Why is `spec.running` deprecated?
+:::details What's the difference between `virtctl restart` and `sudo reboot` inside the guest?
+`virtctl restart` deletes the VMI and creates a new one, with a new launcher pod and, for a container disk, a fresh disk. `sudo reboot` resets the guest inside the same QEMU process, so the VMI, pod and disk contents stay.
+:::
+
+:::details Which run strategy lets a user shut the VM down from inside and have it stay down, but still recovers from a node crash?
+`RerunOnFailure`.
+:::
+
+:::details Why is `spec.running` deprecated?
+It's a plain on/off boolean, so it can't express rules such as "restart only after a failure" or "humans decide". `runStrategy` replaces it, and the two can't be set together.
+:::
+
+:::details Your git file says `Halted` but someone ran `virtctl start`. What happens on the next `kubectl apply`?
+The apply sets `runStrategy` back to `Halted`, so the VM is switched off. The file wins.
+:::
+
+### Extra reading (optional, not needed to finish today)
+- [Run Strategies](https://kubevirt.io/user-guide/compute/run_strategies/) in the user guide, to check your table against the project's description.
 
 Docs: kvrun kvlife virtctl
 
 ## Day 3: Console, VNC and SSH
 Goal: Connect to the VM four ways (serial console, VNC, `virtctl ssh`, and plain `ssh` through a proxy command) and know when to use each.
 
+:::note
+**Outside reading needed today: none.** Everything is on this page.
+:::
+
 ### Learn (20 min)
-- `virtctl console` attaches to the VM's serial console over the API server. It works without any network inside the guest, which makes it the tool for boot and network problems. Leave it with `Ctrl+]`.
-- `virtctl vnc` opens the graphical console, launching a viewer such as `remote-viewer`. `--proxy-only` just opens a local port so you can use any VNC client, or reach it from another machine over an SSH tunnel.
-- `virtctl ssh` wraps your SSH client and tunnels through the API server's port-forward subresource, so it needs no Service or open port. The target is written `user@vm/name` (or `user@vm/name/namespace`).
-- All of these go through the API server. For heavy or regular traffic, expose a Service instead (week 25).
-- **How to learn this:**
-  - **Anchor:** Four ways in: serial console (always works), VNC (graphics), `virtctl ssh` (via API), plain ssh through a proxy command.
-  - **Inspect or break:** Remove your key then compare each route's error.
-  - **Recall:** Say which route works when networking is broken.
-  - **Log and link:** Log the access failures in `notes/mistakes.md`. Day 4 looks inside the pod.
-- **Tutorial (optional):** [Accessing Virtual Machines - KubeVirt user guide](https://kubevirt.io/user-guide/user_workloads/accessing_virtual_machines/). Go to: SSH Access. Why: contrasts static key injection through cloud-init with dynamic injection through the guest agent. About 10 min.
+
+#### The problem: getting into a computer that isn't on your network
+fedora1 has an address like `10.42.0.x`, but that's the launcher pod's address on the cluster's internal network, and behind it the guest sits behind NAT. From your desk you can't simply `ssh 10.42.0.x`. And when the guest's networking is broken, no network route works at all. So KubeVirt gives you ways in that go **through the API server**, plus the old-fashioned way for when the network is dead.
+
+#### The analogy: four ways to reach someone in a building
+- **Serial console**: the intercom at the front door. Text only, but it works even if the building's phones are down (no network needed in the guest). You see boot messages as they happen.
+- **VNC**: a CCTV camera with a keyboard. You see the screen exactly as a monitor would and can type, so it works for graphical installers and when SSH is broken.
+- **`virtctl ssh`**: a phone call put through the switchboard (the API server). A proper SSH session, no open ports or Services needed.
+- **Plain `ssh` with a proxy command**: the same switchboard, but you dial with your normal phone (your own `ssh` client and `~/.ssh/config`), so tools like Ansible and `scp` just work.
+
+Where the analogy breaks: all four go through the same API server and RBAC, so if the API server is down, none of them work.
+
+```text All four routes go through the API server
+virtctl console ─┐
+virtctl vnc     ─┤                       ┌─ serial port  ─┐
+virtctl ssh     ─┼─► API server ─► virt-api ─► virt-handler ─► launcher ─┼─ VNC display   ─┼─► guest
+ssh (ProxyCommand: virtctl port-forward) ─┘                       └─ port 22 (TCP) ─┘
+```
+
+#### How each one works
+- `virtctl console <vm>` attaches your terminal to the VM's **serial port**. Linux cloud images send boot messages and a login prompt there. Leave with `Ctrl+]`. Only one person can be attached at a time.
+- `virtctl vnc <vm>` starts a local VNC proxy and launches a viewer program such as `remote-viewer` (from the `virt-viewer` package). With `--proxy-only` it only opens a local port and prints it, so you can use any VNC client, or reach it from another computer over an SSH tunnel.
+- `virtctl ssh user@vm/<name>` opens a **port-forward** to port 22 inside the guest through the API server, then runs your local `ssh` program over it. Nothing is exposed to the network.
+- `virtctl port-forward --stdio=true vm/<name>/<namespace> 22` does just the tunnel part, reading and writing on its standard input and output. That's exactly what SSH's `ProxyCommand` setting wants: "instead of opening a TCP connection yourself, talk through this command".
+
+```text ~/.ssh/config (annotated)
+Host vm/*                                              # applies to any "host" written vm/<name>/<namespace>
+  ProxyCommand virtctl port-forward --stdio=true %h %p  # %h = vm/fedora1/vms, %p = 22
+  User lab                                             # log in as lab unless you say otherwise
+  IdentityFile ~/.ssh/id_ed25519                       # your private key
+  StrictHostKeyChecking no                             # lab only: container-disk VMs change keys every restart
+  UserKnownHostsFile /dev/null
+```
+
+For heavy or regular traffic (a web server, a database), you would not tunnel through the API server. You'd put a Service in front of the VM, like a pod. That's week 25.
+
+#### When to use which
+| Situation | Use |
+|---|---|
+| VM won't boot, or network inside it is broken | Serial console |
+| You need the graphical screen (installer, desktop, a guest without serial output) | VNC |
+| Normal admin work | `virtctl ssh` |
+| Tools that call `ssh` themselves (Ansible, rsync, VS Code remote) | `~/.ssh/config` with `ProxyCommand` |
+
+#### Words you just met
+| Word | Plain meaning |
+|---|---|
+| Serial console | A text terminal on the VM's virtual serial port; needs no network |
+| VNC | Remote screen, keyboard and mouse |
+| Port-forward | A tunnel from a local port (or stdin/stdout) to a port inside the guest |
+| `ProxyCommand` | An SSH setting: reach the host through this command instead of a direct connection |
+| Host key | The guest's SSH identity; changes when a container-disk VM restarts |
 
 ### Do
-1. Serial console: run `virtctl -n vms restart fedora1` and open `virtctl -n vms console fedora1` straight after to watch the boot messages and cloud-init's output. You can't log in here yet, because `lab` has no password; Day 5 adds one.
-2. VNC: install a viewer on the host and connect:
+1. **Serial console: watch a boot.** Restart the VM and attach straight away:
+   ```bash
+   virtctl -n vms restart fedora1
+   sleep 5; virtctl -n vms console fedora1
+   ```
+   You should see `Successfully connected to fedora1 console. The escape sequence is ^]`, then kernel boot messages, lines from cloud-init (such as `Cloud-init v. 2x.x running 'modules:final'`), and finally a prompt like `fedora1 login:`. You **can't log in** yet: `lab` only has an SSH key, no password (Day 5 adds one). That's fine; you've proved the guest booted and seen its messages. Leave with `Ctrl+]`. If the attach fails with `VMI is not running`, wait a few seconds and try again: the new VMI isn't there yet.
+
+2. **VNC: see the screen.** If you sit at the Rocky host with a desktop:
    ```bash
    sudo dnf install -y virt-viewer
    virtctl -n vms vnc fedora1
-   virtctl -n vms vnc fedora1 --proxy-only        # prints a local port; connect with any VNC client
    ```
-   If you work over SSH from another machine, run `--proxy-only` on the host and forward the port with `ssh -L`.
-3. SSH with virtctl, and copy a file:
+   A window opens showing the same text login screen. Close it to disconnect. If you work over SSH from another computer (no desktop on the host), use proxy mode instead:
    ```bash
-   virtctl -n vms ssh lab@vm/fedora1 -i ~/.ssh/id_ed25519 -c 'hostname; ip -4 a show eth0'
+   virtctl -n vms vnc fedora1 --proxy-only --port 5901
+   ```
+   It prints something like `{"port":5901}` and keeps running. On your own computer, open a tunnel with `ssh -L 5901:127.0.0.1:5901 you@rocky-host` and point any VNC client at `localhost:5901`. Stop the proxy with `Ctrl+C`. If `--port` is rejected, leave it off and use the port it prints.
+
+3. **SSH with virtctl, and copy a file.**
+   ```bash
+   vssh lab@vm/fedora1 -c 'hostname; ip -4 a show eth0'
    echo hello > /tmp/hello.txt
    virtctl -n vms scp -i ~/.ssh/id_ed25519 /tmp/hello.txt lab@vm/fedora1:/tmp/
+   vssh lab@vm/fedora1 -c 'cat /tmp/hello.txt'
    ```
-4. Plain `ssh` with a proxy command, so tools like Ansible work. Add this to `~/.ssh/config`:
-   ```text ~/.ssh/config
-   Host vm/*
-     ProxyCommand virtctl port-forward --stdio=true %h %p
-     User lab
-     IdentityFile ~/.ssh/id_ed25519
-   ```
-   Then `ssh vm/fedora1/vms` (the form is `vm/name/namespace`), and `scp` with dots instead of slashes, as the KubeVirt docs explain.
-5. Break it on purpose: remove your key from the cloud-config, restart the VM and try `virtctl ssh`. Read the error, then use the serial console to confirm the VM itself is fine. Put the key back and restart.
-6. Write a short "which access method when" list in `notes/week-23.md` and commit.
+   You should see `fedora1`, an `eth0` address such as `inet 10.0.2.2/24` (the private NAT address inside the pod, not the pod IP; week 25 explains), and finally `hello`. `vssh` is the function you made on Day 2. `virtctl scp` may ask you to confirm the host key, because it doesn't use your function's options; answer `yes`.
 
-**Break/fix.** Step 5 above: remove your key then `virtctl ssh`.
+4. **Plain ssh through a proxy command.** Add the annotated block above to `~/.ssh/config` (create the file if it doesn't exist, then `chmod 600 ~/.ssh/config`). Then:
+   ```bash
+   ssh vm/fedora1/vms hostname
+   ssh vm/fedora1/vms
+   ```
+   The first prints `fedora1`. The second gives you an interactive shell in the guest as `lab`; leave with `exit`. The form is `vm/<name>/<namespace>`. Your normal `ssh` program is doing the work, with virtctl as the tunnel, which is why Ansible could now reach the VM. If you see `ProxyCommand ... not found`, `virtctl` isn't on the `PATH` that `ssh` uses; put the full path (`/home/<you>/.local/bin/virtctl`) in the config. (Plain `scp` gets confused by the slashes in `vm/fedora1/vms`, because it treats anything with a `/` before the `:` as a local path. Use `virtctl scp` for copying.)
+
+5. **Break it on purpose: remove your key.** Delete the `ssh_authorized_keys` line and the key line under it from the user data in `vm.yaml`, apply, and restart:
+   ```bash
+   kubectl apply -f apps/vms/fedora1/vm.yaml
+   virtctl -n vms restart fedora1
+   sleep 90; vssh lab@vm/fedora1 -c hostname
+   ```
+   You should see `lab@vm/fedora1: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).` Now check whether the VM itself is healthy with the route that needs no SSH: `virtctl -n vms console fedora1`. You see the normal boot messages and a login prompt. So the guest is fine; only access is broken. That's the triage habit: **console first** tells you whether it's the VM or the way in. Leave the console, put the key back, apply, restart, and confirm `vssh lab@vm/fedora1 -c hostname` works again.
+
+6. **Write down which method when, and commit.** Put a short version of the "when to use which" table, in your own words, in `notes/week-23.md`:
+   ```bash
+   git add apps notes && git commit -m "notes: vm access methods"
+   ```
+
+**Break/fix.** Step 5 above: remove your key, then `virtctl ssh`.
 
 :::details Break/fix answer (try it first)
-SSH fails with permission denied, while the serial console still shows a healthy guest: the VM is fine, access is not. Restore the key and restart.
+SSH fails with `Permission denied (publickey)`, while the serial console shows a healthy guest with a login prompt: the VM is fine, access is not. cloud-init only adds the keys you give it, so restore the key in the user data, apply and restart (a container-disk VM re-runs cloud-init on every fresh boot).
 :::
 
 ### Check yourself
-- Which access method works when the guest's network is broken?
-- What does `--proxy-only` give you that plain `virtctl vnc` doesn't?
-- Why does `virtctl ssh` not need a Service?
+:::details Which access method works when the guest's network is broken?
+The serial console (`virtctl console`), and VNC. Neither needs networking inside the guest.
+:::
+
+:::details What does `--proxy-only` give you that plain `virtctl vnc` doesn't?
+It just opens a local port for the VNC connection instead of launching a viewer, so you can use any VNC client, including one on another computer through an SSH tunnel.
+:::
+
+:::details Why does `virtctl ssh` not need a Service?
+It tunnels to port 22 in the guest through the API server's port-forward subresource, so no port is exposed on the network.
+:::
+
+:::details Why did SSH complain about host keys after a restart, and why is turning off the check OK here but not in general?
+A container-disk VM starts from a fresh image each time and generates new SSH host keys, so it looks like a different machine. For throwaway lab VMs reached only through the API server that's acceptable. On real servers the check protects you from connecting to an impostor, so keep it on.
+:::
+
+### Extra reading (optional, not needed to finish today)
+- [Accessing Virtual Machines](https://kubevirt.io/user-guide/user_workloads/accessing_virtual_machines/) in the user guide, section "SSH Access", which also covers adding keys dynamically through the guest agent.
 
 Docs: kvaccess virtctl
 
