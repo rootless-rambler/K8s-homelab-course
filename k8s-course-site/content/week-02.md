@@ -1043,7 +1043,7 @@ A "gate" is a test of your repo, not of your memory. You will delete K3s entirel
    kubectl -n web rollout status deploy/web
    curl -s -H 'Host: web.lab.test' http://127.0.0.1/ | head
    ```
-   Replace `you` with your GitHub name. `kubectl get nodes` should show `Ready` after about 30 seconds; if not, wait and re-run. `kubectl apply -k` may fail the first time with `namespaces "web" not found` if the objects are applied before the namespace exists; simply run it a second time, then note that in `notes/mistakes.md` and fix the order of `resources:` so `namespace.yaml` comes first. Success means the final `curl` prints your page.
+   Replace `you` with your GitHub name. `kubectl get nodes` should show `Ready` after about 30 seconds; if not, wait and re-run. Kustomize applies the Namespace before the objects that live in it, so `kubectl apply -k` should work the first time. If you do see `namespaces "web" not found`, check that `namespace.yaml` is listed under `resources:`, fix it, and run the apply again; note it in `notes/mistakes.md`. Success means the final `curl` prints your page.
    The nginx image is downloaded from the internet again on the fresh cluster, so allow a minute for the pods to start.
 
 9. **If anything needed a manual fix**, write it down in `notes/mistakes.md`, fix the repo, and run the gate again. (Go back to `~/k8s-lab` for the work, not the `/tmp` clone.)

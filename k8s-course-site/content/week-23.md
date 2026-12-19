@@ -209,7 +209,11 @@ spec:
    ```bash
    kubectl -n vms describe pod -l vm.kubevirt.io/name=fedora1 | tail -8
    ```
-   You should see `Failed to pull image "quay.io/containerdisks/fedora:does-not-exist": ... not found`. The lesson: a VM's problems are often plain pod problems, so read the launcher pod's events. Put the tag back to `latest`, apply, and `virtctl -n vms restart fedora1`.
+   You should see `Failed to pull image "quay.io/containerdisks/fedora:does-not-exist": ... not found`. The lesson: a VM's problems are often plain pod problems, so read the launcher pod's events. Put the tag back to `latest`, apply, and restart:
+
+   ```bash
+   virtctl -n vms restart fedora1
+   ```
 
 7. **Commit.**
    ```bash
@@ -417,7 +421,11 @@ Older KubeVirt examples use `spec.running: true/false`. That boolean can only sa
    virtctl -n vms start fedora1
    kubectl -n vms get vm fedora1 -o jsonpath='{.spec.runStrategy}{"\n"}'
    ```
-   You should see `Halted` after the stop and `Always` after the start. The buttons edit the spec. So the source of truth must be git: your file says `Always` (from Day 1 step 5), so apply it to be sure the live VM matches: `kubectl apply -f apps/vms/fedora1/vm.yaml`.
+   You should see `Halted` after the stop and `Always` after the start. The buttons edit the spec. So the source of truth must be git: your file says `Always` (from Day 1 step 5), so apply it to be sure the live VM matches:
+
+   ```bash
+   kubectl apply -f apps/vms/fedora1/vm.yaml
+   ```
 
 7. **Commit.**
    ```bash
@@ -530,7 +538,13 @@ For heavy or regular traffic (a web server, a database), you would not tunnel th
    ```bash
    virtctl -n vms vnc fedora1 --proxy-only --port 5901
    ```
-   It prints something like `{"port":5901}` and keeps running. On your own computer, open a tunnel with `ssh -L 5901:127.0.0.1:5901 you@rocky-host` and point any VNC client at `localhost:5901`. Stop the proxy with `Ctrl+C`. If `--port` is rejected, leave it off and use the port it prints.
+   It prints something like `{"port":5901}` and keeps running. On your own computer, open a tunnel:
+
+   ```bash
+   ssh -L 5901:127.0.0.1:5901 you@rocky-host
+   ```
+
+   Then point any VNC client at `localhost:5901`. Stop the proxy with `Ctrl+C`. If `--port` is rejected, leave it off and use the port it prints.
 
 3. **SSH with virtctl, and copy a file.**
    ```bash
@@ -541,7 +555,13 @@ For heavy or regular traffic (a web server, a database), you would not tunnel th
    ```
    You should see `fedora1`, an `eth0` address such as `inet 10.0.2.2/24` (the private NAT address inside the pod, not the pod IP; week 25 explains), and finally `hello`. `vssh` is the function you made on Day 2. `virtctl scp` may ask you to confirm the host key, because it doesn't use your function's options; answer `yes`.
 
-4. **Plain ssh through a proxy command.** Add the annotated block above to `~/.ssh/config` (create the file if it doesn't exist, then `chmod 600 ~/.ssh/config`). Then:
+4. **Plain ssh through a proxy command.** Add the annotated block above to `~/.ssh/config` (create the file if it doesn't exist), then tighten its permissions:
+
+   ```bash
+   chmod 600 ~/.ssh/config
+   ```
+
+   Then:
    ```bash
    ssh vm/fedora1/vms hostname
    ssh vm/fedora1/vms
@@ -678,7 +698,19 @@ On the Rocky host, the VM is a process called `qemu-kvm` (or similar), with `gue
    -----------------------------
     1    vms_fedora1   running
    ```
-   and from the `grep`, lines like `<memory unit='KiB'>2097152</memory>` (2 GiB), `<vcpu placement='static'>1</vcpu>`, two `<disk type='file' device='disk'>` entries with `<target dev='vda' bus='virtio'/>` and `vdb`, and an `<interface type='ethernet'>` with `<model type='virtio-non-transitional'/>` or similar. Each line comes from a field you wrote on Day 1. If `virsh` says `failed to connect to the hypervisor`, your KubeVirt runs libvirt in session mode with a non-default socket: try `virsh -c 'qemu+unix:///session?socket=/var/run/libvirt/virtqemud-sock' list --all` (check the socket name with `kubectl -n vms exec $POD -c compute -- ls /var/run/libvirt/`). Use the domain name that `virsh list` shows if it differs.
+   and from the `grep`, lines like `<memory unit='KiB'>2097152</memory>` (2 GiB), `<vcpu placement='static'>1</vcpu>`, two `<disk type='file' device='disk'>` entries with `<target dev='vda' bus='virtio'/>` and `vdb`, and an `<interface type='ethernet'>` with `<model type='virtio-non-transitional'/>` or similar. Each line comes from a field you wrote on Day 1. If `virsh` says `failed to connect to the hypervisor`, your KubeVirt runs libvirt in session mode with a non-default socket: check the socket name:
+
+   ```bash
+   kubectl -n vms exec $POD -c compute -- ls /var/run/libvirt/
+   ```
+
+   then try, with your socket name:
+
+   ```bash
+   virsh -c 'qemu+unix:///session?socket=/var/run/libvirt/virtqemud-sock' list --all
+   ```
+
+   Use the domain name that `virsh list` shows if it differs.
 
 4. **Find the QEMU process on the host**, in its cgroup:
    ```bash
@@ -708,7 +740,13 @@ On the Rocky host, the VM is a process called `qemu-kvm` (or similar), with `gue
    kubectl -n vms get pod -l vm.kubevirt.io/name=fedora1
    kubectl -n vms describe pod -l vm.kubevirt.io/name=fedora1 | sed -n '/Events/,$p'
    ```
-   You should see the VM's STATUS as something like `ErrorUnschedulable`, the VMI in phase `Scheduling`, the launcher pod `Pending`, and an event such as `0/1 nodes are available: 1 Insufficient memory.` Exactly the message a too-big pod gets: the scheduler only ever saw a pod. Put `guest: 2Gi` back, apply, and `virtctl -n vms restart fedora1`. Check it's `Running` again.
+   You should see the VM's STATUS as something like `ErrorUnschedulable`, the VMI in phase `Scheduling`, the launcher pod `Pending`, and an event such as `0/1 nodes are available: 1 Insufficient memory.` Exactly the message a too-big pod gets: the scheduler only ever saw a pod. Put `guest: 2Gi` back, apply, and restart it:
+
+   ```bash
+   virtctl -n vms restart fedora1
+   ```
+
+   Check it's `Running` again.
 
 7. **Commit the notes:**
    ```bash
@@ -854,7 +892,13 @@ A Secret is only base64-encoded, not encrypted, so it protects you from *acciden
    ```bash
    sleep 60; virtctl -n vms console fedora1
    ```
-   Press Enter to get a fresh `fedora1 login:` prompt, log in as `lab` with your password, run `hostname; id`, then `exit`, and leave with `Ctrl+]`. You now have a way in that needs neither the network nor SSH keys. If the login is refused, check `lock_passwd: false` is in your file (without it, the account's password is locked), then recreate the Secret (`kubectl -n vms delete secret fedora1-userdata` and create again) and restart.
+   Press Enter to get a fresh `fedora1 login:` prompt, log in as `lab` with your password, run `hostname; id`, then `exit`, and leave with `Ctrl+]`. You now have a way in that needs neither the network nor SSH keys. If the login is refused, check `lock_passwd: false` is in your file (without it, the account's password is locked), then delete the Secret, create it again and restart the VM:
+
+   ```bash
+   kubectl -n vms delete secret fedora1-userdata
+   kubectl -n vms create secret generic fedora1-userdata --from-file=userdata=$HOME/fedora1-userdata.yaml
+   virtctl -n vms restart fedora1
+   ```
 
 5. **Break it: a user data file without its header.** Make a throwaway VM in `/tmp` (not in git) whose user data has no `#cloud-config` line:
    ```bash
@@ -870,12 +914,33 @@ A Secret is only base64-encoded, not encrypted, so it protects you from *acciden
    ```bash
    kubectl -n vms logs -l vm.kubevirt.io/name=fedora-bad -c guest-console-log --tail=-1 | grep -i -E 'ci-info|cloud-init|warn' | head -20
    ```
-   (If there's no `guest-console-log` container in your version, use `virtctl -n vms console fedora-bad` instead, and `virtctl -n vms restart fedora-bad` to watch a fresh boot.) Compare with fedora1's output from the same command. In the good boot you'll see a table like `ci-info: ... Authorized keys from /home/lab/.ssh/authorized_keys for user lab`; in the bad one there's nothing for `lab` (maybe `no authorized SSH keys fingerprints found for user fedora`), and possibly a warning such as `Unhandled non-multipart (text/x-not-multipart) userdata`. The guest agent isn't connected either (`kubectl -n vms get vmi fedora-bad -o jsonpath='{.status.conditions[*].type}'` has no `AgentConnected`), because the package was never installed. Everything in the file was ignored. Prove the cause with the validator:
+   If there's no `guest-console-log` container in your version, watch a fresh boot on the console instead:
+
+   ```bash
+   virtctl -n vms restart fedora-bad
+   virtctl -n vms console fedora-bad
+   ```
+
+   Compare with fedora1's output from the same command. In the good boot you'll see a table like `ci-info: ... Authorized keys from /home/lab/.ssh/authorized_keys for user lab`; in the bad one there's nothing for `lab` (maybe `no authorized SSH keys fingerprints found for user fedora`), and possibly a warning such as `Unhandled non-multipart (text/x-not-multipart) userdata`. The guest agent isn't connected either, because the package was never installed. Check the conditions; there's no `AgentConnected`:
+
+   ```bash
+   kubectl -n vms get vmi fedora-bad -o jsonpath='{.status.conditions[*].type}'
+   ```
+
+   Everything in the file was ignored. Prove the cause with the validator:
    ```bash
    virtctl -n vms scp -i ~/.ssh/id_ed25519 /tmp/bad-userdata.yaml lab@vm/fedora1:/tmp/bad.yaml
    vssh lab@vm/fedora1 -c 'cloud-init schema -c /tmp/bad.yaml --annotate'
    ```
-   You should see an error saying the file needs to begin with `#cloud-config`. Clean up: `kubectl -n vms delete vm fedora-bad; kubectl -n vms delete secret fedora-bad-userdata; rm /tmp/bad-userdata.yaml /tmp/fedora-bad.yaml`. Note the lesson in `notes/mistakes.md`.
+   You should see an error saying the file needs to begin with `#cloud-config`. Clean up:
+
+   ```bash
+   kubectl -n vms delete vm fedora-bad
+   kubectl -n vms delete secret fedora-bad-userdata
+   rm /tmp/bad-userdata.yaml /tmp/fedora-bad.yaml
+   ```
+
+   Note the lesson in `notes/mistakes.md`.
 
 6. **Break it again: stop the guest agent.**
    ```bash
@@ -884,7 +949,13 @@ A Secret is only base64-encoded, not encrypted, so it protects you from *acciden
    kubectl -n vms get vmi fedora1 -o jsonpath='{range .status.conditions[*]}{.type}={.status}{"\n"}{end}'
    virtctl -n vms guestosinfo fedora1
    ```
-   You should see `AgentConnected` gone (or `False`) and `guestosinfo` fail with an error about the guest agent not being connected. The VM itself is fine (SSH still works); only the inside view is lost. Start it again with `vssh lab@vm/fedora1 -c 'sudo systemctl start qemu-guest-agent'`, wait 20 seconds and check `AgentConnected=True` is back.
+   You should see `AgentConnected` gone (or `False`) and `guestosinfo` fail with an error about the guest agent not being connected. The VM itself is fine (SSH still works); only the inside view is lost. Start it again:
+
+   ```bash
+   vssh lab@vm/fedora1 -c 'sudo systemctl start qemu-guest-agent'
+   ```
+
+   Wait 20 seconds and check `AgentConnected=True` is back.
 
 7. **Commit.** Check that no user data file is staged, then commit:
    ```bash
@@ -1035,7 +1106,14 @@ Each VM's address is its launcher pod's IP (masquerade, Day 1). So VMs reach eac
      --from-file=userdata=$HOME/fedora1-userdata.yaml --dry-run=client -o yaml | kubectl apply -f -
    kubectl apply -k "$(dirname "$0")"
    ```
-   `--dry-run=client -o yaml | kubectl apply -f -` is the trick for "create or update" with `create secret`, so the script can run twice without an `AlreadyExists` error. `chmod +x apps/vms/fedora1/apply.sh` and run it once: you should see `secret/fedora1-userdata configured` (or `unchanged`) and `virtualmachine.kubevirt.io/fedora1 unchanged`.
+   `--dry-run=client -o yaml | kubectl apply -f -` is the trick for "create or update" with `create secret`, so the script can run twice without an `AlreadyExists` error. Make it executable and run it once:
+
+   ```bash
+   chmod +x apps/vms/fedora1/apply.sh
+   apps/vms/fedora1/apply.sh
+   ```
+
+   You should see `secret/fedora1-userdata configured` (or `unchanged`) and `virtualmachine.kubevirt.io/fedora1 unchanged`.
 
 4. **Create fedora2 from the same base.** Make its user data (same as fedora1's but with its own hostname), then the overlay:
    ```bash
@@ -1073,7 +1151,11 @@ Each VM's address is its launcher pod's IP (masquerade, Day 1). So VMs reach eac
    ```
    You'll usually see a different address. Anything that had `$F2` written down is now talking to nobody. That's why week 25 adds Services.
 
-8. **Tidy the notes**: the run strategy table, access methods, launcher notes, the rebuild time and today's findings, in `notes/week-23.md`. Check no user data file is in the repo (`git status --short | grep -i userdata` prints nothing).
+8. **Tidy the notes**: the run strategy table, access methods, launcher notes, the rebuild time and today's findings, in `notes/week-23.md`. Check no user data file is in the repo; this prints nothing when all is well:
+
+   ```bash
+   git status --short | grep -i userdata
+   ```
 
 9. **Commit, push, open a pull request and merge:**
    ```bash

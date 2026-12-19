@@ -61,7 +61,11 @@ An HTTPRoute for the mesh attaches to a Service through `parentRefs`. If the nam
 A policy can name `cluster.local/ns/frontend/sa/curl` as allowed. But that identity only exists if the `frontend` pod is in the mesh, because the identity comes from a certificate that ztunnel (or a sidecar) presents for it. A pod in a namespace that isn't enrolled sends plain text, which the mesh-wide STRICT mTLS refuses before any policy is checked. The evidence: a reset (`000`), not a 403, and `istioctl ztunnel-config workloads` showing the pod as `TCP` instead of `HBONE`.
 
 #### Hiding the answer
-If the script printed "broken: wronghost", you'd know the answer before you started. So it prints only a short code that's the same each time for the same scenario, plus, where the symptom isn't visible on its own, a **task** an operator might be given ("all `reviews` traffic should go to v3"). A short checksum of the scenario name makes the code: `printf '%s' wronghost | cksum` always gives the same number.
+If the script printed "broken: wronghost", you'd know the answer before you started. So it prints only a short code that's the same each time for the same scenario, plus, where the symptom isn't visible on its own, a **task** an operator might be given ("all `reviews` traffic should go to v3"). A short checksum of the scenario name makes the code, and it always gives the same number for the same name. You can try it:
+
+```bash
+printf '%s' wronghost | cksum
+```
 
 #### Words you just met
 
@@ -88,9 +92,13 @@ If the script printed "broken: wronghost", you'd know the answer before you star
    - `wronghost`: an HTTPRoute that should send all `reviews` traffic to `reviews-v3`, but whose `parentRefs` names Service `review`.
    - `unlabelled`: a namespace `frontend` with a `curl` client that a new policy allows to reach `productpage`, but the namespace isn't enrolled in ambient.
 
-   Make it executable: `chmod +x drills/istio/breakfix.sh`.
+   Make it executable:
 
-3. **Test every scenario by name, with a known answer.** For each one: break, see the symptom, run `istioctl analyze -A`, reset, see it recover.
+   ```bash
+   chmod +x drills/istio/breakfix.sh
+   ```
+
+3. **Test every scenario by name, with a known answer.** For each one: break, see the symptom, run the analyzer (`istioctl analyze -A`, shown below), reset, see it recover.
    ```bash
    drills/istio/breakfix.sh conflict
    curl -s http://$GW/productpage | grep -o 'Sorry, product reviews are currently unavailable'
@@ -322,9 +330,15 @@ The lesson of all three: **Istio's tools show the symptom; the cause can be in K
    ```
 
 :::details Stuck? Answers for the new scenarios
-- **`waypointsa`**: in-mesh callers of `productpage` get `000` (reset) instead of `200` or `403`; the gateway still gets `200` because it doesn't pass through the waypoint. `kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i -E 'deny|rbac'` shows connections from `.../sa/waypoint` being denied; `istioctl ztunnel-config policies` shows the L4 policy without the waypoint principal. Fix: re-apply the policy from git (`kubectl apply -k apps/bookinfo/policies/`).
+- **`waypointsa`**: in-mesh callers of `productpage` get `000` (reset) instead of `200` or `403`; the gateway still gets `200` because it doesn't pass through the waypoint. `kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i -E 'deny|rbac'` shows connections from `.../sa/waypoint` being denied; `istioctl ztunnel-config policies` shows the L4 policy without the waypoint principal. Fix: re-apply the policy from git (see the command under this list).
 - **`routeclash`**: you see either every `ratings` call fail with 500 (the VirtualService won) or normal behaviour (the HTTPRoute won), or a mix, depending on the release. `istioctl analyze` may warn about the conflict; `kubectl get virtualservice,httproute` shows two objects for `ratings`. Fix: delete one. The rule from week 18 is one API per service.
 - **`wrongsa`**: only requests that land on `reviews-v3` lose their ratings ("Ratings service is currently unavailable"); `v1` never shows stars and `v2` still works, so from the browser it looks intermittent. The waypoint access log (`kubectl logs deploy/waypoint --tail 30 | grep ratings`) shows `403` for those calls, or the ztunnel log shows a denied principal `.../sa/reviews-canary`. `kubectl get deploy reviews-v3 -o jsonpath='{.spec.template.spec.serviceAccountName}'` confirms it. Fix: set the ServiceAccount back, or, if the change was intended, add the new identity to the `ratings` policy in git.
+To re-apply the policies from git (the fix for `waypointsa`):
+
+```bash
+kubectl apply -k apps/bookinfo/policies/
+```
+
 :::
 
 ### Check yourself
@@ -590,7 +604,13 @@ Your first install had no revision name. Depending on the chart version, the `is
    ```bash
    istioctl proxy-status
    ```
-   You should see the waypoint and `bookinfo-gateway-istio` now on an `istiod-1-32-1-…` pod. If they're still on the old istiod after two minutes (this can happen when the version didn't change, so the Deployment didn't need rewriting), restart them yourself: `kubectl rollout restart deploy/waypoint deploy/bookinfo-gateway-istio` and check again. Check the recorder for gaps: a gateway pod swap is usually seamless or a single bad line.
+   You should see the waypoint and `bookinfo-gateway-istio` now on an `istiod-1-32-1-…` pod. If they're still on the old istiod after two minutes (this can happen when the version didn't change, so the Deployment didn't need rewriting), restart them yourself and check again:
+
+   ```bash
+   kubectl rollout restart deploy/waypoint deploy/bookinfo-gateway-istio
+   ```
+
+   Check the recorder for gaps: a gateway pod swap is usually seamless or a single bad line.
 
 4. **Roll back once, then forward again.** Point the tag back at the old revision. The old istiod was installed without a revision, so its revision value is the empty string; render it and **check** before applying:
    ```bash
@@ -598,13 +618,24 @@ Your first install had no revision name. Depending on the chart version, the `is
      --set revisionTags="{default}" --set revision="" -n istio-system > /tmp/tag-rollback.yaml
    grep -E 'istio.io/rev:|name: istiod' /tmp/tag-rollback.yaml | sort -u
    ```
-   You want `istio.io/rev: default` and the Service `istiod` (no suffix). If it says `istiod-default`, or anything other than a Service that exists (`kubectl -n istio-system get svc | grep istiod`), don't apply it: the webhook would point at nothing. Use `istioctl tag set default --revision default --overwrite` instead, and note that in your notes. When the render looks right:
+   You want `istio.io/rev: default` and the Service `istiod` (no suffix). If it says `istiod-default`, or anything other than a Service that exists (`kubectl -n istio-system get svc | grep istiod`), don't apply it: the webhook would point at nothing. Use this instead, and note that in your notes:
+
+   ```bash
+   istioctl tag set default --revision default --overwrite
+   ```
+
+   When the render looks right:
    ```bash
    kubectl apply -f /tmp/tag-rollback.yaml
    istioctl tag list
    sleep 60; istioctl proxy-status | grep -E 'NAME|waypoint|gateway'
    ```
-   You should see the tag back on `default` and the waypoint and gateway back on the old istiod (restart them as in step 3 if they don't move). That's your rollback, rehearsed: one apply. Now go forward again: `kubectl apply -f /tmp/tag-default.yaml`, and check `istioctl proxy-status` shows the new revision.
+   You should see the tag back on `default` and the waypoint and gateway back on the old istiod (restart them as in step 3 if they don't move). That's your rollback, rehearsed: one apply. Now go forward again and check the new revision shows:
+
+   ```bash
+   kubectl apply -f /tmp/tag-default.yaml
+   istioctl proxy-status
+   ```
 
 5. **Check who owns each webhook, then delete the old control plane.**
    ```bash
@@ -645,7 +676,12 @@ Your first install had no revision name. Depending on the chart version, the `is
    helm template istiod istio/istiod -s templates/revision-tags-mwc.yaml --version $V \
      --set revisionTags="{default}" --set revision=$REVISION -n istio-system | kubectl apply -f -
    ```
-   Set `V` at the top of the script to your new version, and change `uninstall.sh` to `helm uninstall istiod-$REVISION` (plus `kubectl delete mutatingwebhookconfiguration istio-revision-tag-default`, since no release owns it now).
+   Set `V` at the top of the script to your new version, and change the release line in `uninstall.sh` to the block below (the second line is needed because no release owns the tag webhook now):
+
+   ```bash
+   helm uninstall istiod-$REVISION -n istio-system
+   kubectl delete mutatingwebhookconfiguration istio-revision-tag-default
+   ```
 
 8. **Finish the notes and commit.** `notes/istio-upgrade.md` should now list every command in order, with the disruption you measured at each step (for example "CNI: none. ztunnel: 4 bad lines, about 2 s, during worker1's restart. Tag move: none. Delete old istiod: none."). Then:
    ```bash
@@ -969,7 +1005,14 @@ drills/istio/gate-apply.sh
 kubectl -n gate get httproute reviews -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status}{"\n"}{end}'
 NS=gate drills/istio/split-gw.sh 100
 ```
-Weights 90/10, then 50/50, then 0/100 (change the message each time). Expect roughly 10, 50 and 100 `v3 (red stars)` out of 100. Rollback, if a step looks wrong, is `git revert --no-edit HEAD` and `gate-apply.sh` again. `kubectl apply` doesn't delete anything, but here nothing needs deleting: each step only changes weights on the same route.
+Weights 90/10, then 50/50, then 0/100 (change the message each time). Expect roughly 10, 50 and 100 `v3 (red stars)` out of 100. Rollback, if a step looks wrong, is to revert the last commit and apply again:
+
+```bash
+git revert --no-edit HEAD
+drills/istio/gate-apply.sh
+```
+
+ `kubectl apply` doesn't delete anything, but here nothing needs deleting: each step only changes weights on the same route.
 :::
 
 #### Task 3: find and fix a broken mesh (30 min)
@@ -1014,11 +1057,21 @@ git switch main && git pull
 git tag -a phase-05-complete -m "Phase 5: secure mesh app gate passed" && git push origin phase-05-complete
 git ls-remote --tags origin | grep phase-05
 ```
-You should see the PR URL, the merge, and finally a line ending in `refs/tags/phase-05-complete`. If `git push origin phase-05-complete` says the tag already exists, you tagged before; check it points at the right commit with `git show phase-05-complete --stat`.
+You should see the PR URL, the merge, and finally a line ending in `refs/tags/phase-05-complete`. If `git push origin phase-05-complete` says the tag already exists, you tagged before; check it points at the right commit:
+
+```bash
+git show phase-05-complete --stat
+```
 
 #### Tidy up
 
-Keep `gate` if you like, or remove it to free memory: `kubectl delete namespace gate frontend --ignore-not-found`. Leave lab-kubeadm with Istio installed: phase 6 runs on lab-k3s, and week 22 shuts these VMs down to free memory. You come back to lab-kubeadm for live migration in week 26 and GitOps in week 28.
+Keep `gate` if you like, or remove it to free memory:
+
+```bash
+kubectl delete namespace gate frontend --ignore-not-found
+```
+
+Leave lab-kubeadm with Istio installed: phase 6 runs on lab-k3s, and week 22 shuts these VMs down to free memory. You come back to lab-kubeadm for live migration in week 26 and GitOps in week 28.
 
 #### Decide about the ICA
 
@@ -1034,7 +1087,11 @@ Your own answer, in `notes/phase-05.md`. The slowest task today is a good hint.
 :::
 
 :::details Is `phase-05-complete` on origin, and how do you check?
-`git ls-remote --tags origin | grep phase-05` lists it if the push worked.
+This lists it if the push worked:
+
+```bash
+git ls-remote --tags origin | grep phase-05
+```
 :::
 
 :::details In Task 3, why fix the cause in git rather than only in the cluster?

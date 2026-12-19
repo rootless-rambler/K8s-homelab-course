@@ -103,7 +103,11 @@ There is another binding, `bridge`, which hands the guest the pod IP itself (no 
    NAME                         READY   STATUS    RESTARTS   AGE   IP           NODE
    virt-launcher-rocky1-x7k2p   2/2     Running   0          2d    10.42.0.37   rocky
    ```
-   How to read it: the VMI's IP and the launcher pod's IP are **the same**. That is the address the cluster uses for the VM. If the VMI isn't `Running`, start it with `virtctl -n vms start rocky1` and wait.
+   How to read it: the VMI's IP and the launcher pod's IP are **the same**. That is the address the cluster uses for the VM. If the VMI isn't `Running`, start it and wait:
+
+   ```bash
+   virtctl -n vms start rocky1
+   ```
 
 2. **Now ask the guest what it thinks its address is.**
    ```bash
@@ -170,6 +174,10 @@ There is another binding, `bridge`, which hands the guest the pod IP itself (no 
    ```bash
    git add notes apps/vms && git commit -m "notes: week 25 masquerade traffic path"
    ```
+
+:::details Break/fix answer (try it first)
+`nslookup` fails with `NXDOMAIN` (`can't find rocky1-web...`): a Service's DNS name exists only while the Service exists. Traefik answers with an error rather than the page, usually `404` (it drops a route whose Service is missing) or `503`, depending on the Traefik version. Meanwhile the VM is perfectly healthy: `virtctl ssh` still works. A missing Service is a **naming** failure, not a VM failure. `kubectl apply -k apps/vms` brings it back, because it's in git.
+:::
 
 ### Check yourself
 
@@ -507,7 +515,7 @@ Keep everything that's already in rocky1's cloud-config (hostname, the `lab` use
    curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
    kubectl -n vms get endpointslices -l kubernetes.io/service-name=rocky1-web
    ```
-   You should see `502` and the endpoint **still listed**. Read the layers: Traefik reached the Service, the Service still had the pod (the pod is Ready because the VM is running), and the guest refused the connection. Now add the readiness probe to `spec.template.spec` in `vm.yaml` (see the reference below), apply, and restart rocky1 (probe changes need a new launcher pod). Start nginx if the restart didn't (`sudo systemctl start nginx`), then stop it again and repeat the three commands. Within about 30 seconds you should see `503`, the endpoint gone (`<unset>`), and `kubectl -n vms get vmi rocky1` showing `READY False`. Start nginx again and watch everything recover. What it teaches: a VM is a pod with a whole operating system inside, so "the pod is fine" tells you very little unless you add a probe.
+   You should see `502` and the endpoint **still listed**. Read the layers: Traefik reached the Service, the Service still had the pod (the pod is Ready because the VM is running), and the guest refused the connection. Now add the readiness probe to `spec.template.spec` in `vm.yaml` (see the reference below), apply, and restart rocky1 (probe changes need a new launcher pod). Start nginx if the restart didn't (`systemctl start nginx` inside the guest, via `virtctl ssh`), then stop it again and repeat the three commands. Within about 30 seconds you should see `503`, the endpoint gone (`<unset>`), and `kubectl -n vms get vmi rocky1` showing `READY False`. Start nginx again and watch everything recover. What it teaches: a VM is a pod with a whole operating system inside, so "the pod is fine" tells you very little unless you add a probe.
 
 7. **Commit.** The TLS Secret stays out of git; only the Ingress and the VM change go in.
    ```bash
@@ -696,7 +704,19 @@ Bridge binding is fine here. The live-migration limit from Day 1 is about bridge
    ```bash
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'ip -4 a; nmcli device status'
    ```
-   If `eth1` is there but `disconnected`, bring it up with `sudo nmcli device connect eth1` (in the same ssh command) and check again. Then from the host, and from a lab-kubeadm VM if one is running: `ping -c 3 192.168.122.143` (your address). You should see replies. You've reached a Kubernetes VM directly from the libvirt LAN, with no Service and no NAT.
+   If `eth1` is there but `disconnected`, bring it up by running this inside the guest (in the same ssh command) and check again:
+
+   ```bash
+   sudo nmcli device connect eth1
+   ```
+
+   Then from the host, and from a lab-kubeadm VM if one is running, ping the address (use yours instead of `192.168.122.143`):
+
+   ```bash
+   ping -c 3 192.168.122.143
+   ```
+
+   You should see replies. You've reached a Kubernetes VM directly from the libvirt LAN, with no Service and no NAT.
 
    Also look at what Multus recorded on the launcher pod:
    ```bash
@@ -820,7 +840,11 @@ spec:
    ```bash
    kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik
    ```
-   You should see one `traefik-...` pod. If none, run `kubectl -n kube-system get pods --show-labels | grep traefik` and use the label you see.
+   You should see one `traefik-...` pod. If none, list the labels and use the one you see:
+
+   ```bash
+   kubectl -n kube-system get pods --show-labels | grep traefik
+   ```
 
 2. **Apply and test each path.**
    ```bash
@@ -1007,7 +1031,7 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    kubectl apply -k apps/vms
    time kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m
    ```
-   Re-create the manual Secret (`kubectl -n vms create secret tls rocky1-tls ...` as on Day 3) if you still have the certificate files; otherwise make a new one. You should see every object `created` (the DataVolumes say `unchanged`, because a finished DataVolume isn't imported again) and the wait end with `condition met` after a minute or two.
+   Re-create the manual TLS Secret `rocky1-tls` with the same `kubectl create secret tls` command as on Day 3 if you still have the certificate files; otherwise make a new certificate first. You should see every object `created` (the DataVolumes say `unchanged`, because a finished DataVolume isn't imported again) and the wait end with `condition met` after a minute or two.
 
 5. **Test the gate's networking part by name from a normal pod.** The NetworkPolicies are back, so use an admin-labelled pod:
    ```bash
@@ -1026,10 +1050,6 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    kubectl apply -k apps/vms
    ```
    Predict the answers before you open the box below.
-
-:::details Break/fix answer (try it first)
-`nslookup` fails with `NXDOMAIN` (`can't find rocky1-web...`): a Service's DNS name exists only while the Service exists. Traefik answers with an error rather than the page, usually `404` (it drops a route whose Service is missing) or `503`, depending on the Traefik version. Meanwhile the VM is perfectly healthy: `virtctl ssh` still works. A missing Service is a **naming** failure, not a VM failure. `kubectl apply -k apps/vms` brings it back, because it's in git.
-:::
 
 7. **Write it down.** In `notes/week-25.md`: the rebuild steps, how long step 4 took, and the manual Secret. In `notes/phase-06.md`: a first draft of your gate procedure (delete, apply, test by name, check `/data`).
 
