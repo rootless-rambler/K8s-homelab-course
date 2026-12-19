@@ -112,7 +112,11 @@ Each blueprint version is a **revision** kept as an old ReplicaSet scaled to 0. 
    kubectl set image deploy/shop nginx=nginx:1.99-nope
    kubectl rollout status deploy/shop
    ```
-   After a few lines like `Waiting for deployment "shop" rollout to finish: 1 out of 4 new replicas have been updated...`, you should see, after about 60 seconds: `error: deployment "shop" exceeded its progress deadline`. That is `progressDeadlineSeconds: 60` doing its job. Now check `kubectl get pods`: four old pods `Running` and one new pod in `ImagePullBackOff`. Customers are still being served by the old four, because `maxUnavailable: 0` forbids removing an old pod before a new one is ready. Read the reason with `kubectl describe pod <the broken pod>` and look at Events for `Failed to pull image`.
+   After a few lines like `Waiting for deployment "shop" rollout to finish: 1 out of 4 new replicas have been updated...`, you should see, after about 60 seconds: `error: deployment "shop" exceeded its progress deadline`. That is `progressDeadlineSeconds: 60` doing its job. Now look at the pods. You should see four old pods `Running` and one new pod in `ImagePullBackOff`. Customers are still being served by the old four, because `maxUnavailable: 0` forbids removing an old pod before a new one is ready. Read the reason by describing the broken pod (use its real name) and look at Events for `Failed to pull image`:
+   ```bash
+   kubectl get pods
+   kubectl describe pod <the broken pod>
+   ```
 
 5. **Recover, then go back to a specific revision.**
    ```bash
@@ -133,14 +137,18 @@ Each blueprint version is a **revision** kept as an old ReplicaSet scaled to 0. 
    ```
    While paused, nothing happens to the pods; `resume` then applies both changes together as a single rollout.
 
-7. **Switch the strategy to `Recreate`.** Run `kubectl edit deploy/shop`. Change `type: RollingUpdate` to `type: Recreate` and **delete the whole `rollingUpdate:` block**, then save. Break it first if you like: leave the block in and read the rejection, `spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy `type` is 'Recreate'`. Once it is accepted, change the image again and watch with a second terminal:
+7. **Switch the strategy to `Recreate`.** Open the live Deployment in your editor:
+   ```bash
+   kubectl edit deploy/shop
+   ```
+   Change `type: RollingUpdate` to `type: Recreate` and **delete the whole `rollingUpdate:` block**, then save. Break it first if you like: leave the block in and read the rejection, `spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy `type` is 'Recreate'`. Once it is accepted, change the image again and watch with a second terminal:
    ```bash
    kubectl set image deploy/shop nginx=nginx:1.27
    kubectl get pods -w
    ```
    You should see all four old pods go `Terminating` first, then four new pods start, with a short gap when no pod is Ready.
 
-8. **Commit.** First put your manifest back in line with what you want, then:
+8. **Commit.** `rollout.yaml` still describes the first version you wrote, which is what you want in git. Commit it:
    ```bash
    git add . && git commit -m "feat: rollout strategies lab"
    ```
@@ -301,9 +309,17 @@ A Secret works like a ConfigMap, but its values are stored **base64-encoded**. B
    workers 2;
    debug
    ```
-   `kubectl exec cfg -- cmd` runs a command inside the container; everything after `--` is the command. If the pod stays at `ContainerCreating`, run `kubectl describe pod cfg` and read the Events: a missing ConfigMap or Secret name shows up there.
+   `kubectl exec cfg -- cmd` runs a command inside the container; everything after `--` is the command. If the pod stays at `ContainerCreating`, describe it and read the Events: a missing ConfigMap or Secret name shows up there.
+   ```bash
+   kubectl describe pod cfg
+   ```
 
-4. **Change both ConfigMaps and see who notices.** Run `kubectl edit cm app-cfg` and change `LOG_LEVEL: debug` to `warn`; run `kubectl edit cm app-file` and change `workers 2;` to `workers 4;`. Wait about a minute (up to two), then:
+4. **Change both ConfigMaps and see who notices.** Edit each one. In `app-cfg` change `LOG_LEVEL: debug` to `warn`; in `app-file` change `workers 2;` to `workers 4;`:
+   ```bash
+   kubectl edit cm app-cfg
+   kubectl edit cm app-file
+   ```
+   Wait about a minute (up to two), then look again:
    ```bash
    kubectl exec cfg -- cat /etc/app/app.conf /etc/level
    kubectl exec cfg -- env | grep MODE
@@ -333,7 +349,11 @@ A Secret works like a ConfigMap, but its values are stored **base64-encoded**. B
    kubectl get pod cfg-bad
    kubectl describe pod cfg-bad | tail -8
    ```
-   You should see `CreateContainerConfigError`, and an event like `Error: couldn't find key NOPE in ConfigMap wl/app-cfg`. That is the status you get when a referenced key is absent. Add `optional: true` under `configMapKeyRef` and re-apply (you may need to delete and recreate the pod first: `kubectl delete pod cfg-bad` then apply). The pod now starts, with `NOPE` simply unset.
+   You should see `CreateContainerConfigError`, and an event like `Error: couldn't find key NOPE in ConfigMap wl/app-cfg`. That is the status you get when a referenced key is absent. Add `optional: true` under `configMapKeyRef` and re-apply. You may need to delete and recreate the pod first. The pod then starts, with `NOPE` simply unset.
+   ```bash
+   kubectl delete pod cfg-bad
+   kubectl apply -f cfg-bad.yaml
+   ```
 
 8. **Commit the pod manifest (not the Secret).**
    ```bash
@@ -502,7 +522,10 @@ A subtle point: when a quota is exceeded by a **Deployment**, the Deployment's R
    ```bash
    kubectl describe pod oom | grep -A6 'Last State'
    ```
-   You should see `Reason: OOMKilled` and `Exit Code: 137`. Exit code 137 means "killed by signal 9". Delete it: `kubectl delete pod oom`.
+   You should see `Reason: OOMKilled` and `Exit Code: 137`. Exit code 137 means "killed by signal 9". Delete it:
+   ```bash
+   kubectl delete pod oom
+   ```
 
 4. **Watch CPU throttling.** Run a pod that burns CPU with a 100m limit:
    ```bash
@@ -522,7 +545,10 @@ A subtle point: when a quota is exceeded by a **Deployment**, the Deployment's R
    EOF
    sleep 60; kubectl top pod burn
    ```
-   `kubectl top` reads from metrics-server (K3s includes it). Allow a minute for the first numbers. You should see about `100m` under CPU: the loop wants a whole core but is held to a tenth. The pod stays Running; throttled, not killed. If you see `error: metrics not available yet`, wait 30 seconds more. Delete it: `kubectl delete pod burn`.
+   `kubectl top` reads from metrics-server (K3s includes it). Allow a minute for the first numbers. You should see about `100m` under CPU: the loop wants a whole core but is held to a tenth. The pod stays Running; throttled, not killed. If you see `error: metrics not available yet`, wait 30 seconds more. Delete it:
+   ```bash
+   kubectl delete pod burn
+   ```
 
 5. **Create a namespace with guard rails.** Write `limits.yaml` with a LimitRange (default request `100m`/`64Mi`, default limit `200m`/`128Mi`, max `1` CPU and `512Mi` per container) and a ResourceQuota (`requests.cpu: "1"`, `requests.memory: 1Gi`, `limits.memory: 2Gi`, `pods: "5"`). The reference solution is below; try first. Then:
    ```bash
@@ -551,17 +577,19 @@ A subtle point: when a quota is exceeded by a **Deployment**, the Deployment's R
 8. **Add a break/fix scenario to `drills/` and commit.** Create the file shown below, then:
    ```bash
    cd ~/k8s-lab && mkdir -p drills/breakfix
-   # create drills/breakfix/01-quota.md with the text below
-   git add . && git commit -m "feat: QoS, LimitRange and ResourceQuota lab"
-   ```
-   ```markdown drills/breakfix/01-quota.md
+   cat > drills/breakfix/01-quota.md <<'EOF'
    # Task (5 min)
    Namespace capped: a Deployment "many" wants 8 replicas but only some run.
    Find why and make all 8 run without deleting the quota.
    # Check
    kubectl -n capped get deploy many shows 8/8
+   EOF
+   git add . && git commit -m "feat: QoS, LimitRange and ResourceQuota lab"
    ```
-   (Your fix next week: raise `pods` in the quota to 9 with `kubectl edit quota capped -n capped`; the other limits stay big enough.)
+   Leave the `capped` namespace and its `many` Deployment in place. Next week you fix this scenario against them. (The fix is to raise `pods` in the quota to 9; the other limits are big enough.) For reference, this is how you would do it:
+   ```bash
+   kubectl edit quota capped -n capped
+   ```
 
 :::details Stuck? Reference solution (write yours first)
 ```yaml limits.yaml
@@ -685,6 +713,7 @@ One more trap: the HPA **owns** the replica count. If a manifest in git says `re
 ### Do
 1. **Deploy the sample app, with a CPU request.** It is a tiny PHP page that burns CPU on every request.
    ```bash
+   cd ~/k8s-lab/phase-02-cka-core/week-03
    kubectl create deployment php-apache --image=registry.k8s.io/hpa-example --port=80
    kubectl set resources deploy/php-apache --requests=cpu=200m --limits=cpu=500m
    kubectl expose deploy php-apache --port=80
@@ -717,7 +746,10 @@ One more trap: the HPA **owns** the replica count. If a manifest in git says `re
    ```bash
    kubectl get hpa php-apache -w
    ```
-   Over 1 to 3 minutes you should see the target climb, e.g. `cpu: 250%/50%`, and the `REPLICAS` column go up in steps: 1, 4, 6. Each step is the formula applied again. Also try `kubectl get pods -l app=php-apache` to see the new pods.
+   Over 1 to 3 minutes you should see the target climb, e.g. `cpu: 250%/50%`, and the `REPLICAS` column go up in steps: 1, 4, 6. Each step is the formula applied again. Also list the new pods from a third terminal, or after the watch:
+   ```bash
+   kubectl get pods -l app=php-apache
+   ```
 
 5. **Stop the load** with `Ctrl+C` in Terminal B. In Terminal A watch the target drop to about `0%/50%` and, after the 60-second stabilisation window, the replicas fall back toward 1 (it removes a few at a time). Write in `notes/week-03.md` how long scale-down really took.
 
@@ -728,7 +760,12 @@ One more trap: the HPA **owns** the replica count. If a manifest in git says `re
    sleep 45; kubectl get hpa bare
    kubectl describe hpa bare | tail -12
    ```
-   You should see `TARGETS <unknown>/50%` and in the events or conditions a message like `failed to get cpu utilization: missing request for cpu in container ... of Pod ...`. Without a request the HPA has nothing to divide by. Fix it with `kubectl set resources deploy/bare --requests=cpu=100m` and watch the target become a number. (A pod that has a limit but no request also works, because Kubernetes copies the limit into the request, so the test needs a pod with neither.)
+   You should see `TARGETS <unknown>/50%` and in the events or conditions a message like `failed to get cpu utilization: missing request for cpu in container ... of Pod ...`. Without a request the HPA has nothing to divide by. Fix it by giving the Deployment a request, then watch the target become a number:
+   ```bash
+   kubectl set resources deploy/bare --requests=cpu=100m
+   kubectl get hpa bare -w
+   ```
+   (A pod that has a limit but no request also works, because Kubernetes copies the limit into the request, so the test needs a pod with neither.)
 
 7. **Clean up and commit.**
    ```bash
@@ -854,7 +891,10 @@ Containers in a pod share volumes. An `emptyDir` volume is a scratch folder that
    kubectl get pods -l job-name=pi -w
    kubectl logs job/pi | head -c 80; echo
    ```
-   You should see two pods at a time go `Running` then `Completed`, until six are `Completed` (Ctrl+C to stop the watch). The log shows `3.14159265358979323846...`. Check `kubectl get job pi`: `COMPLETIONS 6/6`.
+   You should see two pods at a time go `Running` then `Completed`, until six are `Completed` (Ctrl+C to stop the watch). The log shows `3.14159265358979323846...`. Check the Job. It should show `COMPLETIONS 6/6`:
+   ```bash
+   kubectl get job pi
+   ```
 
 2. **Break it on purpose: a Job that fails.** Write `fail.yaml`:
    ```yaml
@@ -877,7 +917,10 @@ Containers in a pod share volumes. An `emptyDir` volume is a scratch folder that
    kubectl get pods -l job-name=fail -w
    kubectl describe job fail | tail -8
    ```
-   You should see three pods created (the first run plus two retries) with `Error` status, with gaps of 10 and then 20 seconds, then the Job event `BackoffLimitExceeded` / `Job has reached the specified backoff limit`. Delete it: `kubectl delete job fail pi`.
+   You should see three pods created (the first run plus two retries) with `Error` status, with gaps of 10 and then 20 seconds, then the Job event `BackoffLimitExceeded` / `Job has reached the specified backoff limit`. Delete both Jobs:
+   ```bash
+   kubectl delete job fail pi
+   ```
 
 3. **A CronJob every minute that keeps only two successful Jobs and never overlaps.**
    ```bash
@@ -914,7 +957,10 @@ Containers in a pod share volumes. An `emptyDir` volume is a scratch folder that
    kubectl get pod stuck
    kubectl describe pod stuck | tail -10
    ```
-   The pod sits at `Init:0/2` forever. The app and sidecar never start because the first init container never ends. That is what a "waiting for a dependency" init container looks like when its dependency is missing. Delete it.
+   The pod sits at `Init:0/2` forever. The app and sidecar never start because the first init container never ends. That is what a "waiting for a dependency" init container looks like when its dependency is missing. Delete it:
+   ```bash
+   kubectl delete pod stuck
+   ```
 
 7. **Clean up and commit.** Delete the CronJob so it stops creating Jobs, then commit:
    ```bash
@@ -1112,14 +1158,20 @@ Rule of thumb: strategic merge when you are adding or overriding fields; JSON 69
    - Create an HPA for `api`: 2 to 5 replicas at 60% CPU. (4 min)
    - Create a CronJob that runs `date` every 10 minutes and never overlaps. (4 min)
 
-7. **Write the notes and merge.** Write `notes/week-03.md` (what you learned, your review times, mistakes), commit, push, open a pull request with what you learned in the description, and merge it:
+7. **Write the notes and merge.** Write `notes/week-03.md` (what you learned, your review times, mistakes), commit, push, open a pull request with what you learned in the description, and merge it. If `gh` is not set up, open the pull request on github.com instead:
    ```bash
    cd ~/k8s-lab
    git add . && git commit -m "notes: week 3 workloads" && git push -u origin phase-02/week-03-workloads
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
-   If `gh` is not set up, open the pull request on github.com instead. Clean up the cluster: `helm uninstall hello -n charts`, `kubectl delete ns charts review`. Keep the `capped` namespace and its `many` Deployment: next week you fix the break/fix scenario you wrote on Day 3 against it.
+   Clean up the cluster, and point your default namespace back at `default` (the review ran in `review`, which you are about to delete):
+   ```bash
+   helm uninstall hello -n charts
+   kubectl delete ns charts review
+   kubectl config set-context --current --namespace=default
+   ```
+   Keep the `capped` namespace and its `many` Deployment: next week you fix the break/fix scenario you wrote on Day 3 against it.
 
 :::details Stuck? Reference solution for the review tasks
 ```bash
@@ -1127,10 +1179,13 @@ k create ns review; k config set-context --current --namespace=review
 k create deploy api --image=nginx:1.27 --replicas=3 $do > api.yaml
 # add under spec: strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0}}
 k apply -f api.yaml && k set image deploy/api nginx=nginx:1.28 && k rollout undo deploy/api
+k rollout history deploy/api
 k create cm conf --from-literal=a=1 --from-literal=b=2
 k run c --image=busybox:stable $do -- sleep 3600 > c.yaml
 # add volumes: [{name: conf, configMap: {name: conf}}] and
-# volumeMounts: [{name: conf, mountPath: /config}] then apply and: k exec c -- ls /config
+# volumeMounts: [{name: conf, mountPath: /config}], then:
+k apply -f c.yaml
+k exec c -- ls /config
 cat <<'EOF' | k apply -f -
 apiVersion: v1
 kind: LimitRange
@@ -1144,9 +1199,17 @@ k run lr --image=nginx:stable && k get pod lr -o jsonpath='{.spec.containers[0].
 k set resources deploy/api --requests=cpu=100m
 k autoscale deploy api --min=2 --max=5 --cpu-percent=60
 k create cronjob d --image=busybox:stable --schedule="*/10 * * * *" $do -- date > d.yaml
-# add concurrencyPolicy: Forbid under spec, then: k apply -f d.yaml
+# add concurrencyPolicy: Forbid under spec, then:
+k apply -f d.yaml
 ```
-How to verify each: `k rollout history deploy/api` shows revisions; `k exec c -- ls /config` prints `a b`; the LimitRange pod prints `{"limits":{"memory":"256Mi"}...`; `k get hpa` shows `2` to `5` and a CPU target (not `<unknown>`, which is why the request is set first); `k get cronjob d -o yaml | grep concurrency` shows `Forbid`. Remember the `api` container is named `nginx` because `kubectl create deployment` names it after the image.
+To verify each one, run these:
+```bash
+k rollout history deploy/api
+k exec c -- ls /config
+k get hpa
+k get cronjob d -o yaml | grep concurrency
+```
+The history shows revisions; `ls` prints `a b`; the LimitRange pod printed `{"limits":{"memory":"256Mi"}...`; `k get hpa` shows `2` to `5` and a CPU target (not `<unknown>`, which is why the request is set first); and `grep` shows `Forbid`. Remember the `api` container is named `nginx` because `kubectl create deployment` names it after the image.
 :::
 
 ### Check yourself
@@ -1159,7 +1222,7 @@ A strategic merge patch is a partial object that is merged over the original, ma
 :::
 
 :::details Which review task took longest, and what would make it faster next time?
-Your own answer: the common causes are not remembering where a block sits in YAML (use `kubectl explain ... --recursive`) or typing instead of generating (use `$do`). Write the fix in `notes/week-03.md`.
+Your own answer: the common causes are not remembering where a block sits in YAML (use `kubectl explain <path> --recursive`) or typing instead of generating (use `$do`). Write the fix in `notes/week-03.md`.
 :::
 
 ### Extra reading (optional, not needed to finish today)

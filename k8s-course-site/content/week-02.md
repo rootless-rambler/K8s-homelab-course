@@ -171,7 +171,12 @@ git status                       # "have diverged"
 git reset --hard origin/main     # discards the amended commit; safe here because the original is on the remote
 git log --oneline -3
 ```
-If the amend had also changed file contents, run `git reflog`, find the amended commit, and use `git cherry-pick <sha>` to bring its changes back as a new commit before you reset. Force-pushing (`--force-with-lease`) is only for your own short-lived branch that nobody else uses.
+If the amend had also changed file contents, find the amended commit in the reflog (git's private diary of where `HEAD` has been) and bring its changes back as a new commit before you reset:
+```bash
+git reflog
+git cherry-pick <sha>
+```
+Force-pushing (`--force-with-lease`) is only for your own short-lived branch that nobody else uses.
 :::
 
 ### Check yourself
@@ -286,7 +291,10 @@ Yesterday you saw that rewriting pushed history is bad. `git revert <id>` is the
    git commit -am "feat: try a new nginx tag"
    kubectl rollout status deploy/web --timeout=30s
    ```
-   After 30 seconds you should see `error: timed out waiting for the condition`. Run `kubectl get pods`: the old pods still serve, and one new pod shows `ErrImagePull` or `ImagePullBackOff`, as in week 1 Day 3.
+   After 30 seconds you should see `error: timed out waiting for the condition`. Look at the pods. The old ones still serve, and one new pod shows `ErrImagePull` or `ImagePullBackOff`, as in week 1 Day 3:
+   ```bash
+   kubectl get pods
+   ```
 
 6. **Undo it the shared-history way**, then re-apply from git:
    ```bash
@@ -323,7 +331,10 @@ Yesterday you saw that rewriting pushed history is bad. `git revert <id>` is the
    git branch -d scratch/other
    git rm -q notes/conflict.md && git commit -m "notes: remove conflict practice"
    ```
-   If you get lost mid-conflict, `git merge --abort` puts everything back as it was.
+   If you get lost mid-conflict, this puts everything back as it was before the merge:
+   ```bash
+   git merge --abort
+   ```
 
 8. **Practise tags on a throwaway name**, then delete it so the real gate tag is still free:
    ```bash
@@ -349,7 +360,11 @@ It fast-forwards when the target branch has not moved since you branched, so git
 :::
 
 :::details Why tag a gate instead of just remembering the commit hash?
-A tag is a readable name that is saved in the repo and survives you forgetting. You can rebuild exactly what passed with `git switch --detach phase-01-complete` (or `git checkout`).
+A tag is a readable name that is saved in the repo and survives you forgetting. You can rebuild exactly what passed by checking the tag out:
+
+```bash
+git switch --detach phase-01-complete
+```
 :::
 
 ### Extra reading (optional, not needed to finish today)
@@ -427,7 +442,11 @@ Bisect works best when commits are small. One huge "did lots of things" commit o
    done
    git log --oneline -9
    ```
-   You should see eight `feat: tweak N` lines over the commit you started from. The loop appends a harmless comment each time; on round 6 `sed` also rewrites `path: /` to `path: /missing`. If every commit looks fine later, check that `grep 'path:' $F` shows `/missing` at commit 6: `sed` only matches if the line ends right after `/`, so trailing spaces would defeat it.
+   You should see eight `feat: tweak N` lines over the commit you started from. The loop appends a harmless comment each time; on round 6 `sed` also rewrites `path: /` to `path: /missing`. If every commit looks fine later, check that the probe path really changed at commit 6:
+   ```bash
+   grep 'path:' $F
+   ```
+   `sed` only matches if the line ends right after `/`, so trailing spaces would defeat it.
 
 3. **Write the test script.** It deploys the current checkout and reports good or bad through its exit code:
    ```bash
@@ -440,7 +459,10 @@ Bisect works best when commits are small. One huge "did lots of things" commit o
    EOF
    chmod +x drills/check-web.sh
    ```
-   The script's exit code is the exit code of its last line. `rollout status` returns 0 if the rollout finished and non-zero if it timed out. `>/dev/null 2>&1` hides all output. Check the script by hand on the broken HEAD: `./drills/check-web.sh; echo "exit=$?"` should print `exit=1` after about a minute.
+   The script's exit code is the exit code of its last line. `rollout status` returns 0 if the rollout finished and non-zero if it timed out. `>/dev/null 2>&1` hides all output. Check the script by hand on the broken HEAD. It should print `exit=1` after about a minute:
+   ```bash
+   ./drills/check-web.sh; echo "exit=$?"
+   ```
 
 4. **Bisect by hand first**, so you see each step:
    ```bash
@@ -466,7 +488,12 @@ Bisect works best when commits are small. One huge "did lots of things" commit o
    ```
    Git runs the script at each midpoint with no input from you. The script is untracked, so it stays on disk while git swaps the other files. You should land on the same `feat: tweak 6`. Compare the number of steps with the by-hand run.
 
-6. **Break it: tell bisect to skip.** Try one skip. Run `git bisect start HEAD HEAD~8`, then at the first midpoint say `git bisect skip` instead of good or bad. Git picks a neighbouring commit. Then `git bisect reset`. This is what exit code 125 does automatically.
+6. **Break it: tell bisect to skip.** Try one skip. Start a bisect, and at the first midpoint say `skip` instead of good or bad. Git picks a neighbouring commit. Then leave bisect mode. This is what exit code 125 does automatically.
+   ```bash
+   git bisect start HEAD HEAD~8
+   git bisect skip
+   git bisect reset
+   ```
 
 7. **Clean up.** Switch back to your week branch, delete the scratch branch, and re-apply the good Deployment:
    ```bash
@@ -580,7 +607,18 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
    EOF
    source ~/.bashrc
    ```
-   `source` reloads the file now. Test: type `k get no` and press Tab after `k get po`: it should complete. `echo $do` should print `--dry-run=client -o yaml`. (`complete -F ...` makes Tab-completion work for the short name `k`.) If Tab does nothing, install bash completion with `sudo dnf install -y bash-completion` and open a new terminal.
+   `source` reloads the file now. Test Tab-completion: type the line below, stop after `po` and press Tab. It should complete to `pods` or similar. (`complete -F ...` is what makes Tab-completion work for the short name `k`.)
+   ```bash
+   k get po
+   ```
+   Then check the variable. It should print `--dry-run=client -o yaml`:
+   ```bash
+   echo $do
+   ```
+   If Tab does nothing, install bash completion and open a new terminal:
+   ```bash
+   sudo dnf install -y bash-completion
+   ```
 
 2. **Generate one manifest of each common kind into a scratch folder**, and read each one:
    ```bash
@@ -596,7 +634,10 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
    k run tmp --image=busybox:stable $do -- sleep 3600 > pod.yaml
    ls; cat deploy.yaml
    ```
-   `cd $_` means "go to the last argument of the previous command", the folder you just made. You should see nine `.yaml` files, and `deploy.yaml` should look like a normal Deployment with `replicas: 2`, `app: api` labels and a `status: {}` and `creationTimestamp: null` you can ignore. Nothing was created in the cluster: check with `k get deploy api`, which should say `NotFound`.
+   `cd $_` means "go to the last argument of the previous command", the folder you just made. You should see nine `.yaml` files, and `deploy.yaml` should look like a normal Deployment with `replicas: 2`, `app: api` labels and a `status: {}` and `creationTimestamp: null` you can ignore. Nothing was created in the cluster. Check it. This should say `NotFound`:
+   ```bash
+   k get deploy api
+   ```
 
 3. **Notice two traps in step 2.** First, every flag (including `$do`) must come *before* `--`, because everything after `--` becomes the container's command. Prove it:
    ```bash
@@ -604,7 +645,11 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
    k get job bad
    k delete job bad
    ```
-   You should see `job.batch/bad created`: it was really created, because `--dry-run` and `-o yaml` were passed to the container as the command `date --dry-run=client -o yaml` instead of to kubectl. Read it back with `k get job bad -o jsonpath='{.spec.template.spec.containers[0].command}'` before deleting if you like. Second, `k expose` reads an existing object from the cluster, so it only works once that Deployment exists; `k create service` does not need one.
+   You should see `job.batch/bad created`: it was really created, because `--dry-run` and `-o yaml` were passed to the container as the command `date --dry-run=client -o yaml` instead of to kubectl. Read it back before deleting if you like:
+   ```bash
+   k get job bad -o jsonpath='{.spec.template.spec.containers[0].command}'
+   ```
+   Second, `k expose` reads an existing object from the cluster, so it only works once that Deployment exists; `k create service` does not need one.
 
 4. **Explore the schema without leaving the terminal:**
    ```bash
@@ -613,7 +658,11 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
    k explain ingress.spec.rules.http.paths
    k api-resources | less
    ```
-   Press `q` to leave `less`. In the recursive output look for `limits` and `requests`: that is where those blocks go. Then break it on purpose: `k explain deployment.spec.nonsense` should answer something like `error: field "nonsense" does not exist`. That error means a field name is wrong, which is what you will see in the wild when you misspell a key.
+   Press `q` to leave `less`. In the recursive output look for `limits` and `requests`: that is where those blocks go. Then break it on purpose with a field that does not exist:
+   ```bash
+   k explain deployment.spec.nonsense
+   ```
+   It should answer something like `error: field "nonsense" does not exist`. That error means a field name is wrong, which is what you will see in the wild when you misspell a key.
 
 5. **Extract data precisely:**
    ```bash
@@ -622,12 +671,13 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
    k get deploy -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image
    k get nodes -o jsonpath='{.items[0].status.allocatable}'
    ```
-   The second command prints one tab-separated line per pod, such as `kube-system	coredns-6799fbcd5-x7k2p	myhost`. The third prints a three-column table of every Deployment and its first container's image. The last prints a small JSON blob such as `{"cpu":"4","memory":"16Gi","pods":"110"}`. Break it: change `[0]` to `[5]` in the third command. You should see an empty value, not an error; empty output usually means "that path does not exist".
+   The second command prints one tab-separated line per pod, such as `kube-system   coredns-6799fbcd5-x7k2p   myhost`. The third prints a three-column table of every Deployment and its first container's image. The last prints a small JSON blob such as `{"cpu":"4","memory":"16Gi","pods":"110"}`. Break it: change `[0]` to `[5]` in the third command. You should see an empty value, not an error; empty output usually means "that path does not exist".
 
-6. **Time yourself.** Create a Deployment called `drill` with image `nginx:stable`, 2 replicas, a container port of 80, and a label `tier=front`, then expose it on port 8080. Target: under 90 seconds, verified with `k get deploy,svc,ep`. If you get stuck, the solution is below.
+6. **Time yourself.** Create a Deployment called `drill` with image `nginx:stable`, 2 replicas, a container port of 80, and a label `tier=front`, then expose it on port 8080. Target: under 90 seconds, verified with `k get deploy,svc,ep` (`ep` is short for endpoints). If you get stuck, the solution is below.
 
-7. **Clean up and commit.** Delete the drill objects: `k delete deploy,svc drill`. Then check git ignores the Secret manifest:
+7. **Clean up and commit.** Delete the drill objects, then check git ignores the Secret manifest and commit:
    ```bash
+   k delete deploy,svc drill
    git status --ignored | grep -i secret
    git add . && git commit -m "drill: generated manifests and kubectl speed setup"
    ```
@@ -655,7 +705,9 @@ From the API description served by your cluster, so it always matches the cluste
 :::
 
 :::details Write a jsonpath expression that prints every container image in the `kube-system` namespace.
-`kubectl get pods -n kube-system -o jsonpath='{.items[*].spec.containers[*].image}'`
+```bash
+kubectl get pods -n kube-system -o jsonpath='{.items[*].spec.containers[*].image}'
+```
 :::
 
 ### Extra reading (optional, not needed to finish today)
@@ -673,7 +725,11 @@ Goal: Edit YAML quickly in vim without breaking indentation, then install, upgra
 ### Learn (25 min)
 
 #### Part 1: why you need one terminal editor
-When you SSH into a machine, or sit an exam, there is no VS Code. There is a terminal, and `kubectl edit` throws you into an editor. So you need exactly one editor you can survive in. Vim is installed nearly everywhere. (If you prefer `nano`, that is fine for the course. Skip to Part 2 and set `export EDITOR=nano KUBE_EDITOR=nano` instead. The vim lessons below are the exam-friendly choice.)
+When you SSH into a machine, or sit an exam, there is no VS Code. There is a terminal, and `kubectl edit` throws you into an editor. So you need exactly one editor you can survive in. Vim is installed nearly everywhere. (If you prefer `nano`, that is fine for the course. Skip to Part 2 and set the two variables below instead of the vim ones in step 1. The vim lessons below are the exam-friendly choice.)
+
+```bash
+export EDITOR=nano KUBE_EDITOR=nano
+```
 
 #### Vim has modes, and that is the whole trick
 Most editors are always "typing". Vim has modes, like a car with gears:
@@ -702,7 +758,7 @@ plain Kubernetes YAML  --apply-->  cluster
 ```
 
 - A **release** is one installed copy of a chart with a name you choose (`demo`). You can install the same chart many times under different release names.
-- Each `helm upgrade` makes a new numbered **revision** and keeps the old one, so `helm rollback demo 1` can go back. Helm stores this history as Secrets in the release's namespace.
+- Each `helm upgrade` makes a new numbered **revision** and keeps the old one, so a rollback can go back to any of them. Helm stores this history as Secrets in the release's namespace.
 - `helm template` only prints the rendered YAML and installs nothing. It is the best way to see what a chart will actually create.
 
 #### Words you just met
@@ -730,9 +786,17 @@ plain Kubernetes YAML  --apply-->  cluster
    echo 'export EDITOR=vim KUBE_EDITOR=vim' >> ~/.bashrc
    source ~/.bashrc
    ```
-   `vim-enhanced` is the full vim on Rocky (the plain `vi` is a cut-down one). The `.vimrc` line makes every Tab become two spaces and keeps your indentation level on new lines. Check: `vim --version | head -1` should print a version.
+   `vim-enhanced` is the full vim on Rocky (the plain `vi` is a cut-down one). The `.vimrc` line makes every Tab become two spaces and keeps your indentation level on new lines. Check it. This should print a version:
+   ```bash
+   vim --version | head -1
+   ```
 
-2. **Practise the moves on a copy of a manifest.** Copy one: `cp ~/k8s-lab/phase-01-foundations/week-01/web/deployment.yaml /tmp/practice.yaml` and `vim /tmp/practice.yaml`. Try each, using normal mode:
+2. **Practise the moves on a copy of a manifest.** Copy one and open the copy:
+   ```bash
+   cp ~/k8s-lab/phase-01-foundations/week-01/web/deployment.yaml /tmp/practice.yaml
+   vim /tmp/practice.yaml
+   ```
+   Try each of these, using normal mode:
    - `i` then type then `Esc`: insert text
    - `>>` or `<<`: indent or un-indent the current line by two spaces
    - `V`, then `j` `j`, then `>`: select lines and indent the whole block
@@ -754,7 +818,11 @@ plain Kubernetes YAML  --apply-->  cluster
    ```bash
    kubectl edit deploy web
    ```
-   Change `replicas` and `:wq`. You should see `deployment.apps/web edited`; confirm with `kubectl get deploy web`. Now try an invalid edit: change `replicas: 2` to `replicas: two` and `:wq`. You should see the editor reopen with a comment at the top starting `# deployments.apps "web" was not valid:` and a line about `invalid type for io.k8s.api.apps.v1.DeploymentSpec.replicas`. If you `:q!` out, kubectl says `error: ... edit cancelled` and tells you where it kept a copy of your changes, a file such as `/tmp/kubectl-edit-1234.yaml`. That is the safety net: nothing is lost, nothing is applied. Remember to set `replicas` back (`kubectl edit` again, or apply your file).
+   Change `replicas` and `:wq`. You should see `deployment.apps/web edited`. Confirm it:
+   ```bash
+   kubectl get deploy web
+   ```
+   Now try an invalid edit: change `replicas: 2` to `replicas: two` and `:wq`. You should see the editor reopen with a comment at the top starting `# deployments.apps "web" was not valid:` and a line about `invalid type for io.k8s.api.apps.v1.DeploymentSpec.replicas`. If you `:q!` out, kubectl says `error: ... edit cancelled` and tells you where it kept a copy of your changes, a file such as `/tmp/kubectl-edit-1234.yaml`. That is the safety net: nothing is lost, nothing is applied. Remember to set `replicas` back (`kubectl edit` again, or apply your file).
 
 5. **Install Helm and look at a chart before installing it:**
    ```bash
@@ -766,7 +834,7 @@ plain Kubernetes YAML  --apply-->  cluster
    helm show values podinfo/podinfo | less
    helm template demo podinfo/podinfo --set replicaCount=2 | less
    ```
-   The installer is a script that downloads the latest Helm. (Piping the internet into `bash` is only acceptable for well-known projects; read the script first with `curl -fsSL ... | less` if you want.) `helm version` should print a line like `version.BuildInfo{Version:"v3.x.y", ...}`. `helm repo add` prints `"podinfo" has been added to your repositories`. `helm show values` shows every blank you can fill, including `replicaCount`; `helm template` prints the finished YAML (look for `replicas: 2`). Press `q` to leave `less`.
+   The installer is a script that downloads the latest Helm. (Piping the internet into `bash` is only acceptable for well-known projects. To read the script first, download it and open it with `less`.) `helm version` should print a line like `version.BuildInfo{Version:"v3.x.y", ...}`. `helm repo add` prints `"podinfo" has been added to your repositories`. `helm show values` shows every blank you can fill, including `replicaCount`; `helm template` prints the finished YAML (look for `replicas: 2`). Press `q` to leave `less`.
 
 6. **Install, upgrade and roll back:**
    ```bash
@@ -777,21 +845,35 @@ plain Kubernetes YAML  --apply-->  cluster
    helm history demo -n demo
    helm get values demo -n demo --all | head -20
    ```
-   `-n demo --create-namespace` means "into namespace demo, creating it". `install` prints `STATUS: deployed` and `REVISION: 1`. After the upgrade, `helm history` shows two revisions (1 `superseded`, 2 `deployed`). After the rollback you will see **three**: revision 3 says `Rollback to 1`. Helm never deletes history; a rollback is a new revision that copies an old one. Confirm with `kubectl -n demo get pods`. Break it: `helm upgrade demo podinfo/podinfo -n demo --set replicaCount=abc` and read the error (a type error from the chart's schema or a failed rollout), then roll back again.
+   `-n demo --create-namespace` means "into namespace demo, creating it". `install` prints `STATUS: deployed` and `REVISION: 1`. After the upgrade, `helm history` shows two revisions (1 `superseded`, 2 `deployed`). After the rollback you will see **three**: revision 3 says `Rollback to 1`. Helm never deletes history; a rollback is a new revision that copies an old one. Confirm with the pod list:
+   ```bash
+   kubectl -n demo get pods
+   ```
+   Break it with a nonsense value, read the error (a type error from the chart's schema or a failed rollout), then roll back again:
+   ```bash
+   helm upgrade demo podinfo/podinfo -n demo --set replicaCount=abc
+   helm rollback demo -n demo
+   ```
 
-7. **Keep your settings as a file rather than flags**, so they can live in git. Create `apps/podinfo/values.yaml` in your repo:
+7. **Keep your settings as a file rather than flags**, so they can live in git. Create the folder, then save this as `apps/podinfo/values.yaml` in your repo:
+   ```bash
+   cd ~/k8s-lab && mkdir -p apps/podinfo
+   ```
    ```yaml apps/podinfo/values.yaml
    replicaCount: 2
    ui:
      message: "hello from git"
    ```
+   Then install or upgrade from it:
    ```bash
-   cd ~/k8s-lab && mkdir -p apps/podinfo
    helm upgrade --install demo podinfo/podinfo -n demo -f apps/podinfo/values.yaml
    ```
    `upgrade --install` means "install if missing, otherwise upgrade", so one command works both times.
 
-8. **Commit.** `git add apps/podinfo && git commit -m "feat: podinfo values for helm"`. Your vimrc stays in your home directory; copy it into `notes/vimrc` if you want a record of it.
+8. **Commit.** Your vimrc stays in your home directory; copy it into `notes/vimrc` if you want a record of it.
+   ```bash
+   git add apps/podinfo && git commit -m "feat: podinfo values for helm"
+   ```
 
 :::note
 Helm 4 may be the current major version by the time you read this. The commands above are the same in both; check the Helm docs for the version the install script gives you.
@@ -915,6 +997,8 @@ A "gate" is a test of your repo, not of your memory. You will delete K3s entirel
                name: web-html                          # Kustomize will add the hash for you
    ```
    If your week 1 file already mounts a ConfigMap, just rename it to `web-html`. Keep the indentation matching the rest of the file (`volumes:` sits beside `containers:`).
+
+   While you are in this file, delete the whole `env:` block that reads `API_KEY` from the Secret `web-secret` (week 1 Day 5). That Secret exists only in the `default` namespace and not in git, so pods in the new `web` namespace, and pods after the gate's rebuild, would fail with `CreateContainerConfigError`.
 
 3. **Write `apps/web/base/kustomization.yaml`:** list the three resources, add the common label `app.kubernetes.io/part-of: k8s-lab`, and generate the `web-html` ConfigMap from `index.html`. The annotated example above is exactly this; type it yourself rather than copying.
 
