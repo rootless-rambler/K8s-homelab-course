@@ -33,7 +33,7 @@ Goal: Know what each Istio component does before you install it, and give lab-ku
 
 :::note
 **Outside reading needed today: two quick lookups, about 10 minutes.**
-1. **The current MetalLB release number** (step 2). Search for "MetalLB releases" and open its GitHub releases page; copy the newest `v0.x.y` tag. You only need the number.
+1. **The current MetalLB release number** (step 3). Search for "MetalLB releases" and open its GitHub releases page; copy the newest `v0.x.y` tag. You only need the number.
 2. **Istio's "Platform-Specific Prerequisites" page** (step 5). Find it from the Istio docs (Install, then Platform Setup or Prerequisites). Read only the parts about kernel modules, iptables or nftables, and Red Hat-family systems. It tells you what Rocky Linux may need loaded before ztunnel and istio-cni work. If you see nothing that applies, carry on.
 
 Everything else, including all of the concepts, is on this page.
@@ -140,7 +140,10 @@ On Day 2 you'll create a Gateway, and Istio will make a Service of `type: LoadBa
    worker1   Ready    <none>          60d   v1.3x.y
    worker2   Ready    <none>          60d   v1.3x.y
    ```
-   (`cp2` and `cp3` too if you kept them from week 9.) If a node is `NotReady`, fix that first: Istio on a sick cluster is miserable to debug. `virsh list --all` on the host shows whether a VM is even running.
+   (`cp2` and `cp3` too if you kept them from week 9.) If a node is `NotReady`, fix that first: Istio on a sick cluster is miserable to debug. On the host, this shows whether a VM is even running:
+   ```bash
+   virsh list --all
+   ```
 
 2. **Break it first: a LoadBalancer with nobody to serve it.** Before installing MetalLB, see the problem it solves:
    ```bash
@@ -163,7 +166,10 @@ On Day 2 you'll create a Gateway, and Istio will make a Service of `type: LoadBa
    kubectl -n metallb-system wait pod --all --for=condition=Ready --timeout=180s
    kubectl -n metallb-system get pods -o wide
    ```
-   You should see `success` twice from firewalld, a list of `created` lines, then one `controller` pod and one `speaker` pod per node, all `Running`. If `kubectl apply` says `404 Not Found`, the version tag is wrong. If the wait times out, `kubectl -n metallb-system describe pod <name>` and read the Events.
+   You should see `success` twice from firewalld, a list of `created` lines, then one `controller` pod and one `speaker` pod per node, all `Running`. If `kubectl apply` says `404 Not Found`, the version tag is wrong. If the wait times out, describe a pod and read its Events:
+   ```bash
+   kubectl -n metallb-system describe pod <name>
+   ```
 
    Check `lbtest` again: still `<pending>`. MetalLB is running but has no addresses to hand out yet.
 
@@ -257,7 +263,11 @@ istio-cni-node   DaemonSet    (1 pod/node)   the plumber
 ztunnel          DaemonSet    (1 pod/node)   the L4 post room
 ```
 
-`istioctl profile dump ambient` prints every setting in the profile if you're curious. You won't need to change any today.
+This prints every setting in the profile if you're curious. You won't need to change any today:
+
+```bash
+istioctl profile dump ambient
+```
 
 #### Why install the Gateway API separately?
 You met the Gateway API in week 5: `Gateway` (a listener: "accept HTTP on port 80") and `HTTPRoute` (rules: "send `/productpage` to Service `productpage`"). Remember that these are **CRDs**, extra object types, not part of Kubernetes itself. Each cluster has to install them, and a controller has to act on them. On lab-k3s, Envoy Gateway was that controller. On lab-kubeadm, **Istio is the controller**. Istio also uses the Gateway API for its own waypoints, so ambient mode needs these CRDs.
@@ -328,7 +338,11 @@ spec:
           port: 9080
 ```
 
-Read your own copy with `less` and compare; release details may differ slightly.
+Read your own copy and compare; release details may differ slightly:
+
+```bash
+less ~/istio-1.32.*/samples/bookinfo/gateway-api/bookinfo-gateway.yaml
+```
 
 #### Words you just met
 | Word | Plain meaning |
@@ -356,7 +370,10 @@ Read your own copy with `less` and compare; release details may differ slightly.
    ✔ Ztunnel installed 🔒️
    ✔ Installation complete
    ```
-   If it hangs on one component, open a second terminal and run `kubectl -n istio-system get pods`, then `describe` the one that isn't `Running`.
+   If it hangs on one component, open a second terminal and list the pods, then `describe` the one that isn't `Running`:
+   ```bash
+   kubectl -n istio-system get pods
+   ```
 
 2. **Look at what was installed and where:**
    ```bash
@@ -383,7 +400,11 @@ Read your own copy with `less` and compare; release details may differ slightly.
    NAME               CLASS   ADDRESS           PROGRAMMED   AGE
    bookinfo-gateway   istio   192.168.122.200   True         20s
    ```
-   `PROGRAMMED True` means Istio built the proxy and it has an address. If ADDRESS is empty and PROGRAMMED is `False` for more than a minute, check `kubectl get svc bookinfo-gateway-istio`: `<pending>` means MetalLB isn't handing out addresses (back to Day 1 step 4).
+   `PROGRAMMED True` means Istio built the proxy and it has an address. If ADDRESS is empty and PROGRAMMED is `False` for more than a minute, check the Service:
+   ```bash
+   kubectl get svc bookinfo-gateway-istio
+   ```
+   An EXTERNAL-IP of `<pending>` means MetalLB isn't handing out addresses (back to Day 1 step 4).
 
 4. **Send your first request through the front door:**
    ```bash
@@ -414,7 +435,11 @@ Read your own copy with `less` and compare; release details may differ slightly.
    Accepted=True Accepted
    ResolvedRefs=False BackendNotFound
    ```
-   How to read it: `Accepted=True` means the route attached to the Gateway fine. `ResolvedRefs=False` means one of the things it points at can't be found. The Gateway API rule is that requests for a broken backend get a 500 rather than going somewhere else. `istioctl analyze` may also print a warning about the missing reference; if it says `✔ No validation issues found`, the route status is the place to look. Put `productpage` back (`kubectl edit` again) and check you get `200`.
+   How to read it: `Accepted=True` means the route attached to the Gateway fine. `ResolvedRefs=False` means one of the things it points at can't be found. The Gateway API rule is that requests for a broken backend get a 500 rather than going somewhere else. `istioctl analyze` may also print a warning about the missing reference; if it says `✔ No validation issues found`, the route status is the place to look. Put `productpage` back and check you get `200`:
+   ```bash
+   kubectl edit httproute bookinfo
+   curl -s -o /dev/null -w '%{http_code}\n' http://$GWIP/productpage
+   ```
 
 7. **Keep Bookinfo in your repo.** From now on the app is yours:
    ```bash
@@ -577,14 +602,23 @@ A pod in a namespace *without* the label still sends plain traffic. When that tr
    ```
    Read it: one Leaf per ServiceAccount, valid for about 24 hours, signed by a Root that istiod created at install time.
 
-   If the `default` rows still say `TCP` after a minute, check the label is there (`kubectl get ns default --show-labels`) and look at `kubectl -n istio-system logs ds/istio-cni-node | tail` for errors (iptables or nftables messages mean the Day 1 prerequisites page applies to you).
+   If the `default` rows still say `TCP` after a minute, check the label is there, and look at the istio-cni log for errors (iptables or nftables messages mean the Day 1 prerequisites page applies to you):
+   ```bash
+   kubectl get ns default --show-labels
+   kubectl -n istio-system logs ds/istio-cni-node | tail
+   ```
 
 4. **Generate traffic and find it in ztunnel's logs:**
    ```bash
    kubectl exec deploy/curl -- curl -s http://productpage:9080/productpage | grep -o '<title>.*</title>'
    kubectl -n istio-system logs ds/ztunnel --all-containers --since=1m --prefix | grep productpage | tail -3
    ```
-   `ds/ztunnel` alone only reads *one* ztunnel pod; `--prefix` labels each line with the pod it came from, so you know which node logged it. If you get no lines, the request may have been handled by a ztunnel on another node: run `kubectl -n istio-system logs <each ztunnel pod> --since=1m` for each. You're looking for a line like this (wrapped here):
+   `ds/ztunnel` alone only reads *one* ztunnel pod; `--prefix` labels each line with the pod it came from, so you know which node logged it. If you get no lines, the request may have been handled by a ztunnel on another node: list the ztunnel pods, then read each one's log:
+   ```bash
+   kubectl -n istio-system get pods -l app=ztunnel
+   kubectl -n istio-system logs <ztunnel-pod-name> --since=1m | grep productpage | tail -3
+   ```
+   You're looking for a line like this (wrapped here):
    ```text Expected output, roughly
    info access connection complete
      src.addr=10.244.1.17:48312 src.workload="curl-6c88b89ddf-6kq2w" src.namespace="default"
@@ -622,8 +656,9 @@ A pod in a namespace *without* the label still sends plain traffic. When that tr
      labels:
        istio.io/dataplane-mode: ambient   # enrol every pod in this namespace in ambient
    ```
-   Add `- namespace.yaml` to the top of `resources:` in `apps/bookinfo/base/kustomization.yaml`, check with `kubectl kustomize apps/bookinfo/base | head -8`, and commit:
+   Add `- namespace.yaml` to the top of `resources:` in `apps/bookinfo/base/kustomization.yaml`, check the output starts with the Namespace, and commit:
    ```bash
+   kubectl kustomize apps/bookinfo/base | head -8
    cd ~/k8s-lab && git add apps notes && git commit -m "feat: enrol bookinfo in ambient"
    ```
 
@@ -731,7 +766,10 @@ The `cni` chart needs `profile: ambient` too (it turns on ambient redirection), 
    istiod      istio-system  1         deployed  istiod-1.32.1   1.32.1
    ztunnel     istio-system  1         deployed  ztunnel-1.32.1  1.32.1
    ```
-   If an install times out, `kubectl -n istio-system get pods` and `describe` the pod that isn't ready.
+   If an install times out, list the pods and `describe` the one that isn't ready:
+   ```bash
+   kubectl -n istio-system get pods
+   ```
 
 4. **Check Bookinfo came back into the mesh on its own:**
    ```bash
@@ -763,7 +801,13 @@ The `cni` chart needs `profile: ambient` too (it turns on ambient redirection), 
    helm uninstall istiod -n istio-system
    helm uninstall istio-base -n istio-system
    ```
-   `helm upgrade --install` installs if missing and upgrades if present, so running `install.sh` twice is safe. Make both executable with `chmod +x *.sh` and run `./install.sh` once: every release should report `has been upgraded` with no errors.
+   `helm upgrade --install` installs if missing and upgrades if present, so running `install.sh` twice is safe. Make both executable and run `install.sh` once:
+   ```bash
+   cd ~/k8s-lab/clusters/lab-kubeadm/istio
+   chmod +x *.sh
+   ./install.sh
+   ```
+   Every release should report `has been upgraded` with no errors.
 
 6. **Break it: install ztunnel before istio-cni.** Remove just those two, then install them in the wrong order, *without* `--wait` so you can watch:
    ```bash
@@ -946,7 +990,10 @@ spec:
    ```text Expected output, roughly
    [2026-12-17T10:31:02.113Z] "GET /productpage HTTP/1.1" 200 - via_upstream - "-" 0 5293 21 20 "-" "curl/8.x" "4f1c..." "productpage:9080" "envoy://connect_originate/10.244.1.12:9080" inbound-vip|9080|http|productpage.default.svc.cluster.local ...
    ```
-   Read it left to right: time, the HTTP request (`GET /productpage`), status `200`, how it was answered (`via_upstream`: the real app replied), bytes, milliseconds, and which Service it was for. This is the waypoint *reading the letter*. ztunnel could never show you `/productpage`. If you see no lines, wait a few seconds and run `kubectl logs` again; if still nothing, check the Telemetry object was applied in `istio-system`.
+   Read it left to right: time, the HTTP request (`GET /productpage`), status `200`, how it was answered (`via_upstream`: the real app replied), bytes, milliseconds, and which Service it was for. This is the waypoint *reading the letter*. ztunnel could never show you `/productpage`. If you see no lines, wait a few seconds and run the `kubectl logs` command again; if still nothing, check the Telemetry object was applied in `istio-system`:
+   ```bash
+   kubectl -n istio-system get telemetry
+   ```
 
 4. **Prove L7 works: route by header.** Type `reviews-route.yaml` from the annotated version above into `apps/bookinfo/base/reviews-route.yaml`, apply it, and test with and without the header:
    ```bash
@@ -959,7 +1006,11 @@ spec:
         10 reviews-v1
         10 reviews-v2
    ```
-   All plain requests went to v1, all `jason` requests to v2. Before the route, you'd have seen a random mix. If you still see a mix, check `kubectl get httproute reviews -o yaml` status and that the namespace has its `use-waypoint` label.
+   All plain requests went to v1, all `jason` requests to v2. Before the route, you'd have seen a random mix. If you still see a mix, check the route's status and that the namespace has its `use-waypoint` label:
+   ```bash
+   kubectl get httproute reviews -o yaml
+   kubectl get ns default --show-labels
+   ```
 
 5. **Break it: take the namespace off the waypoint.**
    ```bash
@@ -1114,6 +1165,12 @@ Prereqs: MetalLB installed (week 16 day 1), Gateway API standard CRDs at the ver
 :::
 
 **Break/fix.** After the rebuild, remove the `istio.io/dataplane-mode` label from `default` by hand, then re-apply the overlay. Does your repo put it back?
+
+```bash
+kubectl label ns default istio.io/dataplane-mode-
+kubectl apply -k apps/bookinfo/overlays/lab-kubeadm
+kubectl get ns default --show-labels
+```
 
 :::details Break/fix answer (try it first)
 Yes, if `namespace.yaml` with both labels is in the base's `resources:`. `kubectl apply -k` puts the label back and ztunnel re-captures the pods without restarts. If the label does *not* come back, your manifests don't contain it, and every future rebuild would leave Bookinfo silently outside the mesh. That gap is the lesson: fix it in git.

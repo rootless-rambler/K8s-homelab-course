@@ -118,7 +118,10 @@ You need the Istio release folder from week 16 (`~/istio-1.32.*`) and the `lab-k
    istio-revision-tag-default   4          30d
    istio-sidecar-injector       4          30d
    ```
-   How to read it: the webhook objects are istiod telling the API server "send me new pods". The exact names and the number of webhooks may differ in your release. If the list is empty, istiod has no injector registered and nothing below will get a sidecar: check `kubectl -n istio-system get pods` first.
+   How to read it: the webhook objects are istiod telling the API server "send me new pods". The exact names and the number of webhooks may differ in your release. If the list is empty, istiod has no injector registered and nothing below will get a sidecar. Check istiod is running first:
+   ```bash
+   kubectl -n istio-system get pods
+   ```
 
 2. **Deploy Bookinfo, the per-version Services, a test client and a Gateway.**
    ```bash
@@ -143,7 +146,10 @@ You need the Istio release folder from week 16 (`~/istio-1.32.*`) and the `lab-k
    NAME               CLASS   ADDRESS           PROGRAMMED   AGE
    bookinfo-gateway   istio   192.168.122.201   True         40s
    ```
-   The gateway pod shows `1/1` because it *is* an Envoy; it doesn't need a second one. The Gateway gets a second MetalLB address (here `.201`; `default`'s gateway already has one). If app pods show `1/1`, the label was missing when they were created: check step 1, then `kubectl -n bookinfo-sc rollout restart deploy`.
+   The gateway pod shows `1/1` because it *is* an Envoy; it doesn't need a second one. The Gateway gets a second MetalLB address (here `.201`; `default`'s gateway already has one). If app pods show `1/1`, the label was missing when they were created: check step 1, then create the pods again:
+   ```bash
+   kubectl -n bookinfo-sc rollout restart deploy
+   ```
 
 3. **Look at what the webhook added.**
    ```bash
@@ -189,7 +195,10 @@ You need the Istio release folder from week 16 (`~/istio-1.32.*`) and the `lab-k
    kubectl -n sc-late rollout status deploy/httpbin
    kubectl -n sc-late get pods
    ```
-   Now it shows `2/2`. This is the single most common sidecar mistake; write it in `notes/mistakes.md`. Clean up with `kubectl delete namespace sc-late`.
+   Now it shows `2/2`. This is the single most common sidecar mistake; write it in `notes/mistakes.md`. Clean up:
+   ```bash
+   kubectl delete namespace sc-late
+   ```
 
 6. **Opt one pod out.** Add the opt-out label to the `curl` pod template:
    ```bash
@@ -209,7 +218,9 @@ You need the Istio release folder from week 16 (`~/istio-1.32.*`) and the `lab-k
    cp ~/istio-1.32.*/samples/bookinfo/platform/kube/{bookinfo,bookinfo-versions}.yaml apps/bookinfo-sc/
    cp ~/istio-1.32.*/samples/curl/curl.yaml apps/bookinfo-sc/
    cp ~/istio-1.32.*/samples/bookinfo/gateway-api/bookinfo-gateway.yaml apps/bookinfo-sc/
-   # write namespace.yaml and kustomization.yaml, then:
+   ```
+   Now write `namespace.yaml` and `kustomization.yaml` in that folder, then build, apply and commit:
+   ```bash
    kubectl kustomize apps/bookinfo-sc | grep -c '^kind:'
    kubectl apply -k apps/bookinfo-sc
    git add apps/bookinfo-sc && git commit -m "feat: bookinfo with sidecars"
@@ -331,7 +342,16 @@ A sidecar denial of an authorisation policy is an HTTP **403** with the body `RB
 
 ### Do
 
-1. **Turn on access logs for the whole mesh.** You'll need them to read denials. Save this as `clusters/lab-kubeadm/istio/telemetry.yaml` and apply it:
+1. **Check mesh-wide access logs are on.** You'll need them to read denials. Week 16 Day 5 already created a Telemetry object called `mesh-default` in `istio-system`. Check it is still there, and rename its file, because week 20 adds tracing to this same object and the shorter name fits better:
+   ```bash
+   kubectl -n istio-system get telemetry mesh-default
+   git mv clusters/lab-kubeadm/istio/telemetry-access-logs.yaml clusters/lab-kubeadm/istio/telemetry.yaml
+   ```
+   You should see `mesh-default` listed. If it is missing (you rebuilt without it), apply the renamed file:
+   ```bash
+   kubectl apply -f clusters/lab-kubeadm/istio/telemetry.yaml
+   ```
+   Update any mention of the old file name in your README's "Rebuild Istio" section. For reference, the file holds:
    ```yaml clusters/lab-kubeadm/istio/telemetry.yaml
    apiVersion: telemetry.istio.io/v1
    kind: Telemetry
@@ -343,10 +363,6 @@ A sidecar denial of an authorisation policy is an HTTP **403** with the body `RB
        - providers:
            - name: envoy         # built-in provider: log to the proxy's stdout
    ```
-   ```bash
-   kubectl apply -f clusters/lab-kubeadm/istio/telemetry.yaml
-   ```
-   You should see `telemetry.telemetry.istio.io/mesh-default created`.
 
 2. **Show the workload certificate of the `reviews-v1` sidecar.**
    ```bash
@@ -382,7 +398,11 @@ A sidecar denial of an authorisation policy is an HTTP **403** with the body `RB
    EOF
    kubectl -n outside exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://ratings.bookinfo-sc:9080/ratings/1
    ```
-   You should now see `200`. Delete it again with `kubectl -n bookinfo-sc delete peerauthentication default` and check the call fails once more.
+   You should now see `200`. Delete the override and check the call fails once more:
+   ```bash
+   kubectl -n bookinfo-sc delete peerauthentication default
+   kubectl -n outside exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://ratings.bookinfo-sc:9080/ratings/1
+   ```
 
 4. **Write the sidecar-mode allow list.** Create `apps/bookinfo-sc/authz.yaml` with: a namespace default deny (`spec: {}`); the gateway may reach `productpage`; `productpage` may `GET` from `details` and `reviews`; `reviews` may `GET` from `ratings`. Use `selector`, not `targetRefs`. Try it yourself first; the reference is below. Check the gateway's ServiceAccount name, because policies must name it exactly:
    ```bash
@@ -484,7 +504,10 @@ spec:
         - operation:
             methods: ["GET"]
 ```
-The gateway's ServiceAccount name is the Gateway name plus `-istio`. Check yours with `kubectl -n bookinfo-sc get sa`.
+The gateway's ServiceAccount name is the Gateway name plus `-istio`. Check yours:
+```bash
+kubectl -n bookinfo-sc get sa
+```
 :::
 
 ### Check yourself
@@ -568,7 +591,11 @@ When Envoy can't deliver a request, it writes a short **response flag** in the a
    grep -n 'namespace:' apps/bookinfo/routing/reviews-vs.yaml
    sed 's/namespace: default/namespace: bookinfo-sc/' apps/bookinfo/routing/reviews-vs.yaml | kubectl apply -f -
    ```
-   If the `grep` printed nothing, your file has no `namespace:` line: use `kubectl -n bookinfo-sc apply -f apps/bookinfo/routing/reviews-vs.yaml` instead. If your week 18 VirtualService file also contains DestinationRules, that's fine. You should see `virtualservice.networking.istio.io/reviews created`.
+   If the `grep` printed nothing, your file has no `namespace:` line: apply it with the namespace flag instead:
+   ```bash
+   kubectl -n bookinfo-sc apply -f apps/bookinfo/routing/reviews-vs.yaml
+   ```
+   If your week 18 VirtualService file also contains DestinationRules, that's fine. You should see `virtualservice.networking.istio.io/reviews created`.
 
 2. **Measure the split, then read it from the client's sidecar.**
    ```bash
@@ -587,12 +614,18 @@ When Envoy can't deliver a request, it writes a short **response flag** in the a
    reviews.bookinfo-sc.svc.cluster.local    9080   v2   outbound   EDS   reviews.bookinfo-sc
    reviews.bookinfo-sc.svc.cluster.local    9080   v3   outbound   EDS   reviews.bookinfo-sc
    ```
-   How to read it: the `curl` sidecar (the client) holds the weights, so it makes the choice. A count of 100 requests is rough; 85/15 for a 90/10 rule is normal noise. If the counts are an even three-way split, the route isn't in effect: check the VirtualService's namespace with `kubectl -n bookinfo-sc get vs`.
+   How to read it: the `curl` sidecar (the client) holds the weights, so it makes the choice. A count of 100 requests is rough; 85/15 for a 90/10 rule is normal noise. If the counts are an even three-way split, the route isn't in effect: check the VirtualService is in the right namespace:
+   ```bash
+   kubectl -n bookinfo-sc get vs
+   ```
 
-3. **Swap to the Gateway API.** Delete the VirtualService (one API per service), apply week 18's HTTPRoute in this namespace, and measure again:
+3. **Swap to the Gateway API.** Delete the VirtualService (one API per service). Copy week 18's HTTPRoute into this namespace's folder, then open the copy and set rule 2's weights back to 90 for `reviews-v1` and 10 for `reviews-v3` (week 18 ended at 100% on v3, which would make today's measurements dull). Apply it and measure again:
    ```bash
    kubectl -n bookinfo-sc delete virtualservice reviews
-   sed 's/namespace: default/namespace: bookinfo-sc/' apps/bookinfo/routing/reviews-canary.yaml | kubectl apply -f -
+   mkdir -p apps/bookinfo-sc/routing
+   sed 's/namespace: default/namespace: bookinfo-sc/' apps/bookinfo/routing/reviews-canary.yaml > apps/bookinfo-sc/routing/reviews-canary.yaml
+   # edit the weights in apps/bookinfo-sc/routing/reviews-canary.yaml to 90 / 10, then:
+   kubectl apply -f apps/bookinfo-sc/routing/reviews-canary.yaml
    kubectl -n bookinfo-sc get httproute reviews -o jsonpath='{.status.parents[0].conditions[*].type}{"\n"}'
    ```
    Run the same 100-request loop. The status line should include `Accepted ResolvedRefs`. The counts should follow the HTTPRoute weights. Run the `proxy-config routes` command again: the weighted clusters now have names built from the per-version Services, such as `outbound|9080||reviews-v1.bookinfo-sc.svc.cluster.local`, instead of subsets. Same decision, same place, different API.
@@ -615,7 +648,7 @@ When Envoy can't deliver a request, it writes a short **response flag** in the a
          route:
            - destination: {host: ratings}
    EOF
-   kubectl -n bookinfo-sc patch httproute reviews --type=json -p '[{"op":"add","path":"/spec/rules/0/timeouts","value":{"request":"1s"}}]'
+   kubectl -n bookinfo-sc patch httproute reviews --type=json -p '[{"op":"add","path":"/spec/rules/1/timeouts","value":{"request":"1s"}}]'
    for i in 1 2 3 4 5 6; do curl -s -o /tmp/page.html -w '%{time_total}s ' http://$GW/productpage; grep -c 'Sorry, product reviews are currently unavailable' /tmp/page.html; done
    ```
    Each line is the time taken, then `1` if the page shows the reviews error or `0` if not. You should see a mix: requests that go to `reviews-v1` (which never calls `ratings`) are fast and show `0`; requests that go to `reviews-v3` wait for `ratings`, hit the 1-second timeout, and the page shows `1` ("Sorry, product reviews are currently unavailable"). That mix is the lesson: the timeout protects `productpage` from a slow dependency two hops away. Who applied the timeout? `productpage`'s sidecar, because it is the client of `reviews`.
@@ -644,12 +677,10 @@ When Envoy can't deliver a request, it writes a short **response flag** in the a
 6. **Clean up and commit.** Remove the fault, keep the routing in git:
    ```bash
    kubectl -n bookinfo-sc delete virtualservice ratings-delay reviews --ignore-not-found
-   mkdir -p apps/bookinfo-sc/routing
-   sed 's/namespace: default/namespace: bookinfo-sc/' apps/bookinfo/routing/reviews-canary.yaml > apps/bookinfo-sc/routing/reviews-canary.yaml
    cp ~/istio-1.32.*/samples/bookinfo/networking/destination-rule-all.yaml apps/bookinfo-sc/routing/
    git add apps/bookinfo-sc/routing && git commit -m "feat: sidecar mode routing for bookinfo-sc"
    ```
-   The file in git is the plain canary without the 1-second timeout you patched in live; that was an experiment. Add a line to `notes/mistakes.md` about the undefined subset.
+   The file in git is the 90/10 canary without the 1-second timeout you patched in live; that was an experiment (the 2-second timeouts from week 18 are still in the file). Add a line to `notes/mistakes.md` about the undefined subset.
 
 ### Check yourself
 
@@ -745,7 +776,11 @@ Sidecar mode has real advantages too: every pod has full L7 features with no ext
    ztunnel-9fjq7               4m           14Mi
    ztunnel-tq8d2               2m           10Mi
    ```
-   How to read it: add up every `istio-proxy` line in `bookinfo-sc`, then add up the ztunnel pods plus `default`'s waypoint. Remember ztunnel is shared by every ambient namespace, so its total doesn't grow when you add pods. A tip for the sums: `kubectl top pods -n bookinfo-sc --containers | awk '$2=="istio-proxy"{sub("Mi","",$4); s+=$4} END{print s" Mi"}'`. If `kubectl top` says `metrics not available yet`, wait a minute and try again.
+   How to read it: add up every `istio-proxy` line in `bookinfo-sc`, then add up the ztunnel pods plus `default`'s waypoint. Remember ztunnel is shared by every ambient namespace, so its total doesn't grow when you add pods. A tip for the sums, which adds up the sidecar memory:
+   ```bash
+   kubectl top pods -n bookinfo-sc --containers | awk '$2=="istio-proxy"{sub("Mi","",$4); s+=$4} END{print s" Mi"}'
+   ```
+   If `kubectl top` says `metrics not available yet`, wait a minute and try again.
 
 2. **Latency under the same load.** Week 18's fortio runs in `default` (ambient). Deploy a second one in `bookinfo-sc` (it gets a sidecar) and run the same test from each:
    ```bash
@@ -760,7 +795,10 @@ Sidecar mode has real advantages too: every pod has full L7 features with no ext
    # target 99% 0.0721
    Code 200 : 1500 (100.0 %)
    ```
-   The targets are in **seconds**: here p50 is 18 ms and p99 is 72 ms. Record both for each mode. If you see `Code 403` or `Code -1`, a policy is still blocking fortio: in `bookinfo-sc` you removed them on Day 3; in `default`, check `kubectl get authorizationpolicy`. Run each test twice: the first run warms caches, and a busy laptop gives noisy numbers. Write down the conditions (other things running, number of nodes).
+   The targets are in **seconds**: here p50 is 18 ms and p99 is 72 ms. Record both for each mode. If you see `Code 403` or `Code -1`, a policy is still blocking fortio: in `bookinfo-sc` you removed them on Day 3; in `default`, check with the command below. Run each test twice: the first run warms caches, and a busy laptop gives noisy numbers. Write down the conditions (other things running, number of nodes). To list policies in `default`:
+   ```bash
+   kubectl get authorizationpolicy
+   ```
 
 3. **Restart time.** Time a restart in each namespace and watch the start-up order of a sidecar pod:
    ```bash
@@ -776,7 +814,11 @@ Sidecar mode has real advantages too: every pod has full L7 features with no ext
    kubectl create job once --image=busybox -- sh -c 'echo done'
    sleep 30; kubectl -n bookinfo-sc get job once; kubectl get job once
    ```
-   With native sidecars (most likely on Istio 1.32 and current Kubernetes), both Jobs show `Complete 1/1`. With classic sidecars, the `bookinfo-sc` Job stays `Running` forever because `istio-proxy` never exits. Your result tells you which kind you have; it should agree with what you found on Day 1. Clean up: `kubectl -n bookinfo-sc delete job once; kubectl delete job once`.
+   With native sidecars (most likely on Istio 1.32 and current Kubernetes), both Jobs show `Complete 1/1`. With classic sidecars, the `bookinfo-sc` Job stays `Running` forever because `istio-proxy` never exits. Your result tells you which kind you have; it should agree with what you found on Day 1. Clean up:
+   ```bash
+   kubectl -n bookinfo-sc delete job once
+   kubectl delete job once
+   ```
 
 5. **Write the table.** Create `notes/sidecar-vs-ambient.md` with one row per question and one column per mode:
    ```text notes/sidecar-vs-ambient.md (shape)
@@ -884,7 +926,12 @@ So ambient needs one extra L4 ALLOW for those two identities. Forget it and ever
    ```
    You should see the same matrix as on Day 2 (gateway 200, curl 403, outside 000).
 
-2. **Write the ambient versions beside the old ones, without applying them.** In `apps/bookinfo-sc/ambient/` write `waypoint.yaml` (or generate it: `istioctl waypoint generate -n bookinfo-sc > apps/bookinfo-sc/ambient/waypoint.yaml`) and `authz.yaml`: the three L7 policies rewritten with `targetRefs`, plus the L4 policy for the gateway and the waypoint. Keep the namespace `allow-nothing` as it is. Check them before they touch the cluster:
+2. **Write the ambient versions beside the old ones, without applying them.** In `apps/bookinfo-sc/ambient/` write `waypoint.yaml` (or generate it, shown below) and `authz.yaml`: the three L7 policies rewritten with `targetRefs`, plus the L4 policy for the gateway and the waypoint. Keep the namespace `allow-nothing` as it is. To generate the waypoint file instead of typing it:
+   ```bash
+   mkdir -p apps/bookinfo-sc/ambient
+   istioctl waypoint generate -n bookinfo-sc > apps/bookinfo-sc/ambient/waypoint.yaml
+   ```
+   Check your files before they touch the cluster:
    ```bash
    istioctl analyze -n bookinfo-sc -f apps/bookinfo-sc/ambient/
    ```
@@ -925,7 +972,11 @@ So ambient needs one extra L4 ALLOW for those two identities. Forget it and ever
    ```
    You should see every `bookinfo-sc` pod listed by ztunnel with protocol `HBONE`; `proxy-status` lists only the gateway and the waypoint for `bookinfo-sc` (the app pods have no Envoy any more); the matrix gives the same answers as on Day 2; and the last number is how many seconds of the heartbeat were not 200. A handful during the restart is normal on a small lab. Also run the split loop from Day 3 against `reviews` and check the canary still works through the waypoint.
 
-   If the matrix shows `000` for the gateway too, ztunnel is denying the gateway or the waypoint at L4: check the `l4-gateway-waypoint` policy's principals against `kubectl -n bookinfo-sc get sa`, and look at `kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i deny`.
+   If the matrix shows `000` for the gateway too, ztunnel is denying the gateway or the waypoint at L4. Check the `l4-gateway-waypoint` policy's principals against the real ServiceAccount names, and look for denials in the ztunnel log:
+   ```bash
+   kubectl -n bookinfo-sc get sa
+   kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i deny
+   ```
 
 6. **Write it down and commit.** In `notes/week-19.md`, record: the labels added and removed, which resources you deleted, rewrote or kept, the number of non-200 heartbeat lines and which step they happened in, and the differences you found from the official guide.
    ```bash
@@ -1014,7 +1065,10 @@ spec:
         - operation:
             methods: ["GET"]
 ```
-Two things to notice. First, the gateway goes straight to `productpage` without the waypoint (unless the Service has `istio.io/ingress-use-waypoint=true`), so `productpage-l7` mainly matters for in-mesh callers such as `curl`, which it denies. Second, the waypoint's ServiceAccount is normally called `waypoint`; check with `kubectl -n bookinfo-sc get sa` after step 4.
+Two things to notice. First, the gateway goes straight to `productpage` without the waypoint (unless the Service has `istio.io/ingress-use-waypoint=true`), so `productpage-l7` mainly matters for in-mesh callers such as `curl`, which it denies. Second, the waypoint's ServiceAccount is normally called `waypoint`; check it after step 4:
+```bash
+kubectl -n bookinfo-sc get sa
+```
 :::
 
 ### Check yourself
@@ -1109,7 +1163,12 @@ Then `kubectl kustomize apps/bookinfo-sc/sidecar` and `.../ambient` print the tw
    kubectl -n bookinfo-sc delete gateway waypoint
    drills/istio/matrix-sc.sh
    ```
-   You should see app pods back at `2/2` and the Day 2 matrix. Check nothing ambient is left: `kubectl get ns bookinfo-sc --show-labels` shows only `istio-injection=enabled`, and `istioctl waypoint list -n bookinfo-sc` shows no waypoint.
+   You should see app pods back at `2/2` and the Day 2 matrix. Check nothing ambient is left:
+   ```bash
+   kubectl get ns bookinfo-sc --show-labels
+   istioctl waypoint list -n bookinfo-sc
+   ```
+   The labels should show only `istio-injection=enabled` (plus the standard ones), and the list should show no waypoint.
 
 4. **Migrate forward again**, from the ambient overlay, in Day 5's order: waypoint, labels (the overlay's namespace file sets them), new policies, restart, then delete the selector policies. Time it, and count the heartbeat errors again. It should be quicker and calmer than Day 5.
 
@@ -1164,7 +1223,12 @@ If `../routing` is a plain folder without its own `kustomization.yaml`, list the
 :::
 
 ### Break it on purpose
-Roll back to sidecar mode again, but skip deleting the ambient-only objects in step 3, then run `istioctl analyze -n bookinfo-sc` and `kubectl -n bookinfo-sc get authorizationpolicy,gateway`.
+Roll back to sidecar mode again, but skip deleting the ambient-only objects in step 3, then look at what is left:
+
+```bash
+istioctl analyze -n bookinfo-sc
+kubectl -n bookinfo-sc get authorizationpolicy,gateway
+```
 
 :::details What goes wrong, and how do you spot it?
 The `l4-gateway-waypoint` policy has no selector, so in sidecar mode every sidecar enforces it: the gateway and the (now unused) waypoint identity are allowed to reach *every* pod, which is wider than your Day 2 allow list. The `-l7` policies point at Services through `targetRefs`; with no waypoint in use they enforce nothing, which is easy to mistake for protection when you read the YAML. The leftover waypoint keeps running and costing memory. Nothing errors, which is the danger. The `diff` from step 2 is your checklist of what to delete. Clean up afterwards.

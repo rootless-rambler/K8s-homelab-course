@@ -103,7 +103,11 @@ sum by (destination_service_name, response_code)   # one line per service and st
    GW=$(kubectl get gateway bookinfo-gateway -o jsonpath='{.status.addresses[0].value}')
    while true; do curl -s -o /dev/null http://$GW/productpage; sleep 0.5; done
    ```
-   It prints nothing; that's normal. If you set up HTTPS in week 18, use `curl -sk -o /dev/null --resolve bookinfo.lab.test:443:$GW https://bookinfo.lab.test/productpage` instead. Without traffic, every rate below is zero.
+   It prints nothing; that's normal. If you set up HTTPS in week 18 and prefer to use it, send the requests with this instead:
+   ```bash
+   while true; do curl -sk -o /dev/null --resolve bookinfo.lab.test:443:$GW https://bookinfo.lab.test/productpage; sleep 0.5; done
+   ```
+   Without traffic, every rate below is zero.
 
 3. **Open Prometheus and run four queries.**
    ```bash
@@ -229,7 +233,12 @@ reviews     ──── 1.3 rps,  0%  ───▶ ratings        red: requests
    istioctl dashboard kiali --browser=false &
    istioctl dashboard grafana --browser=false &
    ```
-   The `&` runs each in the background, so both stay open. You should see two lines like `http://localhost:20001/kiali` and `http://localhost:3000`. Open them in a browser on the same machine (or add `--address 0.0.0.0` as yesterday). When you're done for the day, stop them with `kill %1 %2` (or `jobs` to list them). If Kiali says it can't reach Prometheus, check yesterday's `prometheus` Deployment is still running.
+   The `&` runs each in the background, so both stay open. You should see two lines like `http://localhost:20001/kiali` and `http://localhost:3000`. Open them in a browser on the same machine (or add `--address 0.0.0.0` as yesterday). When you're done for the day, stop them:
+   ```bash
+   jobs
+   kill %1 %2
+   ```
+   If Kiali says it can't reach Prometheus, check yesterday's `prometheus` Deployment is still running.
 
 2. **Grafana: find three numbers for `reviews`.** In Grafana, open **Dashboards**, the **Istio** folder, then **Istio Service Dashboard**. Pick `reviews.default.svc.cluster.local` in the **Service** drop-down at the top. Find the panels for request volume, success rate (non-5xx) and request duration. Write down request rate, success rate and p99 latency for `reviews` in `notes/week-20.md`. Then open the **Istio Ztunnel Dashboard** and find the number of connections per ztunnel. You should see `reviews` at a steady rate (about 2 rps from your loop), a success rate near 100%, and a p99 of tens of milliseconds.
 
@@ -285,7 +294,7 @@ Docs: kiali graf obs
 Goal: Send traces from the waypoint and gateway to Jaeger, and follow one product page request through every service.
 
 :::note
-**Outside reading needed today: none.** The Jaeger settings are on this page. Step 2 asks you to compare one Service name with the Istio Jaeger task for your release only if your output differs from the page.
+**Outside reading needed today: none.** The Jaeger settings are on this page. Step 1 asks you to compare one Service name with the Istio Jaeger task for your release only if your output differs from the page.
 :::
 
 ### Learn (25 min)
@@ -372,13 +381,14 @@ spec:
    ```
    ```bash
    cd ~/k8s-lab/clusters/lab-kubeadm/istio
-   V=1.32.1      # the version you installed in week 16: check with: helm list -n istio-system
+   helm list -n istio-system     # note the version in the CHART column
+   V=1.32.1                      # the version you installed in week 16
    helm upgrade istiod istio/istiod -n istio-system --version $V -f istiod-values.yaml --wait
    kubectl -n istio-system get cm istio -o yaml | grep -A6 extensionProviders
    ```
    You should see `Release "istiod" has been upgraded. Happy Helming!`, then your provider inside the `istio` ConfigMap's mesh config. If the grep shows nothing, the values file didn't take effect: check the indentation (`meshConfig` at the top level, not under `profile`). If `helm upgrade` complains about the version, use exactly what `helm list` shows in the CHART column.
 
-3. **Turn tracing on with Telemetry.** You already have `mesh-default` from week 19 with access logs. Add `tracing` to the same file rather than creating a second mesh-wide Telemetry (two would conflict):
+3. **Turn tracing on with Telemetry.** You already have `mesh-default` with access logs (created in week 16, file renamed in week 19). Add `tracing` to the same file rather than creating a second mesh-wide Telemetry (two would conflict):
    ```yaml clusters/lab-kubeadm/istio/telemetry.yaml
    apiVersion: telemetry.istio.io/v1
    kind: Telemetry
@@ -395,7 +405,7 @@ spec:
            - name: envoy
    ```
    ```bash
-   kubectl apply -f telemetry.yaml
+   kubectl apply -f ~/k8s-lab/clusters/lab-kubeadm/istio/telemetry.yaml
    ```
    You should see `telemetry.telemetry.istio.io/mesh-default configured`.
 
@@ -443,7 +453,7 @@ Docs: jaeger otel telref
 Goal: Learn what each `istioctl` diagnostic command shows, and what healthy output looks like, before you need it.
 
 :::note
-**Outside reading needed today: none.** Subcommand names can differ slightly between releases; if one below is rejected, run it with `--help` (for example `istioctl ztunnel-config --help`) to see your version's names. That's built into the tool, not an outside read.
+**Outside reading needed today: none.** Subcommand names can differ slightly between releases; if one below is rejected, run it with `--help` to see your version's names. That's built into the tool, not an outside read.
 :::
 
 ### Learn (25 min)
@@ -589,7 +599,11 @@ inside one proxy            →  istioctl proxy-config / ztunnel-config   "what 
 ### Check yourself
 
 :::details What does `STALE` in `istioctl proxy-status` tell you, and what would you check next?
-istiod sent configuration that the proxy hasn't acknowledged, so the proxy may be running old config. Check the proxy's logs for rejected config, then istiod's logs (`kubectl -n istio-system logs deploy/istiod`) and `istioctl analyze` for the object you changed.
+istiod sent configuration that the proxy hasn't acknowledged, so the proxy may be running old config. Check the proxy's logs for rejected config, then istiod's logs and `istioctl analyze` for the object you changed:
+```bash
+kubectl -n istio-system logs deploy/istiod
+istioctl analyze -A
+```
 :::
 
 :::details Which command shows whether ztunnel thinks a pod is captured by the mesh?
@@ -694,7 +708,10 @@ For each fault: run the setup, then diagnose with the tools from this week. **Wr
    EOF
    kubectl exec deploy/fortio-deploy -c fortio -- /usr/bin/fortio load -c 5 -qps 0 -n 200 -quiet http://details:9080/details/0 2>&1 | grep 'Code '
    ```
-   Symptom: fortio reports a share of `Code 503`, and the product page's book details sometimes fail. Find the cause. (A good first command: `kubectl logs deploy/waypoint --tail 30 | grep details`.)
+   Symptom: fortio reports a share of `Code 503`, and the product page's book details sometimes fail. Find the cause. A good first command is the waypoint's access log:
+   ```bash
+   kubectl logs deploy/waypoint --tail 30 | grep details
+   ```
 
 2. **Fault B, setup.**
    ```bash
@@ -708,18 +725,48 @@ For each fault: run the setup, then diagnose with the tools from this week. **Wr
    ```
    Symptom: the product page says "Ratings service is currently unavailable" for `v2` and `v3`. Find the cause.
 
-4. **Clear all three** using the fixes in the answers, then confirm a clean state: `istioctl analyze -A` reports no issues, `drills/istio/split.sh` shows your canary split, and Kiali's graph is green after a couple of minutes.
+4. **Clear all three** using the fixes in the answers, then confirm a clean state:
+   ```bash
+   istioctl analyze -A
+   drills/istio/split.sh
+   ```
+   `analyze` should report no issues, `split.sh` should show your canary split, and Kiali's graph should be green after a couple of minutes.
 
 :::details Fault A: answer
-The DestinationRule allows only one queued request and one request per connection. fortio sends five at once, so requests overflow the connection pool and the waypoint answers 503 itself, without even calling `details`. The waypoint's access log shows `503 UO` (overflow). The aggressive outlier detection can make it worse: if `details` returns a single 5xx, its only pod is ejected for three minutes, and you then see `503 UH` (no healthy upstream). Evidence: fortio's code counts; Kiali's red edge to `details`; `kubectl logs deploy/waypoint --tail 30`; and `istioctl proxy-config clusters deploy/waypoint | grep details` plus `istioctl proxy-config endpoints deploy/waypoint | grep details` (an ejected endpoint shows as unhealthy). Fix: `kubectl delete destinationrule details`, or re-apply the `details` rule from `destination-rule-all.yaml` if you use its subsets.
+The DestinationRule allows only one queued request and one request per connection. fortio sends five at once, so requests overflow the connection pool and the waypoint answers 503 itself, without even calling `details`. The waypoint's access log shows `503 UO` (overflow). The aggressive outlier detection can make it worse: if `details` returns a single 5xx, its only pod is ejected for three minutes, and you then see `503 UH` (no healthy upstream). Evidence: fortio's code counts, Kiali's red edge to `details`, the waypoint log, and the waypoint's clusters and endpoints (an ejected endpoint shows as unhealthy):
+```bash
+kubectl logs deploy/waypoint --tail 30
+istioctl proxy-config clusters deploy/waypoint | grep details
+istioctl proxy-config endpoints deploy/waypoint | grep details
+```
+Fix: delete the rule, or re-apply the `details` rule from `destination-rule-all.yaml` if you use its subsets.
+```bash
+kubectl delete destinationrule details
+```
 :::
 
 :::details Fault B: answer
-The namespace now says its waypoint is called `waypont`, which doesn't exist. Traffic to services in `default` no longer reaches the real waypoint, so nothing applies the HTTPRoute and the canary stops (`split.sh` shows an even spread, or failures). What happens to the requests themselves depends on the release: they may flow at L4 without routing, or fail because the named waypoint can't be found. Evidence: `istioctl ztunnel-config services | grep default` shows `waypont` (or no waypoint) against the services; `istioctl ztunnel-config workloads` shows the same; `istioctl analyze` may warn about a missing waypoint; and `istio_requests_total` from the real waypoint stops increasing. Fix: `kubectl label ns default istio.io/use-waypoint=waypoint --overwrite`.
+The namespace now says its waypoint is called `waypont`, which doesn't exist. Traffic to services in `default` no longer reaches the real waypoint, so nothing applies the HTTPRoute and the canary stops (`split.sh` shows an even spread, or failures). What happens to the requests themselves depends on the release: they may flow at L4 without routing, or fail because the named waypoint can't be found. Evidence: ztunnel's services and workloads views show `waypont` (or no waypoint) against the services; `istioctl analyze` may warn about a missing waypoint; and `istio_requests_total` from the real waypoint stops increasing.
+```bash
+istioctl ztunnel-config services | grep default
+istioctl ztunnel-config workloads | grep default
+```
+Fix:
+```bash
+kubectl label ns default istio.io/use-waypoint=waypoint --overwrite
+```
 :::
 
 :::details Fault C: answer
-The `ratings` Service now forwards to port 9081 on the pods, where nothing listens. The waypoint's access log shows failures to `ratings` with a connection flag (`UF`, or a reset), and Kiali shows a red `reviews` → `ratings` edge. `istioctl analyze` probably says nothing, because no Istio object is wrong: this is a Kubernetes mistake. The cause is in `kubectl get svc ratings -o yaml` and `kubectl get endpointslices -l kubernetes.io/service-name=ratings` (port 9081). Fix: `kubectl patch svc ratings --type=json -p '[{"op":"replace","path":"/spec/ports/0/targetPort","value":9080}]'`, or re-apply Bookinfo from git.
+The `ratings` Service now forwards to port 9081 on the pods, where nothing listens. The waypoint's access log shows failures to `ratings` with a connection flag (`UF`, or a reset), and Kiali shows a red `reviews` → `ratings` edge. `istioctl analyze` probably says nothing, because no Istio object is wrong: this is a Kubernetes mistake. The cause is in the Service and its EndpointSlices (port 9081):
+```bash
+kubectl get svc ratings -o yaml
+kubectl get endpointslices -l kubernetes.io/service-name=ratings
+```
+Fix, or re-apply Bookinfo from git:
+```bash
+kubectl patch svc ratings --type=json -p '[{"op":"replace","path":"/spec/ports/0/targetPort","value":9080}]'
+```
 :::
 
 ### Check yourself
@@ -802,7 +849,11 @@ If Prometheus stops, Kiali shows an empty graph and Grafana shows "No data". Tha
    kubectl apply -k "$(dirname "$0")/addons"
    for d in prometheus grafana kiali jaeger; do kubectl -n istio-system rollout status deploy/$d; done
    ```
-   `$(dirname "$0")` means "the folder this script is in", so the script works from any directory. Check the kustomization builds: `kubectl kustomize clusters/lab-kubeadm/istio/addons | grep -c '^kind:'` should print a number in the dozens.
+   `$(dirname "$0")` means "the folder this script is in", so the script works from any directory. Check the kustomization builds:
+   ```bash
+   kubectl kustomize clusters/lab-kubeadm/istio/addons | grep -c '^kind:'
+   ```
+   It should print a number in the dozens.
 
 2. **Prove it: delete and rebuild.**
    ```bash
@@ -849,7 +900,10 @@ If Prometheus stops, Kiali shows an empty graph and Grafana shows "No data". Tha
    ```bash
    kubectl -n istio-system delete svc prometheus
    ```
-   You should see Kiali's graph go empty with an error message about Prometheus, and Grafana panels show "No data", while `curl http://$GW/productpage` still works. Note which runbook section this belongs to. Restore it from git: `kubectl apply -k clusters/lab-kubeadm/istio/addons`.
+   You should see Kiali's graph go empty with an error message about Prometheus, and Grafana panels show "No data", while the product page still works through the gateway. Note which runbook section this belongs to. Restore it from git:
+   ```bash
+   kubectl apply -k clusters/lab-kubeadm/istio/addons
+   ```
 
 ### Check yourself
 
@@ -866,7 +920,10 @@ Persistent storage for Prometheus and Jaeger, more than one replica, login and a
 :::
 
 :::details Every dashboard is empty at once. What's your first check?
-The observability stack itself: is Prometheus running and does its Service exist (`kubectl -n istio-system get deploy,svc prometheus`)? The mesh is probably fine; confirm with one `curl`.
+The observability stack itself: is Prometheus running and does its Service exist? The mesh is probably fine; confirm with one `curl`.
+```bash
+kubectl -n istio-system get deploy,svc prometheus
+```
 :::
 
 Docs: obs kiali analyze
