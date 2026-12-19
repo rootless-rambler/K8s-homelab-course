@@ -189,7 +189,11 @@ subjects:                         # WHO gets it
    ```bash
    kubectl auth can-i create deployments.apps -n dev --as=jane
    ```
-   You should see `no`. The Role now allows "deployments in the core group", which doesn't exist, so it matches nothing. RBAC never validates resource names. What this teaches: when `can-i` says `no` and the Role "looks right", check the group first (`kubectl api-resources | grep deployments` shows `apps/v1`). Change it back to `["apps"]`, apply, and confirm `yes`.
+   You should see `no`. The Role now allows "deployments in the core group", which doesn't exist, so it matches nothing. RBAC never validates resource names. What this teaches: when `can-i` says `no` and the Role "looks right", check the group first. This shows the real group for a resource (look at the `APIVERSION` column, which says `apps/v1`):
+   ```bash
+   kubectl api-resources | grep deployments
+   ```
+   Change the rule back to `["apps"]`, apply, and confirm `yes`.
 
 7. **Commit the RBAC manifests.**
    ```bash
@@ -391,7 +395,10 @@ current-context: jane@lab-kubeadm   # which pairing kubectl uses by default
    kubectl config use-context jane@lab-kubeadm
    unset KUBECONFIG
    ```
-   Each command prints a one-line confirmation such as `Cluster "lab-kubeadm" set.` **Don't forget the `unset`**: until you run it, every kubectl command in this shell uses jane's file. If the first line gives an empty `ca.crt`, your cluster entry may have a different name: `kubectl config get-clusters` lists them.
+   Each command prints a one-line confirmation such as `Cluster "lab-kubeadm" set.` **Don't forget the `unset`**: until you run it, every kubectl command in this shell uses jane's file. If the first line gives an empty `ca.crt`, your cluster entry may have a different name. List them with:
+   ```bash
+   kubectl config get-clusters
+   ```
 
 4. **Use it and watch RBAC answer.**
    ```bash
@@ -426,11 +433,26 @@ current-context: jane@lab-kubeadm   # which pairing kubectl uses by default
    ```
    You should see the first work (bound to *user* jane) and the second fail with `Forbidden` (that right came from *group* dev). Same person, different passport, different rights. That's the CN and O mapping in action.
 
-6. **Commit a template, never the keys.** `~/kubeconfigs` is outside the repo, so git can't see it. Back in the repo, save the CSR manifest with the `request:` value emptied as a template:
+6. **Commit a template, never the keys.** `~/kubeconfigs` is outside the repo, so git can't see it. Back in the repo, save the CSR manifest with the `request:` value left empty as a template (you would fill it with the output of `base64 -w0 NAME.csr`):
    ```bash
    cd ~/k8s-lab/phase-03-cluster-admin/week-11
-   vim csr-template.yaml        # step 2's YAML with: request: ""   # base64 -w0 NAME.csr
-   git status                   # only csr-template.yaml is new
+   vim csr-template.yaml
+   ```
+   Put this in it:
+   ```yaml csr-template.yaml
+   apiVersion: certificates.k8s.io/v1
+   kind: CertificateSigningRequest
+   metadata:
+     name: NAME
+   spec:
+     request: ""
+     signerName: kubernetes.io/kube-apiserver-client
+     expirationSeconds: 2592000
+     usages: ["client auth"]
+   ```
+   Then check that only the template is new, and commit:
+   ```bash
+   git status
    git add . && git commit -m "feat: csr user template"
    ```
 
@@ -438,7 +460,7 @@ current-context: jane@lab-kubeadm   # which pairing kubectl uses by default
 ```bash
 openssl genrsa -out jane2.key 2048
 openssl req -new -key jane2.key -subj "/CN=jane" -out jane2.csr
-# submit as CSR jane2 (same YAML, new name and request), then
+# first submit CSR jane2 (same YAML as step 2, new name and request), then:
 kubectl certificate approve jane2
 kubectl get csr jane2 -o jsonpath='{.status.certificate}' | base64 -d > jane2.crt
 # build ~/kubeconfigs/jane2 exactly as for jane, then compare
@@ -591,7 +613,10 @@ Work in `~/k8s-lab/phase-03-cluster-admin/week-11`.
     "serviceaccount":{"name":"reporter","uid":"..."},"warnafter":1765933207},
     "sub":"system:serviceaccount:ops:reporter"}
    ```
-   How to read it: `sub` is the username RBAC sees. The mounted token names the **pod** it belongs to (and, in recent versions, the node); the one from `kubectl create token` has no pod, only the ServiceAccount, and `exp` is ten minutes after `iat` (both are seconds since 1970; `date -d @1765929600` turns one into a date). `warnafter` on the mounted token marks the point where the API server's compatibility extension starts.
+   How to read it: `sub` is the username RBAC sees. The mounted token names the **pod** it belongs to (and, in recent versions, the node); the one from `kubectl create token` has no pod, only the ServiceAccount, and `exp` is ten minutes after `iat` (both are seconds since 1970). `warnafter` on the mounted token marks the point where the API server's compatibility extension starts. To turn a seconds-since-1970 number into a date:
+   ```bash
+   date -d @1765929600
+   ```
 
 6. **Opt out where a pod never calls the API.** Write `no-token.yaml`: a Deployment in `ops` that sets `automountServiceAccountToken: false` in the pod spec (reference below), apply it, and check:
    ```bash
@@ -612,7 +637,11 @@ Work in `~/k8s-lab/phase-03-cluster-admin/week-11`.
    kubectl -n ops get pods -l app=typo
    kubectl -n ops describe rs -l app=typo | sed -n '/Events/,$p'
    ```
-   You should see the Deployment created with `READY 0/1`, **no pods at all**, and on the ReplicaSet an event like `FailedCreate ... error looking up service account ops/reportr: serviceaccount "reportr" not found`. What this teaches: when a Deployment has no pods, the reason is on the ReplicaSet, not the pod (there is no pod to describe). Fix the name to `reporter`, apply, and watch the pod appear. Then `kubectl -n ops delete deploy typo` and remove `typo.yaml`.
+   You should see the Deployment created with `READY 0/1`, **no pods at all**, and on the ReplicaSet an event like `FailedCreate ... error looking up service account ops/reportr: serviceaccount "reportr" not found`. What this teaches: when a Deployment has no pods, the reason is on the ReplicaSet, not the pod (there is no pod to describe). Fix the name to `reporter`, apply, and watch the pod appear. Then clean up:
+   ```bash
+   kubectl -n ops delete deploy typo
+   rm typo.yaml
+   ```
 
 8. **Commit.**
    ```bash
@@ -779,7 +808,10 @@ Work in `~/k8s-lab/phase-03-cluster-admin/week-11`.
    kubectl -n cert-manager get pods
    kubectl get crd | grep cert-manager.io
    ```
-   `crds.enabled` tells the chart to install cert-manager's CRDs as well. You should see three pods become `Running` within a minute or so (`cert-manager`, `cert-manager-cainjector` and `cert-manager-webhook`), and six CRDs such as `certificates.cert-manager.io`, `issuers.cert-manager.io` and `clusterissuers.cert-manager.io`. If pods stay `ContainerCreating`, `kubectl -n cert-manager describe pod` shows the image pull progress.
+   `crds.enabled` tells the chart to install cert-manager's CRDs as well. You should see three pods become `Running` within a minute or so (`cert-manager`, `cert-manager-cainjector` and `cert-manager-webhook`), and six CRDs such as `certificates.cert-manager.io`, `issuers.cert-manager.io` and `clusterissuers.cert-manager.io`. If pods stay `ContainerCreating`, describe one to see the image pull progress:
+   ```bash
+   kubectl -n cert-manager describe pod
+   ```
 
 4. **Ask the operator for a certificate** and watch it do the work. Save this as `cert-demo.yaml` and apply it:
    ```yaml cert-demo.yaml
@@ -824,7 +856,7 @@ Work in `~/k8s-lab/phase-03-cluster-admin/week-11`.
    ```
    You should see `NotFound` while it's scaled to zero, and the Secret back after you scale it up. What this teaches: the Certificate object is only a wish. Without its controller running, nothing makes the wish come true, which is exactly the "CRD without an operator" situation from step 2.
 
-6. **Commit** the CRD, the Backup, the values file and the cert-manager manifests. Save the Backup from step 2 as `backup-nightly.yaml` first:
+6. **Commit** the CRD, the Backup, the values file and the cert-manager manifests. First save the valid `nightly` Backup YAML from step 2 as `backup-nightly.yaml`, then:
    ```bash
    git add . && git commit -m "feat: custom backup CRD and cert-manager operator"
    ```
@@ -981,7 +1013,10 @@ mountOptions: [nfsvers=4.1]
    ip route | grep -E 'cali|vxlan' | head
    exit
    ```
-   You should see `10-calico.conflist` (and `calico-kubeconfig`) in `net.d`, a list of binaries including `calico`, `bandwidth`, `portmap` and `loopback` in `bin`, then the plug-in types, roughly `"calico"`, `"bandwidth"`, `"portmap"`. The routes show one line per local pod, like `10.244.235.130 dev cali1a2b3c4d5e6 scope link`: each is a virtual cable to one pod. (If `jq` is missing, `sudo dnf install -y jq`.)
+   You should see `10-calico.conflist` (and `calico-kubeconfig`) in `net.d`, a list of binaries including `calico`, `bandwidth`, `portmap` and `loopback` in `bin`, then the plug-in types, roughly `"calico"`, `"bandwidth"`, `"portmap"`. The routes show one line per local pod, like `10.244.235.130 dev cali1a2b3c4d5e6 scope link`: each is a virtual cable to one pod. If `jq` is missing, install it first with:
+   ```bash
+   sudo dnf install -y jq
+   ```
 
 3. **Break it: take the plumbing away.** On `worker2`, move the CNI config out, then create a pod pinned to that node:
    ```bash
@@ -1017,7 +1052,11 @@ mountOptions: [nfsvers=4.1]
    kubectl apply -f ~/k8s-lab/clusters/lab-kubeadm/storageclass-nfs.yaml
    kubectl get csidrivers,csinodes,sc
    ```
-   You should see a `csi-nfs-controller` pod and one `csi-nfs-node` pod per node (the two halves from Learn). If the label selector shows nothing, `kubectl -n kube-system get pods | grep csi-nfs` finds them. Then `nfs.csi.k8s.io` under csidrivers, every node under csinodes, and `nfs-csi (default)` under storageclasses.
+   You should see a `csi-nfs-controller` pod and one `csi-nfs-node` pod per node (the two halves from Learn). If the label selector shows nothing, find them by name:
+   ```bash
+   kubectl -n kube-system get pods | grep csi-nfs
+   ```
+   Then `nfs.csi.k8s.io` under csidrivers, every node under csinodes, and `nfs-csi (default)` under storageclasses.
 
 6. **Test it with a shared volume** used by pods on both workers. Save this as `rwx-test.yaml` (in the week-11 folder):
    ```yaml rwx-test.yaml
@@ -1059,7 +1098,11 @@ mountOptions: [nfsvers=4.1]
    kubectl exec reader -- cat /d/f
    ls /srv/nfs/kubeadm/
    ```
-   You should see the PVC `Bound` with STORAGECLASS `nfs-csi` (you didn't name it: the default applied), then `hello-from-worker1` read on `worker2`, and on the host a folder named like `pvc-1a2b3c...`. If a pod stays `ContainerCreating`, `kubectl describe pod` shows a mount error; the usual causes are the export, the firewalld zone or the SELinux boolean from step 4. Clean up with `kubectl delete -f rwx-test.yaml`, and the `pvc-...` folder disappears (reclaim policy `Delete`).
+   You should see the PVC `Bound` with STORAGECLASS `nfs-csi` (you didn't name it: the default applied), then `hello-from-worker1` read on `worker2`, and on the host a folder named like `pvc-1a2b3c...`. If a pod stays `ContainerCreating`, run `kubectl describe pod writer` (or `reader`) to see a mount error; the usual causes are the export, the firewalld zone or the SELinux boolean from step 4. Clean up:
+   ```bash
+   kubectl delete -f rwx-test.yaml
+   ```
+   The `pvc-...` folder on the host then disappears (reclaim policy `Delete`).
 
 7. **Record and commit.** Add the export line and the firewalld command to `infra/host-nfs.md`, then:
    ```bash
@@ -1073,7 +1116,14 @@ kubectl get pvc shared-test                           # Bound, class nfs-csi (th
 kubectl describe pvc shared-test | sed -n '/Events/,$p'   # ProvisioningSucceeded from nfs.csi.k8s.io
 kubectl exec reader -- cat /d/f                       # hello-from-worker1
 ```
-If the PVC stays `Pending`, the StorageClass or the controller pod is the problem: `kubectl -n kube-system logs deploy/csi-nfs-controller -c nfs` shows provisioning errors (the container name may differ in your chart version; `kubectl -n kube-system get pod -l app=csi-nfs-controller -o jsonpath='{.items[0].spec.containers[*].name}'` lists them).
+If the PVC stays `Pending`, the StorageClass or the controller pod is the problem. This shows provisioning errors:
+```bash
+kubectl -n kube-system logs deploy/csi-nfs-controller -c nfs
+```
+The container name may differ in your chart version; this lists them:
+```bash
+kubectl -n kube-system get pod -l app=csi-nfs-controller -o jsonpath='{.items[0].spec.containers[*].name}'
+```
 :::
 
 ### Check yourself
@@ -1115,19 +1165,31 @@ Goal: Do RBAC, ServiceAccount and CRD tasks against the clock, then merge the we
 
 #### Generator cheat sheet
 
-| You need | Command shape |
-|---|---|
-| Role | `kubectl -n NS create role NAME --verb=get,list --resource=pods,deployments.apps` |
-| ClusterRole | `kubectl create clusterrole NAME --verb=get,list --resource=nodes` |
-| Bind to a user / group / SA | `kubectl -n NS create rolebinding NAME --role=R --user=U` (or `--group=G`, `--serviceaccount=NS:SA`, or `--clusterrole=CR`) |
-| Cluster-wide binding | `kubectl create clusterrolebinding NAME --clusterrole=CR --user=U` |
-| Test | `kubectl auth can-i VERB RESOURCE -n NS --as=U` (`--as-group=G`, `--as=system:serviceaccount:NS:SA`) |
+```bash Generator cheat sheet (replace the capitals)
+# Role
+kubectl -n NS create role NAME --verb=get,list --resource=pods,deployments.apps
+# ClusterRole
+kubectl create clusterrole NAME --verb=get,list --resource=nodes
+# Bind to a user (or use --group=G, --serviceaccount=NS:SA, or --clusterrole=CR instead of --role)
+kubectl -n NS create rolebinding NAME --role=R --user=U
+# Cluster-wide binding
+kubectl create clusterrolebinding NAME --clusterrole=CR --user=U
+# Test (add --as-group=G, or use --as=system:serviceaccount:NS:SA)
+kubectl auth can-i VERB RESOURCE -n NS --as=U
+```
 
 Resources in a named API group are written `resource.group` in `--resource`, for example `deployments.apps`, so the generator puts the right group in the rule.
 
 ### Do
 
-1. **Timed tasks.** For each: start a timer, do it, prove it, stop the timer, then open the worked answer and compare. Use a fresh namespace `ci` (create it with `kubectl create ns ci`; delete it with `kubectl delete ns ci` between attempts if you want a clean slate).
+1. **Timed tasks.** For each: start a timer, do it, prove it, stop the timer, then open the worked answer and compare. Use a fresh namespace `ci`. Create it with:
+   ```bash
+   kubectl create ns ci
+   ```
+   To get a clean slate between attempts, delete and re-create it:
+   ```bash
+   kubectl delete ns ci
+   ```
 
    - **Task 1 (4 min):** Create ServiceAccount `deployer` in `ci`. It may create, update and delete Deployments in `ci` only. Prove it can create one and can't delete pods.
    - **Task 2 (4 min):** Group `auditors` must be able to read (get, list, watch) every Secret in the cluster. Prove it with `--as-group`.
@@ -1245,7 +1307,10 @@ With `kubectl auth can-i` showing one `yes` and one `no` for the subject (`--as`
 :::
 
 :::details What would you check first if a user's kubeconfig gets "Unauthorized" rather than "Forbidden"?
-Authentication, not RBAC: is the certificate expired (`openssl x509 -noout -enddate`), signed by this cluster's CA, and paired with the right key? Does the kubeconfig point at this cluster with this cluster's CA (a rebuilt cluster has a new CA)?
+Authentication, not RBAC: is the certificate expired (check with the command below), signed by this cluster's CA, and paired with the right key? Does the kubeconfig point at this cluster with this cluster's CA (a rebuilt cluster has a new CA)?
+```bash
+openssl x509 -in jane.crt -noout -enddate
+```
 :::
 
 Docs: rbac csr sa crd

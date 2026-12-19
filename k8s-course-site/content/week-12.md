@@ -117,7 +117,11 @@ On a kubeadm node, the kubelet isn't a pod. It's a normal Linux service, so the 
    ```bash
    ssh lab@worker1 'systemctl status kubelet --no-pager | head -5'
    ```
-   You should see `Active: inactive (dead)`. Fix: `ssh lab@worker1 'sudo systemctl enable --now kubelet'`, and within half a minute the node is `Ready`.
+   You should see `Active: inactive (dead)`. The fix is:
+   ```bash
+   ssh lab@worker1 'sudo systemctl enable --now kubelet'
+   ```
+   Within half a minute the node is `Ready`.
 
 3. **Scenario: a stopped container runtime.** Stop `containerd` on `worker2` and compare with step 2:
    ```bash
@@ -126,7 +130,11 @@ On a kubeadm node, the kubelet isn't a pod. It's a normal Linux service, so the 
    kubectl describe node worker2 | sed -n '/Conditions/,/Addresses/p'
    ssh lab@worker2 'sudo journalctl -u kubelet --since "2 min ago" --no-pager | tail -15'
    ```
-   You should see `worker2` `NotReady`, but this time `Ready` is **`False`** (not `Unknown`) with a message along the lines of `container runtime is down` or `PLEG is not healthy`, because the kubelet is alive and reporting the problem. The kubelet log is full of errors about connecting to `/run/containerd/containerd.sock` (`connection refused` or `no such file`). The running pods probably keep serving: stopping the containerd service leaves its per-container helper processes running. Fix: `ssh lab@worker2 'sudo systemctl start containerd'`; the kubelet recovers by itself within a minute (restart it if not).
+   You should see `worker2` `NotReady`, but this time `Ready` is **`False`** (not `Unknown`) with a message along the lines of `container runtime is down` or `PLEG is not healthy`, because the kubelet is alive and reporting the problem. The kubelet log is full of errors about connecting to `/run/containerd/containerd.sock` (`connection refused` or `no such file`). The running pods probably keep serving: stopping the containerd service leaves its per-container helper processes running. The fix is:
+   ```bash
+   ssh lab@worker2 'sudo systemctl start containerd'
+   ```
+   The kubelet recovers by itself within a minute (if not, restart it with `sudo systemctl restart kubelet` on that node).
 
 4. **Scenario: a kubelet that won't start.** On `worker1`, point `clientCAFile` at a file that doesn't exist:
    ```bash
@@ -137,7 +145,14 @@ On a kubeadm node, the kubelet isn't a pod. It's a normal Linux service, so the 
    sleep 15; systemctl status kubelet --no-pager | head -5
    sudo journalctl -u kubelet -n 20 --no-pager | grep -i -E 'error|fail' | tail -3
    ```
-   You should see `Active: activating (auto-restart)` (systemd restarting it every few seconds) and a log line naming the file, something like `unable to load client CA file /etc/kubernetes/pki/nope.crt: open /etc/kubernetes/pki/nope.crt: no such file or directory`. What this teaches: a crash-looping kubelet always says why in `journalctl`, usually in the last error before it exits. Fix it by editing the file back to `clientCAFile: /etc/kubernetes/pki/ca.crt` (use the backup only to compare), `sudo systemctl restart kubelet`, check `systemctl status kubelet` says `active (running)`, then `exit`.
+   (You are now in a shell on `worker1`; the next block continues there.) You should see `Active: activating (auto-restart)` (systemd restarting it every few seconds) and a log line naming the file, something like `unable to load client CA file /etc/kubernetes/pki/nope.crt: open /etc/kubernetes/pki/nope.crt: no such file or directory`. What this teaches: a crash-looping kubelet always says why in `journalctl`, usually in the last error before it exits. Fix it by editing the file back to `clientCAFile: /etc/kubernetes/pki/ca.crt` (use the backup only to compare), then restart, check, and leave the node:
+   ```bash
+   sudo sed -i 's#clientCAFile: .*#clientCAFile: /etc/kubernetes/pki/ca.crt#' /var/lib/kubelet/config.yaml
+   sudo systemctl restart kubelet
+   systemctl status kubelet --no-pager | head -5
+   exit
+   ```
+   The status line should say `active (running)`.
 
 5. **Read a node's files without SSH.**
    ```bash
@@ -243,21 +258,31 @@ Before each scenario, make a backup so you can compare (not to restore: fix by e
    sudo cp /etc/kubernetes/manifests/kube-apiserver.yaml /root/apiserver.bak
    sudo sed -i 's/--secure-port=6443/--secure-prot=6443/' /etc/kubernetes/manifests/kube-apiserver.yaml
    sleep 30
-   kubectl --server=https://cp1:6443 get nodes
    ```
-   You should see `The connection to the server cp1:6443 was refused - did you specify the right host or port?` (Plain `kubectl get nodes` would still work through HAProxy; that's the HA hiding from Learn.) Now the node-level tools:
+   From the host (a second terminal, or after `exit`), the test is `kubectl --server=https://cp1:6443 get nodes`. You should see `The connection to the server cp1:6443 was refused - did you specify the right host or port?` (Plain `kubectl get nodes` would still work through HAProxy; that's the HA hiding from Learn.) Now the node-level tools:
    ```bash
    sudo crictl ps -a --name kube-apiserver
    sudo crictl logs $(sudo crictl ps -a --name kube-apiserver -q | head -1) 2>&1 | tail -5
    ```
-   You should see the container `Exited` with an ATTEMPT count that rises each time you look, and in its log something like `Error: unknown flag: --secure-prot`. Valid YAML, bad content: the container's log has it. Fix it by editing the manifest (`sudo vi /etc/kubernetes/manifests/kube-apiserver.yaml`, correct the flag, save). Within a minute `sudo crictl ps --name kube-apiserver` shows it `Running` and the `--server=https://cp1:6443` command works again. You never restart anything: saving the file is enough.
+   You should see the container `Exited` with an ATTEMPT count that rises each time you look, and in its log something like `Error: unknown flag: --secure-prot`. Valid YAML, bad content: the container's log has it. Fix it by editing the manifest, correcting the flag back to `--secure-port=6443`, and saving:
+   ```bash
+   sudo vi /etc/kubernetes/manifests/kube-apiserver.yaml
+   ```
+   Within a minute this should show the container `Running`:
+   ```bash
+   sudo crictl ps --name kube-apiserver
+   ```
+   and the host's `kubectl --server=https://cp1:6443 get nodes` works again. You never restart anything: saving the file is enough.
 
 2. **Scenario: a YAML error in the same file.** Break the indentation of one line, for example by removing the leading spaces of the `- --secure-port=6443` line in `vi`. Save, wait 30 seconds, then:
    ```bash
    sudo crictl ps -a --name kube-apiserver
    sudo journalctl -u kubelet --since "2 min ago" --no-pager | grep -i -E 'apiserver|manifest' | tail -5
    ```
-   You should see no new API server container being created (the old one is stopped), and in the kubelet log a line roughly like `Could not process manifest file ... path="/etc/kubernetes/manifests/kube-apiserver.yaml" err="...error converting YAML to JSON: yaml: line 18: ..."`. The kubelet couldn't read the recipe, so there's no container to ask; its own log is the only witness. Fix the indentation (compare with `/root/apiserver.bak` using `sudo diff`) and watch the container return.
+   You should see no new API server container being created (the old one is stopped), and in the kubelet log a line roughly like `Could not process manifest file ... path="/etc/kubernetes/manifests/kube-apiserver.yaml" err="...error converting YAML to JSON: yaml: line 18: ..."`. The kubelet couldn't read the recipe, so there's no container to ask; its own log is the only witness. Fix the indentation and watch the container return. To see what differs from your backup:
+   ```bash
+   sudo diff /root/apiserver.bak /etc/kubernetes/manifests/kube-apiserver.yaml
+   ```
 
 3. **Scenario: the wrong etcd address.** Change `--etcd-servers=https://127.0.0.1:2379` to port `2380` (etcd's *peer* port, used between etcd members, not by clients):
    ```bash
@@ -280,7 +305,7 @@ Before each scenario, make a backup so you can compare (not to restore: fix by e
    kubectl -n kube-system get pods -l component=kube-scheduler
    kubectl -n kube-system logs kube-scheduler-cp1 | tail -3
    ```
-   You should see all three in `CrashLoopBackOff` (or `Error`), and a log line saying `/etc/kubernetes/nope.conf` doesn't exist (`no such file or directory`). Only the `--kubeconfig` flag changed; the file that's actually mounted into the container is still `scheduler.conf`. Note that `kubectl logs` works here, because the API server is fine. Fix it on all three (the same `sed` with the two paths swapped), and the Pending pod is scheduled within seconds.
+   You should see all three in `CrashLoopBackOff` (or `Error`), and a log line saying `/etc/kubernetes/nope.conf` doesn't exist (`no such file or directory`). Only the `--kubeconfig` flag changed; the file that's actually mounted into the container is still `scheduler.conf`. Note that `kubectl logs` works here, because the API server is fine. Fix it on all three (the same `sed` with the two paths swapped, shown in the reference box below), and the Pending pod is scheduled within seconds.
 
 5. **Scenario: a broken controller manager, on all three.** Same idea:
    ```bash
@@ -289,7 +314,14 @@ Before each scenario, make a backup so you can compare (not to restore: fix by e
    kubectl create deploy cm-test --image=nginx:stable
    kubectl get deploy cm-test; kubectl get rs -l app=cm-test; kubectl get pods -l app=cm-test
    ```
-   You should see the Deployment with `READY 0/1`, and `No resources found` for both ReplicaSets and pods. The Deployment was stored, but the controller that turns Deployments into ReplicaSets isn't running. Find it with `kubectl -n kube-system get pods -l component=kube-controller-manager`, fix all three, and watch the ReplicaSet and pod appear. Clean up: `kubectl delete deploy sched-test cm-test`, and `exit` from any node shell.
+   You should see the Deployment with `READY 0/1`, and `No resources found` for both ReplicaSets and pods. The Deployment was stored, but the controller that turns Deployments into ReplicaSets isn't running. Find the failing pods with:
+   ```bash
+   kubectl -n kube-system get pods -l component=kube-controller-manager
+   ```
+   Fix all three (reference box below), and watch the ReplicaSet and pod appear. Clean up, and `exit` from any node shell you still have open:
+   ```bash
+   kubectl delete deploy sched-test cm-test
+   ```
 
 6. **Write the five drills and commit.**
    ```bash
@@ -300,7 +332,8 @@ Before each scenario, make a backup so you can compare (not to restore: fix by e
 ```bash
 # flag typo
 sudo vi /etc/kubernetes/manifests/kube-apiserver.yaml           # --secure-port=6443
-# YAML error: journalctl -u kubelet shows the parse error; fix the indent, the kubelet retries by itself
+# YAML error: the parse error is in the kubelet log; fix the indent, the kubelet retries by itself
+sudo journalctl -u kubelet --since "5 min ago" --no-pager | tail -5
 # wrong etcd address
 sudo grep etcd-servers /etc/kubernetes/manifests/kube-apiserver.yaml     # https://127.0.0.1:2379
 # scheduler or controller manager (do all three nodes)
@@ -406,7 +439,16 @@ Leave a terminal ready to run the test pod; you'll use it after every break.
    kubectl -n kube-system scale deploy coredns --replicas=0
    kubectl run t --rm -it --image=busybox:stable --restart=Never -- nslookup kubernetes.default
    ```
-   You should see, after a pause, `;; connection timed out; no servers could be reached`. Now follow the chain: `kubectl -n kube-system get pods -l k8s-app=kube-dns` shows none, and `kubectl -n kube-system get deploy coredns` shows `0/0`. Fix: `kubectl -n kube-system scale deploy coredns --replicas=2`, then repeat the test; you should see `Name: kubernetes.default.svc.cluster.local` and `Address: 10.96.0.1`.
+   You should see, after a pause, `;; connection timed out; no servers could be reached`. Now follow the chain:
+   ```bash
+   kubectl -n kube-system get pods -l k8s-app=kube-dns
+   kubectl -n kube-system get deploy coredns
+   ```
+   You should see no pods, and `0/0` for the Deployment. The fix is:
+   ```bash
+   kubectl -n kube-system scale deploy coredns --replicas=2
+   ```
+   Then repeat the test; you should see `Name: kubernetes.default.svc.cluster.local` and `Address: 10.96.0.1`.
 
 2. **Scenario: a broken Corefile.**
    ```bash
@@ -418,7 +460,10 @@ Leave a terminal ready to run the test pod; you'll use it after every break.
    sleep 30; kubectl -n kube-system get pods -l k8s-app=kube-dns
    kubectl -n kube-system logs -l k8s-app=kube-dns --tail=5
    ```
-   You should see new pods in `CrashLoopBackOff` (one old pod may still be `Running`, because the rollout won't remove more until new ones are Ready), and a log line like `/etc/coredns/Corefile:N - Error during parsing: Unknown directive 'forwrd'`. If `logs` shows nothing useful because a pod just restarted, add `--previous` to read the last crashed attempt. Fix the word with `edit` again; the crashing pods pick up the fixed file on their next restart (or run `rollout restart` again).
+   You should see new pods in `CrashLoopBackOff` (one old pod may still be `Running`, because the rollout won't remove more until new ones are Ready), and a log line like `/etc/coredns/Corefile:N - Error during parsing: Unknown directive 'forwrd'`. If `logs` shows nothing useful because a pod just restarted, add `--previous` to read the last crashed attempt. Fix the word with `kubectl -n kube-system edit cm coredns` again; the crashing pods pick up the fixed file on their next restart, or you can force it:
+   ```bash
+   kubectl -n kube-system rollout restart deploy coredns
+   ```
 
 3. **Scenario: the `kube-dns` Service selects nothing.**
    ```bash
@@ -427,7 +472,14 @@ Leave a terminal ready to run the test pod; you'll use it after every break.
    kubectl -n kube-system get pods -l k8s-app=kube-dns
    kubectl -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns
    ```
-   You should see the lookup fail, yet CoreDNS pods `Running` and healthy. The EndpointSlice is the clue: no addresses (the ENDPOINTS column shows `<unset>` or nothing). Empty endpoints means a selector problem: `kubectl -n kube-system get svc kube-dns -o yaml | grep -A2 selector` shows the typo. Fix: patch it back to `kube-dns`.
+   You should see the lookup fail, yet CoreDNS pods `Running` and healthy. The EndpointSlice is the clue: no addresses (the ENDPOINTS column shows `<unset>` or nothing). Empty endpoints means a selector problem. This shows the typo:
+   ```bash
+   kubectl -n kube-system get svc kube-dns -o yaml | grep -A2 selector
+   ```
+   The fix is to patch it back:
+   ```bash
+   kubectl -n kube-system patch svc kube-dns -p '{"spec":{"selector":{"k8s-app":"kube-dns"}}}'
+   ```
 
 4. **Scenario: an app Service with the wrong selector.** Build a small app, then break it:
    ```bash
@@ -436,7 +488,15 @@ Leave a terminal ready to run the test pod; you'll use it after every break.
    kubectl patch svc shop -p '{"spec":{"selector":{"app":"shopp"}}}'
    kubectl run t --rm -it --image=busybox:stable --restart=Never -- wget -qO- -T 3 http://shop
    ```
-   You should see `wget: can't connect to remote host (10.x.y.z): Connection refused` (or a timeout). The name resolved (an IP appears in the error), so DNS is fine: move along the chain. `kubectl get endpointslices -l kubernetes.io/service-name=shop` is empty, and `kubectl get pods --show-labels` shows the pods are `app=shop`. Fix with `kubectl patch svc shop -p '{"spec":{"selector":{"app":"shop"}}}'` and re-test: you should see the nginx welcome page HTML.
+   You should see `wget: can't connect to remote host (10.x.y.z): Connection refused` (or a timeout). The name resolved (an IP appears in the error), so DNS is fine: move along the chain. Follow the chain:
+   ```bash
+   kubectl get endpointslices -l kubernetes.io/service-name=shop
+   kubectl get pods --show-labels
+   ```
+   The EndpointSlice has no addresses, and the pods are labelled `app=shop`. Fix the selector, then re-run the `wget` test; you should see the nginx welcome page HTML:
+   ```bash
+   kubectl patch svc shop -p '{"spec":{"selector":{"app":"shop"}}}'
+   ```
 
 5. **Scenario: the wrong `targetPort`.**
    ```bash
@@ -444,11 +504,14 @@ Leave a terminal ready to run the test pod; you'll use it after every break.
    kubectl get endpointslices -l kubernetes.io/service-name=shop
    kubectl run t --rm -it --image=busybox:stable --restart=Never -- wget -qO- -T 3 http://shop
    ```
-   You should see endpoints present, but with port `8080`, and the request `Connection refused`. Prove where the problem is by calling one pod directly on both ports (take a pod IP from `kubectl get pods -l app=shop -o wide`):
+   You should see endpoints present, but with port `8080`, and the request `Connection refused`. Prove where the problem is by calling one pod directly on both ports (get a pod IP first with `kubectl get pods -l app=shop -o wide`, then put it in place of `POD_IP`):
    ```bash
    kubectl run t --rm -it --image=busybox:stable --restart=Never -- sh -c 'wget -qO- -T 3 http://POD_IP:80 | head -3; wget -qO- -T 3 http://POD_IP:8080'
    ```
-   Port 80 answers with HTML; 8080 is refused. Fix: patch `targetPort` back to `80`.
+   Port 80 answers with HTML; 8080 is refused. Fix it by patching `targetPort` back to `80`:
+   ```bash
+   kubectl patch svc shop -p '{"spec":{"ports":[{"port":80,"targetPort":80}]}}'
+   ```
 
 6. **Scenario: one node hands out the wrong DNS server.**
    ```bash
@@ -458,7 +521,11 @@ Leave a terminal ready to run the test pod; you'll use it after every break.
    sleep 10
    for n in worker1 worker2; do echo "== $n"; kubectl exec dns-$n -- cat /etc/resolv.conf; kubectl exec dns-$n -- nslookup kubernetes.default 2>&1 | tail -2; done
    ```
-   The first command shows the real value (`- 10.96.0.10`). After the break you should see `nameserver 10.96.0.10` and a good lookup on `worker1`, but `nameserver 10.96.0.99` and a timeout on `worker2`. Only *new* pods on that one node break, which makes this fault feel random until you compare `resolv.conf`. Fix: the same `sed` reversed, restart the kubelet, and delete the two test pods (`kubectl delete pod dns-worker1 dns-worker2`). Pods created on `worker2` during the break keep the bad setting until they're recreated.
+   The first command shows the real value (`- 10.96.0.10`). After the break you should see `nameserver 10.96.0.10` and a good lookup on `worker1`, but `nameserver 10.96.0.99` and a timeout on `worker2`. Only *new* pods on that one node break, which makes this fault feel random until you compare `resolv.conf`. Fix: run the same `sed` reversed and restart the kubelet (the second line of the reference box below), then delete the two test pods:
+   ```bash
+   kubectl delete pod dns-worker1 dns-worker2
+   ```
+   Pods created on `worker2` during the break keep the bad setting until they're recreated.
 
 7. **Write the drills and commit.** Keep the `shop` Deployment and Service: Days 4 and 5 use them.
    ```bash
@@ -588,7 +655,10 @@ You can't edit a Pending pod's `nodeSelector` or resource requests; most of a po
    kubectl -n shop run frontend --image=busybox:stable -l app=frontend -- sh -c 'while true; do wget -qO- -T 2 http://backend >/dev/null && echo OK || echo FAIL; sleep 3; done'
    sleep 15; kubectl -n shop logs frontend --tail=3
    ```
-   You should see `OK` lines: the frontend reaches the backend every three seconds. Keep `kubectl -n shop logs -f frontend` running in a second terminal (stop it with `Ctrl+C` at the end).
+   You should see `OK` lines: the frontend reaches the backend every three seconds. Keep this running in a second terminal so you can watch the effect of every change (stop it with `Ctrl+C` at the end):
+   ```bash
+   kubectl -n shop logs -f frontend
+   ```
 
 2. **Scenario: a policy that blocks too much.** Type and apply `default-deny.yaml` from Learn (in `drills/breakfix/shop/`). The log turns to `FAIL`. Diagnose as if you hadn't done it:
    ```bash
@@ -605,12 +675,20 @@ You can't edit a Pending pod's `nodeSelector` or resource requests; most of a po
    kubectl create ns clients
    kubectl -n clients run c --image=busybox:stable -- sleep 3600
    ```
-   Write and apply a policy in `shop` that allows ingress to `app=backend` on port 80 from namespaces labelled `team=web` (reference below). Test: `kubectl -n clients exec c -- wget -qO- -T 2 http://backend.shop` times out. Compare the two sides:
+   Write and apply a policy in `shop` that allows ingress to `app=backend` on port 80 from namespaces labelled `team=web` (reference below). Test it from the other namespace; it times out:
+   ```bash
+   kubectl -n clients exec c -- wget -qO- -T 2 http://backend.shop
+   ```
+   Compare the two sides:
    ```bash
    kubectl -n shop describe networkpolicy allow-from-web | grep -A3 'Allowing ingress'
    kubectl get ns clients --show-labels
    ```
-   You should see the policy wants `team=web` and the namespace only has `kubernetes.io/metadata.name=clients`. Fix: `kubectl label ns clients team=web`, and the request returns the nginx page. Lesson: a policy is only as good as the labels it points at.
+   You should see the policy wants `team=web` and the namespace only has `kubernetes.io/metadata.name=clients`. Fix it by adding the label, then repeat the `wget` test; it now returns the nginx page:
+   ```bash
+   kubectl label ns clients team=web
+   ```
+   Lesson: a policy is only as good as the labels it points at.
 
 4. **Scenario: unschedulable for three reasons at once.** Save as `drills/breakfix/greedy.yaml` and apply:
    ```yaml greedy.yaml
@@ -638,7 +716,25 @@ You can't edit a Pending pod's `nodeSelector` or resource requests; most of a po
    kubectl apply -f drills/breakfix/greedy.yaml
    kubectl describe pod greedy | sed -n '/Events/,$p'
    ```
-   You should see only the volume reason, something like `0/5 nodes are available: pod has unbound immediate PersistentVolumeClaims` (or a message naming the missing StorageClass `nope`). `kubectl get pvc greedy-data` shows it `Pending`, and its events say the class doesn't exist. Fix it: the PVC's class can't be changed, so `kubectl delete -f drills/breakfix/greedy.yaml`, delete the `storageClassName: nope` line (the default `nfs-csi` applies), and apply again. Re-read the event: now `2 node(s) didn't match Pod's node affinity/selector, 3 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }`. Fix the *cluster* this time: `kubectl label node worker1 disktype=ssd`. The scheduler retries by itself; re-read the event: now `1 Insufficient cpu` appears for `worker1`. Fix: change `"64"` to `"100m"`, delete and re-apply. The pod runs on `worker1`. Clean up the pod, PVC and label (`kubectl label node worker1 disktype-`).
+   You should see only the volume reason, something like `0/5 nodes are available: pod has unbound immediate PersistentVolumeClaims` (or a message naming the missing StorageClass `nope`). `kubectl get pvc greedy-data` shows it `Pending`, and its events say the class doesn't exist. Work through the reasons one at a time:
+   - **Problem 1, the PVC.** Its class can't be changed, so delete both objects, remove the `storageClassName: nope` line from the file (the default `nfs-csi` applies), and apply again:
+     ```bash
+     kubectl delete -f drills/breakfix/greedy.yaml
+     kubectl apply -f drills/breakfix/greedy.yaml
+     ```
+     Re-read the event: now `2 node(s) didn't match Pod's node affinity/selector, 3 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }`.
+   - **Problem 2, the label.** Fix the *cluster* this time, by labelling a node:
+     ```bash
+     kubectl label node worker1 disktype=ssd
+     ```
+     The scheduler retries by itself. Re-read the event: now `1 Insufficient cpu` appears for `worker1`.
+   - **Problem 3, the CPU request.** Change `"64"` to `"100m"` in the file, then delete and re-apply as above. The pod runs on `worker1`.
+
+   Clean up the pod, PVC and label:
+   ```bash
+   kubectl delete -f drills/breakfix/greedy.yaml
+   kubectl label node worker1 disktype-
+   ```
 
 5. **Scenario: cordoned nodes.**
    ```bash
@@ -647,7 +743,11 @@ You can't edit a Pending pod's `nodeSelector` or resource requests; most of a po
    kubectl get pods -l app=shop
    kubectl describe pod $(kubectl get pods -l app=shop --field-selector=status.phase=Pending -o name | head -1) | sed -n '/Events/,$p'
    ```
-   You should see two new pods `Pending` with `2 node(s) were unschedulable, 3 node(s) had untolerated taint ...`. "Unschedulable" means cordoned; `kubectl get nodes` shows `SchedulingDisabled`. Fix: `kubectl uncordon worker1 worker2`, then scale back to 2.
+   You should see two new pods `Pending` with `2 node(s) were unschedulable, 3 node(s) had untolerated taint ...`. "Unschedulable" means cordoned; `kubectl get nodes` shows `SchedulingDisabled`. Fix it, then scale back to 2:
+   ```bash
+   kubectl uncordon worker1 worker2
+   kubectl scale deploy shop --replicas=2
+   ```
 
 6. **Scenario: three ways an app fails.**
    ```bash
@@ -657,10 +757,19 @@ You can't edit a Pending pod's `nodeSelector` or resource requests; most of a po
    sleep 60; kubectl get pods badimage crasher badprobe
    ```
    You should see roughly `ImagePullBackOff`, `CrashLoopBackOff` and `Running` with a growing RESTARTS count (it may flash `CrashLoopBackOff` between restarts). One command explains each:
-   - `kubectl describe pod badimage`: the Events say the image tag wasn't found.
-   - `kubectl logs crasher --previous`: `starting`, the last words of the crashed container. `describe` shows `Exit Code: 1`.
-   - `kubectl describe pod badprobe`: `Liveness probe failed: ... connect: connection refused` and `Container badprobe failed liveness probe, will be restarted`.
-   Clean up: `kubectl delete pod badimage crasher badprobe`, `kubectl delete ns clients`, and remove the policies from `shop` (`kubectl -n shop delete networkpolicy --all`).
+   ```bash
+   kubectl describe pod badimage
+   kubectl logs crasher --previous
+   kubectl describe pod badprobe
+   ```
+   The first shows Events saying the image tag wasn't found. The second prints `starting`, the last words of the crashed container (`describe pod crasher` shows `Exit Code: 1`). The third shows `Liveness probe failed: ... connect: connection refused` and `Container badprobe failed liveness probe, will be restarted`.
+
+   Clean up the pods, the `clients` namespace and the policies in `shop`:
+   ```bash
+   kubectl delete pod badimage crasher badprobe
+   kubectl delete ns clients
+   kubectl -n shop delete networkpolicy --all
+   ```
 
 7. **Write the drills and commit.**
    ```bash
@@ -701,9 +810,9 @@ spec:
 ```
 ```bash
 kubectl label ns clients team=web                   # when the policy allows namespaces labelled team=web
-kubectl describe pod <p> | sed -n '/Events/,$p'     # read every reason in "0/N nodes are available"
+kubectl describe pod POD | sed -n '/Events/,$p'     # read every reason in "0/N nodes are available"
 kubectl uncordon worker1 worker2
-kubectl logs <pod> --previous                       # a crashed container's last output
+kubectl logs POD --previous                         # a crashed container's last output
 ```
 :::
 
@@ -765,7 +874,12 @@ echo "Something is broken. Start the clock."
 Each break needs a matching **restore note**, kept in a separate file (`drills/solutions/breakfix/restore.md`) that you open only after you've fixed it, or if you're truly stuck. If you open it early, log that honestly in `notes/mistakes.md`: it tells you which layer to practise.
 
 #### A baseline that shows you something broke
-A break you can't see is no use. So you'll run a small "watcher" pod that calls the `shop` Service every five seconds and prints `OK` or `FAIL` with the time. Not every break makes it fail (a stopped kubelet on one worker doesn't stop the app), which is realistic: sometimes the first symptom is a `NotReady` node or a Pending pod, not a broken app. So your first move after every break is the same broad look: `kubectl get nodes`, `kubectl get pods -A | grep -v Running`, and the watcher's log.
+A break you can't see is no use. So you'll run a small "watcher" pod that calls the `shop` Service every five seconds and prints `OK` or `FAIL` with the time. Not every break makes it fail (a stopped kubelet on one worker doesn't stop the app), which is realistic: sometimes the first symptom is a `NotReady` node or a Pending pod, not a broken app. So your first move after every break is the same broad look, plus the watcher's log:
+
+```bash
+kubectl get nodes
+kubectl get pods -A | grep -v Running
+```
 
 #### Words you just met
 
@@ -784,7 +898,10 @@ A break you can't see is no use. So you'll run a small "watcher" pod that calls 
    kubectl run watcher --image=busybox:stable -- sh -c 'while true; do wget -qO- -T 2 http://shop >/dev/null && echo "$(date +%T) OK" || echo "$(date +%T) FAIL"; sleep 5; done'
    sleep 15; kubectl logs watcher --tail=3
    ```
-   You should see three `OK` lines with times. During drills, keep `kubectl logs -f watcher` running in a second terminal.
+   You should see three `OK` lines with times. During drills, keep this running in a second terminal:
+   ```bash
+   kubectl logs -f watcher
+   ```
 
 2. **Write the script with at least 12 breaks.** Start from the annotated skeleton and add one function per scenario type from this week: the three node faults (Day 1), a static pod fault on all control planes (Day 2), the DNS and Service faults (Day 3), and the policy and scheduling faults (Day 4). Write each function's restore line into `drills/solutions/breakfix/restore.md` *at the same time*; that's when you know the fix. Then:
    ```bash
@@ -793,7 +910,20 @@ A break you can't see is no use. So you'll run a small "watcher" pod that calls 
    ```
    `bash -n` checks the script's syntax without running anything. You should see `syntax OK`. If you get stuck writing the list, the reference below has twelve.
 
-3. **Run it three times.** For each round: run `drills/breakfix/break.sh`, start a timer, find and fix the fault using the Day 1 funnel, stop the timer, and only then check `tail -1 ~/.lastbreak` to see if you were right. Before the next round, confirm the cluster is fully healthy (`kubectl get nodes`, `kubectl get pods -A | grep -v -E 'Running|Completed'`, watcher `OK`); a leftover fault makes the next round confusing. Write each time, the break, and the first command that pointed at it in `notes/week-12.md`. If you had no idea where to start for one, write that down too: it's the most useful line of the day.
+3. **Run it three times.** For each round: run the script, start a timer, find and fix the fault using the Day 1 funnel, stop the timer, and only then read the answer:
+   ```bash
+   drills/breakfix/break.sh
+   ```
+   After you have fixed it, check whether you were right:
+   ```bash
+   tail -1 ~/.lastbreak
+   ```
+   Before the next round, confirm the cluster is fully healthy (all nodes `Ready`, no pods stuck, watcher `OK`); a leftover fault makes the next round confusing:
+   ```bash
+   kubectl get nodes
+   kubectl get pods -A | grep -v -E 'Running|Completed'
+   ```
+   Write each time, the break, and the first command that pointed at it in `notes/week-12.md`. If you had no idea where to start for one, write that down too: it's the most useful line of the day.
 
 4. **Commit.** `~/.lastbreak` is in your home directory, not the repo, so it stays out of git:
    ```bash
@@ -897,9 +1027,13 @@ Set a timer for each part and write the time down. Every time you reach for some
 
 2. **Back up and restore.** Create a marker, take a snapshot (four TLS flags typed out), create a second marker, restore the snapshot on `cp1`, and prove the second marker is gone while the first remains.
 
-3. **Upgrade one minor**, with `keepup` (4 replicas) and its PDB (`minAvailable: 3`) running throughout: `cp1` with `kubeadm upgrade apply`, then each worker with `infra/upgrade/upgrade-node.sh`. Prove it with `kubectl get nodes` (all v1.37) and `kubectl get deploy keepup` (never below 3 available; keep a `watch` running).
+3. **Upgrade one minor**, with `keepup` (4 replicas) and its PDB (`minAvailable: 3`) running throughout: `cp1` with `kubeadm upgrade apply`, then each worker with `infra/upgrade/upgrade-node.sh`. Prove it with these two commands: all nodes should be v1.37, and `keepup` should never go below 3 available (keep a `watch` running on the second one):
+   ```bash
+   kubectl get nodes
+   kubectl get deploy keepup
+   ```
 
-4. **Rebuild the normal cluster**: HA at the new minor, with the `nfs-csi` default StorageClass from week 11 Day 5, ready for Istio in phase 5:
+4. **Rebuild the normal cluster**: HA at the new minor, with the `nfs-csi` default StorageClass from week 11 Day 5, ready for Istio in phase 5. The build command is:
    ```bash
    K8S_MINOR=v1.37 CALICO=<your-calico-version> HA=1 infra/build-lab-kubeadm.sh
    ```
@@ -923,14 +1057,32 @@ Set a timer for each part and write the time down. Every time you reach for some
 - **Backup**: `etcdctl snapshot save` with `--endpoints`, `--cacert`, `--cert` and `--key`; `etcdutl snapshot status -w table` shows a hash and key count; the restore goes to a *new* data directory, the `etcd-data` `hostPath` points at it, the API server is stopped during the swap; the second marker is gone afterwards.
 - **Upgrade**: repo file first, kubeadm, `plan`, `apply` on `cp1` only, `upgrade node` on the workers, drain before each kubelet upgrade and uncordon after; `kubeadm upgrade plan` shows nothing left to do; `keepup` never dropped below 3.
 - **Faults**: each found by going state, events, logs, node, with a recorded time.
-- **Repo**: scripts committed, no kubeconfig or key in git (`git log --stat` doesn't show any), `phase-03-complete` tag pushed.
+- **Repo**: scripts committed, no kubeconfig or key in git (the output of `git log --stat` doesn't show any), `phase-03-complete` tag pushed.
 :::
 
 :::details Worked answer: the funnel, applied to an unknown fault
-1. `kubectl get nodes` and `kubectl get pods -A | grep -v -E 'Running|Completed'`: is a node down, is anything not running? The watcher log: is the app failing?
-2. `kubectl describe` the odd one out (node Conditions, pod Events, ReplicaSet events if a Deployment has no pods), and `kubectl get events -A --sort-by=.lastTimestamp | tail`.
-3. `kubectl logs` (with `--previous` for crashes) of the failing component.
-4. If `kubectl` itself fails, or a node is the suspect: SSH in, `systemctl status kubelet containerd`, `journalctl -u kubelet`, `crictl ps -a`, `crictl logs`.
+- **1, state.** Is a node down, is anything not running? Also read the watcher log: is the app failing?
+   ```bash
+   kubectl get nodes
+   kubectl get pods -A | grep -v -E 'Running|Completed'
+   ```
+- **2, events.** Describe the odd one out (node Conditions, pod Events, ReplicaSet events if a Deployment has no pods), and list recent events:
+   ```bash
+   kubectl describe pod POD
+   kubectl get events -A --sort-by=.lastTimestamp | tail
+   ```
+- **3, logs.** Read the failing component's logs (`--previous` for crashes):
+   ```bash
+   kubectl logs POD --previous
+   ```
+- **4, node.** If `kubectl` itself fails, or a node is the suspect, SSH in:
+   ```bash
+   systemctl status kubelet containerd
+   journalctl -u kubelet --since "5 min ago" --no-pager | tail -20
+   sudo crictl ps -a
+   sudo crictl logs CONTAINER_ID
+   ```
+
 For an app that fails while everything looks Running: follow the Service chain from Day 3 (name, ClusterIP, endpoints, targetPort), then policies (Day 4).
 :::
 
@@ -945,7 +1097,10 @@ Your own answer, from your diagnosis times. Add two new breaks for that layer to
 :::
 
 :::details Is everything you built this phase in `infra/`, with no secrets committed?
-Check with `git ls-files | grep -i -E 'kubeconfig|\.key$|\.conf$'`. Only scripts, manifests and templates should be listed, no credentials.
+Check with the command below. Only scripts, manifests and templates should be listed, no credentials.
+```bash
+git ls-files | grep -i -E 'kubeconfig|\.key$|\.conf$'
+```
 :::
 
 Docs: kinit upg etcd dbgc

@@ -57,7 +57,19 @@ printf 'set expandtab tabstop=2 shiftwidth=2 autoindent number\n' >> ~/.vimrc   
 - The vim line matters more than it looks. YAML forbids tab characters and cares about indentation. `expandtab` turns a Tab press into spaces, `tabstop=2 shiftwidth=2` makes that two spaces, and `autoindent` keeps the indent of the previous line when you press Enter. `number` shows line numbers, so an error message that says "line 14" is easy to find.
 
 #### Contexts: which cluster am I talking to?
-A **context** is a saved choice of "cluster + user + default namespace" in your kubeconfig. The exam uses several clusters, and each task begins with a line like `kubectl config use-context NAME`. Run it **first, every time**. Excellent work on the wrong cluster scores zero. For a task that lives in one namespace you can also run `k config set-context --current --namespace=apps` so you need not type `-n apps` everywhere. The trap: that setting sticks, so the next task starts in the wrong namespace. Either reset it (`--namespace=default`) or just type `-n` and avoid the trap.
+A **context** is a saved choice of "cluster + user + default namespace" in your kubeconfig. The exam uses several clusters, and each task begins with a line like this:
+
+```bash
+kubectl config use-context NAME
+```
+
+Run it **first, every time**. Excellent work on the wrong cluster scores zero. For a task that lives in one namespace you can also set a default namespace, so you need not type `-n apps` everywhere:
+
+```bash
+k config set-context --current --namespace=apps
+```
+
+The trap: that setting sticks, so the next task starts in the wrong namespace. Either reset it with `k config set-context --current --namespace=default` or just type `-n` and avoid the trap.
 
 #### How to read a task
 Before typing, read the whole task once and pull out four things: **context** (which cluster), **namespace** (where), **names** (exact spelling of every object, image and tag) and **the check** (how you will prove it works). Marks come from the final state of the cluster, so a typo in a name is the same as not doing it.
@@ -91,7 +103,7 @@ Before typing, read the whole task once and pull out four things: **context** (w
    ```
    You should see a table with a `*` next to the current context, then `Switched to context "lab-kubeadm".`, `lab-kubeadm` and something like `node/cp1`. Then `lab-k3s` and your host's node name. Do it ten times. The point is that "switch, then confirm" becomes one thought.
 
-3. Task set A, workloads (35 minutes in total; the budget is beside each task). Work with the timer on and do not open the solutions yet. Make the namespaces you need first if they do not exist (`k create ns NAME`).
+3. Task set A, workloads (35 minutes in total; the budget is beside each task). Work with the timer on and do not open the solutions yet. Make the namespaces you need first if they do not exist, with `k create ns NAME`.
    - A1 (4 min) `use-context lab-kubeadm`. In namespace `apps`, create a Deployment `nginx-app` with image `nginx:1.27` and 3 replicas. Scale it to 5 and then update the image to `nginx:1.28`.
    - A2 (5 min) `use-context lab-kubeadm`. Create a pod `multi` in `apps` with two containers: `web` (`nginx:stable`) and `sidecar` (`busybox:stable`, `sleep 3600`), sharing an `emptyDir` mounted at `/shared` in both.
    - A3 (5 min) `use-context lab-k3s`. Create a ConfigMap `settings` in namespace `cfg` from a file `/tmp/app.properties` (create it with two lines), and mount it at `/etc/settings` in a pod `reader` (`busybox:stable`, `sleep 3600`).
@@ -100,7 +112,10 @@ Before typing, read the whole task once and pull out four things: **context** (w
    - A6 (5 min) `use-context lab-kubeadm`. Install the `podinfo` chart as release `web` in namespace `helm-test` with 2 replicas, then upgrade it to 3 replicas and roll back to revision 1.
    - A7 (5 min) `use-context lab-k3s`. A Deployment `api` in `cfg` must read environment variables `DB_USER` and `DB_PASS` from a Secret `db` (create both). Make the pod restart pick up a changed password.
 4. Now open the worked solutions below and compare. Read the "why" notes even for tasks you passed.
-5. Log your times and misses, and save the set to `drills/exam/set-a.md` with solutions in `drills/solutions/exam/set-a.md`. Leave the bare shell with `exit`, then commit: `git add drills notes && git commit -m "drill: exam set A workloads"`.
+5. Log your times and misses, and save the set to `drills/exam/set-a.md` with solutions in `drills/solutions/exam/set-a.md`. Leave the bare shell with `exit`, then commit:
+   ```bash
+   git add drills notes && git commit -m "drill: exam set A workloads"
+   ```
 
 :::details Worked solutions, set A, and why each works
 **A1: Deployment, scale, update.**
@@ -111,7 +126,11 @@ k -n apps scale deploy nginx-app --replicas=5
 k -n apps set image deploy/nginx-app nginx=nginx:1.28
 k -n apps rollout status deploy/nginx-app
 ```
-`k create deploy` is the generator, so no YAML is needed. `set image deploy/NAME CONTAINER=IMAGE` needs the **container's** name, which `create deploy` sets to the same as the image name without the tag, here `nginx`. If you are not sure, `k -n apps get deploy nginx-app -o jsonpath='{.spec.template.spec.containers[*].name}'` tells you. The last line waits for the rollout and prints `successfully rolled out`, which is your proof.
+`k create deploy` is the generator, so no YAML is needed. `set image deploy/NAME CONTAINER=IMAGE` needs the **container's** name, which `create deploy` sets to the same as the image name without the tag, here `nginx`. If you are not sure, this prints the container names:
+```bash
+k -n apps get deploy nginx-app -o jsonpath='{.spec.template.spec.containers[*].name}'
+```
+The last line of the solution above waits for the rollout and prints `successfully rolled out`, which is your proof.
 
 **A2: two containers sharing a folder.** `k run` can only make a one-container pod, so generate it and edit:
 ```bash
@@ -139,7 +158,11 @@ spec:
     - name: shared               # an emptyDir is a scratch folder that lives as long as the pod
       emptyDir: {}
 ```
-The pattern to remember: a **volume** is declared once under the pod's `spec.volumes`, and each container that wants it lists a **volumeMount** with the same `name`. Verify: `k -n apps exec multi -c web -- touch /shared/x` then `k -n apps exec multi -c sidecar -- ls /shared` should print `x`. The `-c` flag picks the container.
+The pattern to remember: a **volume** is declared once under the pod's `spec.volumes`, and each container that wants it lists a **volumeMount** with the same `name`. Verify by writing a file from one container and listing it from the other; the second command should print `x`. The `-c` flag picks the container.
+```bash
+k -n apps exec multi -c web -- touch /shared/x
+k -n apps exec multi -c sidecar -- ls /shared
+```
 
 **A3: ConfigMap from a file, mounted.**
 ```bash
@@ -149,7 +172,10 @@ k create ns cfg
 k -n cfg create cm settings --from-file=/tmp/app.properties
 k -n cfg run reader --image=busybox:stable $do -- sleep 3600 > reader.yaml
 ```
-Edit `reader.yaml` under `spec` to add `volumes: [{name: s, configMap: {name: settings}}]`, and under the container `volumeMounts: [{name: s, mountPath: /etc/settings}]`. Apply, then verify with `k -n cfg exec reader -- ls /etc/settings`, which should print `app.properties`: the key (the file name) became a file in the folder.
+Edit `reader.yaml` under `spec` to add `volumes: [{name: s, configMap: {name: settings}}]`, and under the container `volumeMounts: [{name: s, mountPath: /etc/settings}]`. Apply, then verify; the listing should print `app.properties`, because the key (the file name) became a file in the folder:
+```bash
+k -n cfg exec reader -- ls /etc/settings
+```
 
 **A4: HPA.** A HorizontalPodAutoscaler works out "65% of what?". The answer is 65% of the pod's CPU *request*, so without a request it cannot compute and shows `<unknown>`. That is why the task asks for one.
 ```bash
@@ -157,13 +183,16 @@ k -n apps set resources deploy nginx-app --requests=cpu=100m
 k -n apps autoscale deploy nginx-app --cpu-percent=65 --min=2 --max=8
 k -n apps get hpa
 ```
-Roughly `nginx-app Deployment/nginx-app cpu: 0%/65%  2  8  2`. If the left side stays `<unknown>`, check `k top nodes`; if that fails, metrics-server is not installed on your cluster (a lab issue, since the exam clusters have what the task needs).
+Roughly `nginx-app Deployment/nginx-app cpu: 0%/65%  2  8  2`. If the left side stays `<unknown>`, run `k top nodes`; if that fails, metrics-server is not installed on your cluster (a lab issue, since the exam clusters have what the task needs).
 
 **A5: Job.** 
 ```bash
 k -n apps create job countdown --image=busybox:stable $do -- seq 5 -1 1 > job.yaml
 ```
-Add under `spec:` the three fields `completions: 3`, `parallelism: 2` and `ttlSecondsAfterFinished: 60` (same indent level as `template:`). `completions` is how many successful runs are needed in total, `parallelism` is how many may run at once, and the TTL deletes the finished Job after 60 seconds. Verify with `k -n apps get job countdown` (shows `3/3` when done), and watch it vanish a minute later.
+Add under `spec:` the three fields `completions: 3`, `parallelism: 2` and `ttlSecondsAfterFinished: 60` (same indent level as `template:`). `completions` is how many successful runs are needed in total, `parallelism` is how many may run at once, and the TTL deletes the finished Job after 60 seconds. Verify with the command below (it shows `3/3` when done), and watch the Job vanish a minute later.
+```bash
+k -n apps get job countdown
+```
 
 **A6: Helm.**
 ```bash
@@ -174,7 +203,11 @@ helm history web -n helm-test
 helm rollback web 1 -n helm-test
 k -n helm-test get deploy
 ```
-A Helm **release** is one installed copy of a chart, and each `install` or `upgrade` makes a numbered **revision**. `helm history` lists them, `rollback web 1` goes back to revision 1 (which is stored as a *new* revision 3 that looks like revision 1). Afterwards the Deployment is back at 2 replicas. In the exam the repo is usually already added, so `helm search repo NAME` or `helm show values CHART` to find the field name.
+A Helm **release** is one installed copy of a chart, and each `install` or `upgrade` makes a numbered **revision**. `helm history` lists them, `rollback web 1` goes back to revision 1 (which is stored as a *new* revision 3 that looks like revision 1). Afterwards the Deployment is back at 2 replicas. In the exam the repo is usually already added, so use these to find a chart and its field names:
+```bash
+helm search repo NAME
+helm show values CHART
+```
 
 **A7: Secret to env vars, and picking up a change.**
 ```bash
@@ -196,7 +229,7 @@ Six lines: the `k` alias, `source <(kubectl completion bash)`, the `complete` li
 Typically it is A2, A3 or A5 (editing YAML) or A6 (finding the Helm field). The fix is a habit, not more knowledge: generate with `$do`, edit only the fields the task changes, and bookmark the docs page for the object.
 :::
 :::details How do you make env vars from a changed Secret reach running pods?
-Environment variables are read once, when the container starts. Change the Secret, then `k rollout restart deploy/NAME` so new pods start and read the new value. (A Secret mounted as a *file* does update by itself after a delay.)
+Environment variables are read once, when the container starts. Change the Secret, then run `k rollout restart deploy/NAME` (with your Deployment's name) so new pods start and read the new value. (A Secret mounted as a *file* does update by itself after a delay.)
 :::
 
 Docs: tips qref compl
@@ -226,7 +259,13 @@ The exam tells you which node to log into with `ssh NODE`. Inside that session `
 --cert        my badge                         /etc/kubernetes/pki/etcd/server.crt  (who am I?)
 --key         the secret half of my badge      /etc/kubernetes/pki/etcd/server.key
 ```
-You do not need to memorise the paths. On a kubeadm control plane they are in the etcd static pod's manifest: `sudo grep -E 'cert-file|key-file|trusted-ca-file|listen-client' /etc/kubernetes/manifests/etcd.yaml`. Reading the answer from the machine beats trusting memory.
+You do not need to memorise the paths. On a kubeadm control plane they are in the etcd static pod's manifest:
+
+```bash
+sudo grep -E 'cert-file|key-file|trusted-ca-file|listen-client' /etc/kubernetes/manifests/etcd.yaml
+```
+
+Reading the answer from the machine beats trusting memory.
 
 #### RBAC in one paragraph
 RBAC answers "may this person do this verb to this thing?". A **Role** lists allowed verbs on resources inside one namespace; a **RoleBinding** says who gets it. The cluster-wide twins are **ClusterRole** and **ClusterRoleBinding**. Subjects are users, groups or ServiceAccounts. Prove it with `k auth can-i VERB RESOURCE --as=...`, which is your "verify" for every RBAC task.
@@ -256,7 +295,10 @@ Kubernetes has no user database. A "user" is whoever presents a certificate sign
    - B7 (7 min) `use-context lab-kubeadm`. Using Kustomize, deploy `apps/web/overlays/lab-k3s` from your repo to lab-kubeadm in namespace `web-copy`, with the image tag overridden to `1.27`, without editing the overlay (write a new overlay that uses it as a base).
 2. Open the worked solutions below, compare, and read each "why".
 3. Break it on purpose: run B1 again **without** `--cacert` and read the error. You should see something like `x509: certificate signed by unknown authority` or `context deadline exceeded`. Both mean "the client cannot prove it is talking to the real etcd, or cannot connect". Add the flag back and it works. Then say out loud which file each of `--cacert`, `--cert` and `--key` points to (the CA that signed etcd, etcd's own badge, and the badge's secret half).
-4. Log times and misses, save the set to `drills/exam/set-b.md`, and commit: `git add drills notes && git commit -m "drill: exam set B cluster architecture"`.
+4. Log times and misses, save the set to `drills/exam/set-b.md`, and commit:
+   ```bash
+   git add drills notes && git commit -m "drill: exam set B cluster architecture"
+   ```
 
 :::details Worked solutions, set B, and why each works
 **B1: etcd snapshot.**
@@ -365,7 +407,12 @@ k apply -k apps/web/overlays/lab-kubeadm-copy
 
 ### Check yourself
 :::details Can you write the etcdctl snapshot command, all four TLS flags included, from memory?
-`etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save FILE`. If you forget the paths, read them from `/etc/kubernetes/manifests/etcd.yaml` with grep.
+```bash
+sudo ETCDCTL_API=3 etcdctl --endpoints=https://127.0.0.1:2379 \
+  --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt \
+  --key=/etc/kubernetes/pki/etcd/server.key snapshot save FILE
+```
+If you forget the paths, read them from `/etc/kubernetes/manifests/etcd.yaml` with grep.
 :::
 :::details In B7, why does the outer overlay's `namespace` win?
 Kustomize first builds the base (which may already set a namespace), then applies the outer file's transformers to the result. The last layer applied overrides the earlier one.
@@ -445,14 +492,28 @@ An **Ingress** is "route web requests by host name and path to Services", served
    - C7 (5 min) `use-context lab-kubeadm`. Create a headless Service `db` for a 3-replica StatefulSet `db` (create it, `nginx:stable`) and resolve `db-1.db.<ns>.svc.cluster.local` from a pod.
 2. Open the worked solutions below and compare.
 3. Break it on purpose: in your C3 policy, put a dash in front of `podSelector` (making two entries). Apply it, then from a pod in `web` that is *not* labelled `app=frontend`, try the API pod. It now gets through. That is the AND-versus-OR trap, and it is the whole reason to read the YAML structure and not just the labels.
-4. Save to `drills/exam/set-c.md` and commit: `git add drills notes && git commit -m "drill: exam set C networking"`.
+4. Save to `drills/exam/set-c.md` and commit:
+   ```bash
+   git add drills notes && git commit -m "drill: exam set C networking"
+   ```
 
 :::details Worked solutions, set C, and why each works
 **C1: NodePort.**
 ```bash
 k -n apps expose deploy nginx-app --name=nginx-np --type=NodePort --port=80 $do > np.yaml
 ```
-Edit `np.yaml` so the port entry reads `- port: 80`, `targetPort: 80`, `nodePort: 30808`, then `k apply -f np.yaml`. (`expose` cannot set the node port, so you edit.) From the host: `curl -s http://worker1:30808 | head -3` should show the nginx welcome page HTML. If it hangs, check the Service has endpoints: `k -n apps get endpoints nginx-np` should list pod IPs.
+Edit `np.yaml` so the port entry reads `- port: 80`, `targetPort: 80`, `nodePort: 30808`, then apply it (`expose` cannot set the node port, so you edit):
+```bash
+k apply -f np.yaml
+```
+From the host, this should show the nginx welcome page HTML:
+```bash
+curl -s http://worker1:30808 | head -3
+```
+If it hangs, check the Service has endpoints; this should list pod IPs:
+```bash
+k -n apps get endpoints nginx-np
+```
 
 **C2: DNS name and IP.**
 ```bash
@@ -482,7 +543,14 @@ spec:
           podSelector: {matchLabels: {app: frontend}}
       ports: [{protocol: TCP, port: 8080}]
 ```
-Test: `k -n web exec frontend -- wget -qO- -T2 http://api.secure:8080` should print something (even `wget: server returned error: HTTP/1.1 404 File not found`: that is a connection). From `other` it should time out (`download timed out`).
+Test from the allowed pod; it should print something (even `wget: server returned error: HTTP/1.1 404 File not found` counts: that is a connection):
+```bash
+k -n web exec frontend -- wget -qO- -T2 http://api.secure:8080
+```
+From `other` the same request should time out (`download timed out`):
+```bash
+k -n web exec other -- wget -qO- -T2 http://api.secure:8080
+```
 
 **C4: Ingress.**
 ```bash
@@ -493,7 +561,7 @@ k create ingress shop -n shop --class=traefik --rule="shop.lab.test/api*=api:80"
 k -n shop get ingress
 curl -s -H "Host: shop.lab.test" http://localhost/api | head -3
 ```
-In `--rule`, a trailing `*` means a Prefix path match. K3s ships Traefik, class name `traefik` (check with `k get ingressclass`). The `/api` request reaching nginx and returning its 404 page is a *pass*: it proves routing worked, because nginx has no `/api` page.
+In `--rule`, a trailing `*` means a Prefix path match. K3s ships Traefik, class name `traefik` (`k get ingressclass` lists the classes). The `/api` request reaching nginx and returning its 404 page is a *pass*: it proves routing worked, because nginx has no `/api` page.
 
 **C5: weighted HTTPRoute.** Test backends (each answers with its own colour):
 ```bash
@@ -515,7 +583,15 @@ spec:
         - {name: blue, port: 80, weight: 70}
         - {name: green, port: 80, weight: 30}
 ```
-Prove the split: `for i in $(seq 20); do curl -s -H "Host: canary.lab.test" http://GATEWAY_ADDRESS:PORT/; done | sort | uniq -c`. Roughly `14 blue` and `6 green` (random, so not exact). Use the address and port you used for the Gateway in week 5 (`k get gateway -A` shows it; I have not run these exact addresses end to end, so adjust). If nothing answers, `k -n net describe httproute canary` and read the `Accepted` and `ResolvedRefs` conditions.
+Prove the split by sending 20 requests and counting the answers (replace `GATEWAY_ADDRESS:PORT` with the address and port you used for the Gateway in week 5; the first command shows them, and yours may differ):
+```bash
+k get gateway -A
+for i in $(seq 20); do curl -s -H "Host: canary.lab.test" http://GATEWAY_ADDRESS:PORT/; done | sort | uniq -c
+```
+You should see roughly `14 blue` and `6 green` (random, so not exact). If nothing answers, read the `Accepted` and `ResolvedRefs` conditions:
+```bash
+k -n net describe httproute canary
+```
 
 **C6: DNS blocked by a deny-all egress.** First the problem, then the fix:
 ```bash
@@ -647,7 +723,10 @@ A **PV** is a piece of storage, a **PVC** is a request for some, and Kubernetes 
    - D6 (5 min) `use-context lab-kubeadm`. The pod `logger` in `apps` keeps restarting (set it up with a command that exits non-zero after printing a message). Write the message it printed before its last crash to `/tmp/logger.txt`.
    - D7 (5 min) `use-context lab-kubeadm`. Write every pod in all namespaces that isn't `Running` or `Succeeded`, as `namespace/name`, to `/tmp/unhealthy.txt`.
 3. Open the worked solutions below and read the "why".
-4. Save to `drills/exam/set-d.md` and commit: `git add drills notes && git commit -m "drill: exam set D troubleshooting and storage"`.
+4. Save to `drills/exam/set-d.md` and commit:
+   ```bash
+   git add drills notes && git commit -m "drill: exam set D troubleshooting and storage"
+   ```
 
 :::details Worked solutions, set D, and why each works
 **D1 to D3: run the funnel.** The faults are unknown, so the method is the answer:
@@ -658,7 +737,10 @@ ssh lab@worker2 'systemctl status kubelet containerd --no-pager; sudo journalctl
 ssh lab@cp1 'sudo crictl ps -a | grep -v Running'
 k get events -A --sort-by=.lastTimestamp | tail -20
 ```
-What the output tells you. In the node Conditions, `Ready False` plus "Kubelet stopped posting node status" means the kubelet is down. Then on the node: `inactive (dead)` means start it (`sudo systemctl enable --now kubelet`); `failed` means read the journal for the reason, commonly a wrong file path in `/var/lib/kubelet/config.yaml` or an unreachable containerd. After the fix, wait about 30 seconds and `k get nodes` should show `Ready`. If a control-plane pod (apiserver, scheduler, controller-manager) is missing, look for a typo in its file in `/etc/kubernetes/manifests`; the kubelet restarts the pod by itself once the file is correct. If you are past eight minutes, flag it.
+What the output tells you. In the node Conditions, `Ready Unknown` plus "Kubelet stopped posting node status" means the kubelet is down. Then on the node: `inactive (dead)` means start it with the command below; `failed` means read the journal for the reason, commonly a wrong file path in `/var/lib/kubelet/config.yaml` or an unreachable containerd. After the fix, wait about 30 seconds and `k get nodes` should show `Ready`. If a control-plane pod (apiserver, scheduler, controller-manager) is missing, look for a typo in its file in `/etc/kubernetes/manifests`; the kubelet restarts the pod by itself once the file is correct. If you are past eight minutes, flag it. The command to start a stopped kubelet is:
+```bash
+ssh lab@worker2 'sudo systemctl enable --now kubelet'
+```
 
 **D4: manual PV, claim and pod.**
 ```yaml D4
@@ -693,7 +775,11 @@ spec:
     - name: data
       persistentVolumeClaim: {claimName: archive}
 ```
-Verify with `k get pv,pvc -n apps`: the PVC says `Bound` and the PV `Bound` with CLAIM `apps/archive`. This one is easy to copy from the "Configure a Pod to Use a PersistentVolume for Storage" page, then change names. If the claim sits in `Pending`, compare class, size and mode with the PV. (`hostPath` is for single-node testing: the data lives on whichever node the pod landed on.)
+Verify with the command below: the PVC says `Bound` and the PV `Bound` with CLAIM `apps/archive`.
+```bash
+k get pv,pvc -n apps
+```
+This one is easy to copy from the "Configure a Pod to Use a PersistentVolume for Storage" page, then change names. If the claim sits in `Pending`, compare class, size and mode with the PV. (`hostPath` is for single-node testing: the data lives on whichever node the pod landed on.)
 
 **D5: expand a claim in use.**
 ```bash
@@ -702,7 +788,7 @@ k -n apps patch pvc shared -p '{"spec":{"resources":{"requests":{"storage":"3Gi"
 k -n apps get pvc shared
 k -n apps describe pvc shared | tail -8
 ```
-Expansion needs two things: the StorageClass has `allowVolumeExpansion: true`, **and** the storage driver supports resizing. If the first line prints nothing, you must edit the StorageClass first (`k edit sc NAME`). **Unsure, check on your lab:** I could not confirm that the NFS CSI driver supports resizing; if the claim shows a resize error in Events, the driver does not, and the technique to remember is the checklist above, which you can also practise on any class that supports expansion. In the exam the task will use a class set up for it.
+Expansion needs two things: the StorageClass has `allowVolumeExpansion: true`, **and** the storage driver supports resizing. If the first line prints nothing, you must edit the StorageClass first (`k edit sc NAME`). **Unsure, check on your lab:** whether the NFS CSI driver supports resizing is not confirmed here; if the claim shows a resize error in Events, the driver does not, and the technique to remember is the checklist above, which you can also practise on any class that supports expansion. In the exam the task will use a class set up for it.
 
 **D6: the last crash's message.**
 ```bash
@@ -726,7 +812,11 @@ k get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded \
 If you passed 8 minutes on one, the right move was to flag it. Note which layer you were stuck on (node, control plane, workload, network) in `notes/mistakes.md`.
 :::
 :::details A crash-looping pod still has phase `Running`. How would you catch those in D7 as well?
-The *phase* is a coarse field and a crash-looping pod is often `Running`; the STATUS column shows the finer state. Filter on that column instead: `k get pods -A --no-headers | awk '$4!="Running" && $4!="Completed" {print $1"/"$2}'`. For pods shown `Running` but `0/1` ready, also compare the READY column.
+The *phase* is a coarse field and a crash-looping pod is often `Running`; the STATUS column shows the finer state. Filter on that column instead:
+```bash
+k get pods -A --no-headers | awk '$4!="Running" && $4!="Completed" {print $1"/"$2}'
+```
+For pods shown `Running` but `0/1` ready, also compare the READY column.
 :::
 :::details What's the difference between `logs` and `logs --previous`?
 `logs` shows the current container instance; `--previous` shows the one that just crashed, where the error message usually is.
@@ -759,11 +849,16 @@ Think of a golfer reviewing a bad round: they do not replay all 18 holes, they f
 
 #### Speed tools that cost nothing
 These save minutes in almost every task:
-- `k explain pod.spec.containers.livenessProbe` prints the field names and types from the cluster itself. Add `--recursive` for the whole tree. It is a docs page that works offline.
-- `k create ... $do > file.yaml`: generate, edit, apply.
-- `-o jsonpath='{.spec.clusterIP}'` pulls one value without scrolling. `-o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[*].image` builds a small table. `--sort-by=.metadata.creationTimestamp` sorts.
-- `history | grep etcdctl` finds a long command you typed earlier (in the exam, within the same session).
-- `k get pods -A | grep -v Running` as the first look at any cluster.
+```bash
+k explain pod.spec.containers.livenessProbe      # field names and types from the cluster itself; add --recursive for the whole tree
+k create deploy web --image=nginx $do > web.yaml # generate, then edit, then apply
+k -n apps get svc nginx-np -o jsonpath='{.spec.clusterIP}'   # pull one value without scrolling
+k get pods -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[*].image   # a small table
+k get pods --sort-by=.metadata.creationTimestamp # sorted by age
+history | grep etcdctl                           # find a long command you typed earlier (same session only)
+k get pods -A | grep -v Running                  # the first look at any cluster
+```
+`explain` is a docs page that works offline.
 
 #### The docs race
 The exam lets you use the kubernetes.io docs and its search box (check the current Linux Foundation pages for the exact allowed list). Speed comes from knowing the **name of the page**, not from reading it. Search words that work: "etcd backup", "kubeadm upgrade", "network policy". Copy the example, then trim it. A page that takes you more than 20 seconds goes into `notes/docs-map.md`, one line each: topic, page title, and the section to jump to.
@@ -782,7 +877,10 @@ The exam lets you use the kubernetes.io docs and its search box (check the curre
 3. Docs race, 20 seconds each, with a stopwatch: "etcd backup", "kubeadm upgrade", "pod security context", "service account token", "taint", "persistent volume hostPath", "network policy", "liveness probe", "ingress tls", "gateway httproute". For each: type the words into the kubernetes.io search, open the right page, and find the example. Note the time.
 4. Write `notes/docs-map.md` entries for any page that took longer than 20 seconds. One line each, for example `etcd backup | Operating etcd clusters | section "Backing up an etcd cluster"`.
 5. Break it on purpose: for your worst drill, redo it with the one thing you rely on removed (the `$do` variable, or the docs), and note what the drill needs to teach you. If removing `$do` doubled your time, you know exactly how much it is worth, so type its definition ten times.
-6. Commit: `git add drills notes && git commit -m "drill: weakest tasks retake"`.
+6. Commit:
+   ```bash
+   git add drills notes && git commit -m "drill: weakest tasks retake"
+   ```
 
 :::details Reference docs pages for the race (so you are never stuck)
 - etcd backup: *Operating etcd clusters for Kubernetes*, section "Backing up an etcd cluster"

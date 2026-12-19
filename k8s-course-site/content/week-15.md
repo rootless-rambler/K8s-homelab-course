@@ -12,7 +12,7 @@ links: cka hand tips killer
 This is the last week of the CKA phase. You will close the weak spots your killer.sh review found, take the second simulator session to see how much you improved, book the exam, rest, and sit it. Each day teaches one skill (how to close a gap properly, how to use speed drills, how to compare two sessions, how to book and prepare for a proctored exam, how to stay calm, how to run the exam itself), with worked answers and the reasons behind them.
 
 :::note
-**Outside reading this week:** three days need another website, and each says so in a box at the top. **Day 1** has you check the Kubernetes version the exam uses. **Day 4** has you read the booking and system-check instructions and book the exam. **Day 6** has you re-read the exam rules. I cannot give you those details safely, because exam prices, rules, the version and what a registration includes all change, so wherever this week mentions them, **check the current Linux Foundation pages**. At the time this course was written, the Linux Foundation described the exam as online and proctored, entirely hands-on at a command line, 2 hours, 15 to 20 tasks, with a 66% passing score, one free retake included with the registration, and a result by email. Treat all of that as a prompt to verify, not as fact.
+**Outside reading this week:** three days need another website, and each says so in a box at the top. **Day 1** has you check the Kubernetes version the exam uses. **Day 4** has you read the booking and system-check instructions and book the exam. **Day 6** has you re-read the exam rules. This course cannot give you those details safely, because exam prices, rules, the version and what a registration includes all change, so wherever this week mentions them, **check the current Linux Foundation pages**. At the time this course was written, the Linux Foundation described the exam as online and proctored, entirely hands-on at a command line, 2 hours, 15 to 20 tasks, with a 66% passing score, one free retake included with the registration, and a result by email. Treat all of that as a prompt to verify, not as fact.
 :::
 
 ### Exam habits
@@ -31,7 +31,7 @@ These four habits are the whole exam strategy. You will practise them every day 
 Goal: Work through the top five items on your week 15 plan until each is inside its budget twice in a row.
 
 :::note
-**Outside reading needed today: one short check on another website.** Open the Linux Foundation's CKA exam page (https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/) and note which **Kubernetes version** the exam environment uses. I cannot tell you it reliably, because it changes as new Kubernetes versions come out. **Check the current Linux Foundation pages.** Everything else is on this page.
+**Outside reading needed today: one short check on another website.** Open the Linux Foundation's CKA exam page (https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/) and note which **Kubernetes version** the exam environment uses. This page cannot tell you reliably, because it changes as new Kubernetes versions come out. **Check the current Linux Foundation pages.** Everything else is on this page.
 :::
 
 ### Learn (20 min)
@@ -77,7 +77,10 @@ Kubernetes releases a new minor version every few months, and the exam environme
 3. For weak spots 1 to 5, run the closing loop: drill, verify, repeat. Stop each at two clean runs inside budget.
 4. Run one random break from `drills/breakfix/break.sh` and fix it inside 8 minutes, using the funnel (nodes, pods not Running, describe and events, logs, node-level checks).
 5. Break it on purpose: pick your weakest spot and run it **with a new twist** (a different namespace, a changed port, one extra requirement). If it falls apart, you had memorised the answer rather than learned it, so drill the twisted version too.
-6. Commit the drills you touched: `git add drills notes && git commit -m "drill: week 15 weak spots 1 to 5"`.
+6. Commit the drills you touched:
+   ```bash
+   git add drills notes && git commit -m "drill: week 15 weak spots 1 to 5"
+   ```
 
 :::details Reference version-difference checks, and how to read them
 ```bash
@@ -89,7 +92,15 @@ kubectl explain pod.spec.containers.resources    # check fields the release note
 `kubectl version` prints a client version and a server version, something like `v1.3x.y`; the part that matters is the middle number (the minor). The second command shows each node's kubelet version, which can differ from the API server during an upgrade. `api-resources` lists every kind your cluster knows; if a count differs a lot from what you expect, a feature or CRD set differs. `explain` shows whether a field exists in *this* cluster. Compare your minor with the exam's. For each minor between them, search its release notes page for "deprecat" and "removed" and note anything you used in drills.
 :::
 :::details Worked example: closing one weak spot (etcd snapshot flags)
-Weak spot: "etcd backup: forgot a TLS flag, 11 minutes". One-line fix: *four flags: endpoints, cacert, cert, key, read the paths from the etcd manifest.* Drill: on `cp1`, run `sudo grep -E 'cert-file|key-file|trusted-ca-file' /etc/kubernetes/manifests/etcd.yaml`, build the command from those paths, run `snapshot save /tmp/snap.db`, then `sudo etcdutl snapshot status /tmp/snap.db -w table`. Run 1: 5 minutes, correct. Run 2: 3 minutes, correct. Closed. Twist for step 5: "save it to `/opt/backup/week15.db`" (the folder does not exist, so you must make it first: `sudo mkdir -p /opt/backup`).
+Weak spot: "etcd backup: forgot a TLS flag, 11 minutes". One-line fix: *four flags: endpoints, cacert, cert, key, read the paths from the etcd manifest.* Drill: on `cp1`, read the paths, build the snapshot command from them (the `snapshot save` line from Week 13 Day 2, saving to `/tmp/snap.db`), then check the file:
+```bash
+sudo grep -E 'cert-file|key-file|trusted-ca-file' /etc/kubernetes/manifests/etcd.yaml
+sudo etcdutl snapshot status /tmp/snap.db -w table
+```
+Run 1: 5 minutes, correct. Run 2: 3 minutes, correct. Closed. Twist for step 5: "save it to `/opt/backup/week15.db`". The folder does not exist, so you must make it first:
+```bash
+sudo mkdir -p /opt/backup
+```
 :::
 
 ### Check yourself
@@ -153,8 +164,19 @@ A **ResourceQuota** caps what a namespace may use: number of pods, total memory 
    - S7 Cordon `worker2`, show it, and uncordon it.
    - S8 Find the pod using the most memory in all namespaces.
 3. Open the worked solutions and compare.
-4. Break it on purpose: create S3 with `--target-port=8080` (delete it first), then find why it fails: `k -n final get endpointslice -l kubernetes.io/service-name=probe` shows the endpoint on port 8080, and a test pod doing `wget -qO- -T2 http://POD_IP:80` works while `http://probe.final:8080` times out. That proves the Service points at the wrong port.
-5. Commit: `git add drills notes && git commit -m "drill: weak spots 6 to 10 and speed set"`.
+4. Break it on purpose: create S3 with `--target-port=8080` (delete it first), then find why it fails. This shows the endpoint on port 8080:
+   ```bash
+   k -n final get endpointslice -l kubernetes.io/service-name=probe
+   ```
+   From a test pod (as in week 12), the pod IP on port 80 works while the Service name on 8080 times out. That proves the Service points at the wrong port:
+   ```bash
+   wget -qO- -T2 http://POD_IP:80
+   wget -qO- -T2 http://probe.final:8080
+   ```
+5. Commit:
+   ```bash
+   git add drills notes && git commit -m "drill: weak spots 6 to 10 and speed set"
+   ```
 
 :::details Worked solutions, speed set, and why each works
 ```bash
@@ -182,7 +204,11 @@ k cordon worker2; k get node worker2; k uncordon worker2
 # S8
 k top pod -A --sort-by=memory | head -2
 ```
-Notes. S1: the probe is the only field with no generator flag, so you generate, then add it; `readinessProbe` sits inside the container entry, at the same level as `image`. The first command sets this namespace as your default; reset it (`k config set-context --current --namespace=default`) afterwards, or you will be in the wrong namespace next task. S3: `--target-port` is the pod's port. S4: describing the quota shows Used versus Hard; try creating a pod with no memory request afterwards and read the rejection. S6: the nested `range` is the whole trick: the outer loop is over pods, the inner over each pod's containers. S7: after `cordon`, STATUS reads `Ready,SchedulingDisabled`. S8: `top` needs metrics-server; `head -2` shows the header and the top row; if `top` says "Metrics API not available", that is a lab gap (the exam clusters have what the task needs).
+Notes. S1: the probe is the only field with no generator flag, so you generate, then add it; `readinessProbe` sits inside the container entry, at the same level as `image`. The first command sets this namespace as your default; reset it afterwards, or you will be in the wrong namespace next task:
+```bash
+k config set-context --current --namespace=default
+```
+ S3: `--target-port` is the pod's port. S4: describing the quota shows Used versus Hard; try creating a pod with no memory request afterwards and read the rejection. S6: the nested `range` is the whole trick: the outer loop is over pods, the inner over each pod's containers. S7: after `cordon`, STATUS reads `Ready,SchedulingDisabled`. S8: `top` needs metrics-server; `head -2` shows the header and the top row; if `top` says "Metrics API not available", that is a lab gap (the exam clusters have what the task needs).
 :::
 
 ### Check yourself
@@ -207,7 +233,7 @@ Goal: Take the second simulator session under exam conditions and measure the ch
 #### The point is comparing like with like
 Session 1 gave you a baseline. Session 2 is the same measurement a week later, so the **only** thing that should differ is you. That means the same rules: one sitting, two hours, no notes, docs only. If you relax the rules, the comparison is worthless, like weighing yourself with and without shoes and calling the difference weight loss.
 
-A caution worth knowing before you start: I understand that the two simulator sessions can contain the same tasks as each other (check killer.sh's own instructions to see whether yours do). If they do, part of any score gain is simply remembering. So do not judge yourself only by the headline score. Look at the **method measures** in the comparison table: did you triage? Did you flag and return? Did you run the context command every time? Did you leave time at the end? Those are the things that transfer to the real exam.
+A caution worth knowing before you start: the two simulator sessions may contain the same tasks as each other (check killer.sh's own instructions to see whether yours do). If they do, part of any score gain is simply remembering. So do not judge yourself only by the headline score. Look at the **method measures** in the comparison table: did you triage? Did you flag and return? Did you run the context command every time? Did you leave time at the end? Those are the things that transfer to the real exam.
 
 #### Run your routine without deciding
 By now your routine should run itself:
@@ -234,7 +260,10 @@ A task that leaves a broken thing behind (a pod you half-created, a manifest wit
 2. Afterwards, note the score and compare it with session 1 in `notes/killer-2.md` using the template below.
 3. Dump every missed or slow task with its category (knowledge, speed, reading, verification), as on Week 14 Day 6, but only the raw list; Day 4 does the fixing.
 4. Fix-it habit: if a task leaves a half-created or broken resource, delete or repair it and re-verify before moving on. If none happened naturally, create one on purpose in your lab (apply a Deployment with a bad image tag) and practise `rollout undo` or delete, then verify.
-5. Commit: `git add notes && git commit -m "drill: killer.sh session 2 raw notes"`.
+5. Commit:
+   ```bash
+   git add notes && git commit -m "drill: killer.sh session 2 raw notes"
+   ```
 
 :::details Reference comparison template, and how to read it
 ```text
@@ -266,7 +295,7 @@ Docs: killer tips
 Goal: Fix what session 2 showed, and book the exam with the logistics checked.
 
 :::note
-**Outside reading needed today: yes, on the Linux Foundation's sites.** Booking happens in your Linux Foundation training account (start from the CKA exam page, https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/), and the exact steps, price, scheduling rules, rescheduling deadlines, ID requirements and system check are described in the candidate handbook (https://docs.linuxfoundation.org/tc-docs/certification/lf-handbook2) and the Important Instructions page (https://docs.linuxfoundation.org/tc-docs/certification/tips-cka-and-ckad). I will not paraphrase them, because they change. **Check the current Linux Foundation pages.** The checklist in the Do section tells you what to look for.
+**Outside reading needed today: yes, on the Linux Foundation's sites.** Booking happens in your Linux Foundation training account (start from the CKA exam page, https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/), and the exact steps, price, scheduling rules, rescheduling deadlines, ID requirements and system check are described in the candidate handbook (https://docs.linuxfoundation.org/tc-docs/certification/lf-handbook2) and the Important Instructions page (https://docs.linuxfoundation.org/tc-docs/certification/tips-cka-and-ckad). They are not paraphrased here, because they change. **Check the current Linux Foundation pages.** The checklist in the Do section tells you what to look for.
 :::
 
 ### Learn (20 min)
@@ -312,7 +341,10 @@ Result: when, how?
 3. Read the two Linux Foundation pages above, then book the exam. Record the date, time, time zone and anything the handbook says to prepare in `notes/exam-day.md`, using the list in Learn.
 4. Run the system check the handbook describes, on the machine and network you will use.
 5. Break it on purpose: run the system check and write down **every** warning it gives (camera, microphone, browser, network, permissions). Fix each today, not on exam day, then run it again.
-6. Commit: `git add notes drills && git commit -m "notes: session 2 review and exam booking"`.
+6. Commit:
+   ```bash
+   git add notes drills && git commit -m "notes: session 2 review and exam booking"
+   ```
 
 :::details Reference booking checklist (a prompt; the handbook is the authority)
 - Exam date and time, with the time zone shown on the booking.
@@ -323,7 +355,7 @@ Result: when, how?
 - A written note of the rescheduling deadline, in case you need it.
 :::
 :::details Worked example: what to do with a second-session miss when time is short
-Miss: "task 9, I did not know how to restore etcd; knowledge gap, troubleshooting-adjacent, high weight". With four days left: (1) read the etcd page's restore section (20 min); (2) do the restore on your lab twice (`etcdutl snapshot restore ... --data-dir /var/lib/etcd-restore`, edit the etcd manifest's data `hostPath`, wait, verify `k get nodes`); (3) note "restore = new data dir, then edit manifest" as the one-line fix. Do **not** also try to master every Helm option: rank by weight and pick the fixes that cost least per point.
+Miss: "task 9, I did not know how to restore etcd; knowledge gap, troubleshooting-adjacent, high weight". With four days left: (1) read the etcd page's restore section (20 min); (2) do the restore on your lab twice (the restore command and the manifest edit are in Week 14 Day 2: restore into a new data directory, edit the etcd manifest's data `hostPath`, wait, then verify with `k get nodes`); (3) note "restore = new data dir, then edit manifest" as the one-line fix. Do **not** also try to master every Helm option: rank by weight and pick the fixes that cost least per point.
 :::
 
 ### Check yourself
@@ -377,7 +409,10 @@ If your pulse rises on a hard task, the fix is mechanical, not motivational: bre
 3. Prepare the room and desk according to the handbook, and lay out your ID. Walk through the room as the proctor would see it: clear desk, walls, door, lighting, one monitor.
 4. Write your first-ten-minutes routine on a card in `notes/exam-day.md`: setup, read the task list, pick the quick ones.
 5. Break it on purpose: rehearse one exam-day annoyance. Make your terminal font small and use the zoom to enlarge it; copy a command from a docs page and paste it into the terminal with Ctrl+Shift+V (and `k explain` something to prove the paste worked).
-6. Plan tomorrow's morning: wake time, food, water, bathroom, the 30 minutes before check-in with nothing else open, and what to do if the system check fails (the handbook's support contact). Then stop studying. Commit: `git add notes && git commit -m "notes: exam day routine"`.
+6. Plan tomorrow's morning: wake time, food, water, bathroom, the 30 minutes before check-in with nothing else open, and what to do if the system check fails (the handbook's support contact). Then stop studying. Commit:
+   ```bash
+   git add notes && git commit -m "notes: exam day routine"
+   ```
 
 :::details Reference routine card
 ```text
@@ -405,7 +440,7 @@ Docs: hand tips
 Goal: Sit the exam. When you pass, tag the repo `cka-passed` and add a short write-up of what the exam covered to `notes/`.
 
 :::note
-**Outside reading needed today: the Linux Foundation's exam instructions, once, before you start.** Re-read the Important Instructions page (https://docs.linuxfoundation.org/tc-docs/certification/tips-cka-and-ckad) and the check-in section of the candidate handbook (https://docs.linuxfoundation.org/tc-docs/certification/lf-handbook2). Your booking confirmation and those pages are the authority on timing, ID and rules. **Check the current Linux Foundation pages.** I will not repeat their details here, because they change.
+**Outside reading needed today: the Linux Foundation's exam instructions, once, before you start.** Re-read the Important Instructions page (https://docs.linuxfoundation.org/tc-docs/certification/tips-cka-and-ckad) and the check-in section of the candidate handbook (https://docs.linuxfoundation.org/tc-docs/certification/lf-handbook2). Your booking confirmation and those pages are the authority on timing, ID and rules. **Check the current Linux Foundation pages.** Their details are not repeated here, because they change.
 :::
 
 ### Learn (15 min)
@@ -479,7 +514,12 @@ Keep it about areas and habits ("a lot of troubleshooting; the etcd and RBAC pro
 It should describe areas, difficulty and habits that helped, and contain no task wording, answers or specific values.
 :::
 :::details Is `cka-passed` on the merge commit in `main`?
-Check with `git log --oneline -3` and `git tag --points-at HEAD` after `git switch main && git pull`. If the tag is on the branch commit instead, delete and recreate it on `main`.
+Check with these commands. If the tag is on the branch commit instead, delete and recreate it on `main`.
+```bash
+git switch main && git pull
+git log --oneline -3
+git tag --points-at HEAD
+```
 :::
 :::details What from phases 2 to 4 will you lean on most in Istio and KubeVirt?
 Typical answers: reading `describe` and events, NetworkPolicy and Services (Istio sits on top of them), RBAC, and the funnel for finding faults. Name the two you will rely on most.
