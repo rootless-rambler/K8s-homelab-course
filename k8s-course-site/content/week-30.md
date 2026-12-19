@@ -72,10 +72,11 @@ The keys come *before* the GitOps tool on purpose: if Argo CD or Flux syncs encr
 #### What a good procedure looks like
 A procedure you can follow at 2am is short and boring. Each step is one command (or one script from the repo) followed by a **check**: a command whose output tells you the step worked. No paragraphs of "then set up the networking". If a step needs judgement, it's not a step yet.
 
-```markdown A good step
-3. Restore the sealing key.
-   Command: `kubectl apply -f ~/sealed-secrets-key-backup.yaml`
-   Check: `kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key` lists at least one Secret.
+```bash A good step
+# 3. Restore the sealing key.
+kubectl apply -f ~/sealed-secrets-key-backup.yaml
+# Check: this lists at least one Secret.
+kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key
 ```
 
 #### Words you just met
@@ -146,15 +147,18 @@ A procedure you can follow at 2am is short and boring. Each step is one command 
    `git status` must not list anything under `~/dr-backup` or any key: they're outside the repo, and must stay there.
 
 :::details Stuck? Reference README skeleton
-```markdown
-## Rebuild lab-k3s
-1. Host prerequisites (NFS, firewall). Check: `showmount -e localhost`
-2. Install K3s. Check: `kubectl get nodes`
-3. Restore the sealing key and start the controller. Check: `kubectl -n kube-system rollout status deploy/sealed-secrets-controller`
-4. Install Argo CD, apply the credential and root. Check: `argocd app list`
-5. Restore data. Check: row count in the app
+```bash README.md, "Rebuild lab-k3s" section (outline)
+# 1. Host prerequisites (NFS, firewall). Check:
+showmount -e localhost
+# 2. Install K3s. Check:
+kubectl get nodes
+# 3. Restore the sealing key and start the controller. Check:
+kubectl -n kube-system rollout status deploy/sealed-secrets-controller
+# 4. Install Argo CD, apply the credential and root. Check:
+argocd app list
+# 5. Restore data. Check: the row count in the app
 ```
-Every step is a command with a check.
+Every step is a command with a check. In your real README the full commands for each step go in the same way, one fenced block per step.
 :::
 
 ### Check yourself
@@ -256,7 +260,10 @@ Start a timer, or write the clock time, before each step in `notes/week-30.md`. 
      && mv /tmp/merged ~/.kube/config && chmod 600 ~/.kube/config && rm /tmp/k3s.yaml
    kubectl config use-context lab-k3s && kubectl get nodes
    ```
-   You should see your host's node `Ready` within a minute, and `kubectl config get-contexts` still lists `lab-kubeadm` too. If `kubectl get nodes` says `x509: certificate signed by unknown authority`, the old cluster entry is still being used: check the deletes above. `cp ~/.kube/config.bak ~/.kube/config` puts the old file back if you get lost.
+   You should see your host's node `Ready` within a minute, and `kubectl config get-contexts` still lists `lab-kubeadm` too. If `kubectl get nodes` says `x509: certificate signed by unknown authority`, the old cluster entry is still being used: check the deletes above. If you get lost, put the old file back:
+   ```bash
+   cp ~/.kube/config.bak ~/.kube/config
+   ```
 
 3. **Break the bootstrap loop by hand, and see what happens in the wrong order.** Restore the key and start the controller (use the chart version pinned in your `sealed-secrets` Application):
    ```bash
@@ -267,7 +274,11 @@ Start a timer, or write the clock time, before each step in `notes/week-30.md`. 
    kubectl -n kube-system rollout status deploy/sealed-secrets-controller
    kubectl -n kube-system logs deploy/sealed-secrets-controller | head -20
    ```
-   You should see `successfully rolled out`. In the log, look for lines showing it *found* existing keys. If instead you see something like `New key written to kube-system/sealed-secrets-key...`, it didn't see your backup: check `kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key`, then restart it with `kubectl -n kube-system delete pod -l app.kubernetes.io/name=sealed-secrets`.
+   You should see `successfully rolled out`. In the log, look for lines showing it *found* existing keys. If instead you see something like `New key written to kube-system/sealed-secrets-key...`, it didn't see your backup: check the key Secret is there, then restart the controller:
+   ```bash
+   kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key
+   kubectl -n kube-system delete pod -l app.kubernetes.io/name=sealed-secrets
+   ```
 
    Now install Argo CD and log the CLI in (the admin password is new):
    ```bash
@@ -276,7 +287,10 @@ Start a timer, or write the clock time, before each step in `notes/week-30.md`. 
    kubectl -n argocd rollout status deploy/argocd-server
    kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
    ```
-   Log in the way you did in week 27 (port-forward and `argocd login`).
+   Log in the way you did in week 27, with the password printed above:
+   ```bash
+   argocd login --port-forward --port-forward-namespace argocd --insecure --username admin
+   ```
 
    **Break it on purpose:** apply the root *before* the credential:
    ```bash
@@ -300,7 +314,11 @@ Start a timer, or write the clock time, before each step in `notes/week-30.md`. 
    virtctl -n vms scp -i ~/.ssh/id_ed25519 ~/dr-backup/app.sql lab@vm/rocky1:/tmp/
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo -u postgres psql app < /tmp/app.sql'
    ```
-   The VM's root disk is fresh, so if `psql` says the database or role doesn't exist, run your `pg-setup.sh` from week 26 first, then the restore. Restore `/data` the same way with `rocky1-data.tgz` and `sudo tar -C /data -xzf`. If `virtctl ssh` says host key verification failed, the VM has a new host key: remove the old entry with the `ssh-keygen -R` command it suggests.
+   The VM's root disk is fresh, so if `psql` says the database or role doesn't exist, run your `pg-setup.sh` from week 26 first, then the restore. Restore `/data` the same way from `rocky1-data.tgz`:
+   ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo tar -C /data -xzf -' < ~/dr-backup/rocky1-data.tgz
+   ```
+   If `virtctl ssh` says host key verification failed, the VM has a new host key: remove the old entry with the `ssh-keygen -R` command it suggests.
 
 5. **Compare with the "before" picture.** Run the step 1 commands again and compare with `~/dr-backup/before-k3s.txt`: same Applications, same VMs, same Ingress hostnames. Open the apps in a browser and check the `notes` app shows its rows. Write in `notes/week-30.md` each step's time, and every place you improvised.
 
@@ -396,12 +414,16 @@ Time each step in `notes/week-30.md`. Follow the README.
    ```
    You should see the script create six VMs, then `verify.sh` report all nodes `Ready`. The cluster has a new certificate authority, so your old lab-kubeadm kubeconfig entries are useless. If the build script doesn't refresh them for you, replace them the same way as yesterday: delete the `lab-kubeadm` context, cluster and user, then fetch `/etc/kubernetes/admin.conf` from cp1, rename its context to `lab-kubeadm`, and merge (week 8 Day 3 has the merge commands). Check with `kubectl --context lab-kubeadm get nodes`.
 
-3. **Add the pre-GitOps layer** in the README's order. Each one as in the week where you first installed it:
+3. **Add the pre-GitOps layer** in the README's order. Each one as in the week where you first installed it. First switch context, then install the NFS CSI driver with its default StorageClass (week 11) and MetalLB (week 16), using the commands from your notes:
    ```bash
    kubectl config use-context lab-kubeadm
-   # NFS CSI driver + default StorageClass (week 11), MetalLB (week 16), then:
+   ```
+   When MetalLB's pods are running, apply its address pool:
+   ```bash
    kubectl apply -f clusters/lab-kubeadm/metallb/pool.yaml
-   # Gateway API CRDs (pinned version from your notes), then Istio:
+   ```
+   Next install the Gateway API CRDs (the pinned version from your notes), then Istio, and check the result:
+   ```bash
    clusters/lab-kubeadm/istio/install.sh
    istioctl version && kubectl -n istio-system get pods
    kubectl get storageclass
@@ -608,8 +630,8 @@ Keep `notes/week-30.md` open and write the clock time at each marked moment.
 ## Incident: bad web image tag and port
 - Change: PR #42 merged at 19:02. Image tag does not exist; Service targetPort 8081.
 - Impact: web returned 502 on both clusters; new pods ImagePullBackOff, old pods kept running.
-- Detection: 19:06 via curl and `argocd app get web` (4 minutes blind).
-- Recovery: `git revert -m 1 <sha>` merged at 19:11, healthy at 19:12 (10 minutes to recovery).
+- Detection: 19:06 via curl and Argo CD's app status (4 minutes blind).
+- Recovery: a revert of the merge commit (`-m 1`) merged at 19:11, healthy at 19:12 (10 minutes to recovery).
 - Prevention: a CI check that the image tag exists in the registry; a check that
   Service targetPort matches a containerPort.
 ```
@@ -677,8 +699,8 @@ A step without a check leaves the reader guessing whether it worked, and they fi
    | Data | Backed up how | Where | How often | Restore |
    |---|---|---|---|---|
    | etcd (lab-kubeadm) | week 9 timer | `/var/backups/etcd` on cp1, copied off | daily | week 9 procedure |
-   | `app` database | `pg_dump` | `~/dr-backup`, copied off | before each rebuild (or a timer) | `psql app < app.sql` |
-   | rocky1 `/data` | `tar` | `~/dr-backup`, copied off | before each rebuild | `tar -C /data -xzf` |
+   | `app` database | `pg_dump` | `~/dr-backup`, copied off | before each rebuild (or a timer) | load the dump back (Day 2, step 4) |
+   | rocky1 `/data` | `tar` | `~/dr-backup`, copied off | before each rebuild | unpack the tarball into `/data` (Day 2, step 4) |
    | keys | manual | off the host | when they change | `notes/rebuild.md` |
 
    Fill in *your* values. If a row says "before each rebuild", be honest in the README that this data is only as fresh as your last manual backup.
@@ -691,10 +713,11 @@ A step without a check leaves the reader guessing whether it worked, and they fi
    ```
 
 :::details Stuck? Reference README step with a check
-```markdown
-4. Install Argo CD from the pinned manifest.
-   Command: `kubectl apply -n argocd --server-side --force-conflicts -f clusters/lab-k3s/argocd/install.yaml`
-   Check: `kubectl -n argocd rollout status deploy/argocd-server` prints `successfully rolled out`.
+```bash A README step with its check
+# 4. Install Argo CD from the pinned manifest.
+kubectl apply -n argocd --server-side --force-conflicts -f clusters/lab-k3s/argocd/install.yaml
+# Check: this prints "successfully rolled out".
+kubectl -n argocd rollout status deploy/argocd-server
 ```
 :::
 
@@ -789,10 +812,21 @@ The CNCF's Certified GitOps Associate (CGOA) covers the ideas of this phase: pri
    ```
    You should see `phase-07-test` on the remote, then gone. A tag must be deleted in two places: your clone (`tag -d`) and the remote (`push --delete`). You'll need this the day a tag lands on the wrong commit.
 
-6. **Decide what happens to the lab.** Choose one and write it in `notes/phase-07.md`: keep both clusters running under GitOps, shut lab-kubeadm down to save memory (`for vm in worker2 worker1 cp3 cp2 cp1 lb1; do sudo virsh shutdown $vm; done`), or keep only the repo. Whatever you choose, the README says how to get it back. **Keep lab-k3s running if you go on to phase 8**: week 32 stores Terraform's state in it.
+6. **Decide what happens to the lab.** Choose one and write it in `notes/phase-07.md`: keep both clusters running under GitOps, shut lab-kubeadm down to save memory, or keep only the repo. To shut lab-kubeadm down:
+   ```bash
+   for vm in worker2 worker1 cp3 cp2 cp1 lb1; do sudo virsh shutdown $vm; done
+   ```
+   Whatever you choose, the README says how to get it back. **Keep lab-k3s running if you go on to phase 8**: week 32 stores Terraform's state in it.
 
 :::details Stuck? Reference README outline
-1. What this is, with a two-line diagram of both clusters. 2. Repo layout. 3. Ownership table. 4. Secrets approach. 5. Rebuild procedures with times. 6. Incident write-ups. 7. Milestone tags. 8. What I would do next.
+- What this is, with a two-line diagram of both clusters.
+- Repo layout.
+- Ownership table.
+- Secrets approach.
+- Rebuild procedures with times.
+- Incident write-ups.
+- Milestone tags.
+- What I would do next.
 :::
 
 ### Check yourself
@@ -801,7 +835,11 @@ Your measured times from this week. If the answer to the first half is "nearly",
 :::
 
 :::details Does `git tag -l` show every phase tag and `cka-passed`?
-It should list `phase-01-complete` through `phase-07-complete` and `cka-passed`. A missing one can be added later on the right commit with `git tag -a <name> <commit>`.
+It should list `phase-01-complete` through `phase-07-complete` and `cka-passed`. A missing one can be added later on the right commit (put the tag name and the commit's hash in place of the placeholders):
+
+```bash
+git tag -a <name> <commit>
+```
 :::
 
 :::details What's the difference between a branch and a tag?

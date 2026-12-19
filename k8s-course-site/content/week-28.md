@@ -155,7 +155,11 @@ spec:
            path: /spec/replicas
            value: 1
    ```
-   Run `kubectl kustomize apps/web/overlays/lab-kubeadm`. Depending on your Kustomize version you'll see either an error like `no matches for Id Deployment.v1.apps/webb` (for a strategic-merge patch) or, for this `target` form, **no error at all**: the patch simply applies to nothing. The second case is the dangerous one; check the rendered replica count to see whether your patch took effect. Fix the name.
+   Render the overlay:
+   ```bash
+   kubectl kustomize apps/web/overlays/lab-kubeadm
+   ```
+   Depending on your Kustomize version you'll see either an error like `no matches for Id Deployment.v1.apps/webb` (for a strategic-merge patch) or, for this `target` form, **no error at all**: the patch simply applies to nothing. The second case is the dangerous one; check the rendered replica count to see whether your patch took effect. Fix the name.
 
 6. **Commit.**
    ```bash
@@ -173,6 +177,7 @@ spec:
 | `clusters/lab-kubeadm/istio/` charts | lab-kubeadm | script | installed by `install.sh` before Flux |
 | `clusters/lab-kubeadm/istio/addons/` | lab-kubeadm | Flux (Day 4) | telemetry and addons |
 | `clusters/lab-kubeadm/kubevirt/` | lab-kubeadm | script | `install.sh` from week 26 |
+| `clusters/lab-kubeadm/vms/` | lab-kubeadm | manual, documented | `mig1` from week 26, kept stopped; apply by hand when needed |
 | `apps/bookinfo/` | lab-kubeadm | Flux (Day 4) | the mesh demo |
 | `apps/web/overlays/<cluster>` | each | that cluster's tool | Argo CD on lab-k3s, Flux on lab-kubeadm |
 | `apps/*/base` | both | the overlay's owner | shared bases, never applied directly |
@@ -320,7 +325,11 @@ spec:
        jsonPointers:
          - /spec/runStrategy
    ```
-   merge it through a pull request, and stop the VM again. This time it stays `Stopped`, and `argocd app get vms` still says `Synced`. Start it with `virtctl -n vms start rocky1`. Decide which behaviour you want for the gate VM (a VM that's always on because git says so, or a VM you can switch with `virtctl`), keep or remove the block accordingly, and write the choice and reason in `notes/ownership.md`.
+   merge it through a pull request, and stop the VM again. This time it stays `Stopped`, and `argocd app get vms` still says `Synced`. Start it again:
+   ```bash
+   virtctl -n vms start rocky1
+   ```
+   Decide which behaviour you want for the gate VM (a VM that's always on because git says so, or a VM you can switch with `virtctl`), keep or remove the block accordingly, and write the choice and reason in `notes/ownership.md`.
 
 5. **Check health.** Look at `argocd app get vms` and the UI's tree for rocky1. Recent Argo CD releases ship health checks for KubeVirt's `VirtualMachine` and CDI's `DataVolume`, so you should see them `Healthy` (or `Progressing` while a DataVolume imports). If your release shows no health for them, note it; Argo CD lets you add health checks for any kind with small Lua scripts in its `argocd-cm` ConfigMap ("resource health customisations"), which you can look into later.
 
@@ -480,7 +489,13 @@ Flux applies **everything** in the bootstrap path. If there's no `kustomization.
 To commit and add a deploy key, bootstrap needs a GitHub **token** with write access. It's used only during bootstrap. Afterwards the cluster keeps only the read-only deploy key. So: make a **fine-grained** token limited to the one repo, use it, then delete it.
 
 #### Interval, not instant
-Flux reconciles on an **interval** you set on each object (often 1 to 10 minutes): fetch, build, apply, prune. `flux reconcile ... --with-source` makes it go now. If a new commit fails to build, Flux marks the object `Ready False` with the error and leaves the cluster as it was at the last good commit.
+Flux reconciles on an **interval** you set on each object (often 1 to 10 minutes): fetch, build, apply, prune. This makes one object go now, instead of waiting:
+
+```bash
+flux reconcile kustomization flux-system --with-source
+```
+
+If a new commit fails to build, Flux marks the object `Ready False` with the error and leaves the cluster as it was at the last good commit.
 
 #### Words you just met
 
@@ -508,7 +523,10 @@ Flux reconciles on an **interval** you set on each object (often 1 to 10 minutes
    ✔ Kubernetes 1.3x.y >=1.3x.0-0
    ✔ prerequisites checks passed
    ```
-   If the Kubernetes check fails, your cluster is older than this Flux release supports; note both versions and pick an older Flux release (`flux` releases are listed with `gh release list -R fluxcd/flux2`).
+   If the Kubernetes check fails, your cluster is older than this Flux release supports; note both versions and pick an older Flux release. The releases are listed with:
+   ```bash
+   gh release list -R fluxcd/flux2
+   ```
 
 2. **Create a fine-grained token for `k8s-lab` only.** On GitHub: your avatar → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**. Set an expiry of 1 day, **Repository access: Only select repositories** → `k8s-lab`, and these repository permissions:
    - **Contents: Read and write** (to commit Flux's manifests);
@@ -560,7 +578,11 @@ Flux reconciles on an **interval** you set on each object (often 1 to 10 minutes
    flux reconcile kustomization flux-system --with-source
    flux get kustomizations
    ```
-   (`data` is indented by one space, which is invalid.) You should see `flux-system` with `READY False` and a message like `kustomize build failed: ... yaml: line 5: did not find expected key` or `MalformedYAMLError`. Check the cluster: `flux check` still passes and everything keeps running at the last good commit. Nothing was half-applied. Undo it the GitOps way, with a revert:
+   (`data` is indented by one space, which is invalid.) You should see `flux-system` with `READY False` and a message like `kustomize build failed: ... yaml: line 5: did not find expected key` or `MalformedYAMLError`. Check the cluster:
+   ```bash
+   flux check
+   ```
+   It still passes and everything keeps running at the last good commit. Nothing was half-applied. Undo it the GitOps way, with a revert:
    ```bash
    git switch main && git pull
    git log --oneline -2          # HEAD is the merge commit of the bad pull request
@@ -572,13 +594,17 @@ Flux reconciles on an **interval** you set on each object (often 1 to 10 minutes
    ```
    You should see `READY True` with the new revision. (This one time you push the revert straight to `main` to unblock things quickly; write in your notes whether you'd do that on a real team.)
 
-6. **Clean up the token and commit notes.** Delete the token on GitHub (same menu, **Delete**); the cluster doesn't need it any more. Check the deploy key Flux added is read-only with `gh repo deploy-key list -R $GITHUB_USER/k8s-lab` (it shows `read-only`). Then:
+6. **Clean up the token and commit notes.** Delete the token on GitHub (same menu, **Delete**); the cluster doesn't need it any more. Check the deploy key Flux added is read-only; the listing should show `read-only`. Then commit:
    ```bash
+   gh repo deploy-key list -R $GITHUB_USER/k8s-lab
    git add notes && git commit -m "notes: flux bootstrap"
    ```
 
 :::details Stuck? What a good bootstrap looks like
-`flux check` ends with `all checks passed`. `flux get sources git` shows `flux-system` Ready with a revision on `main`. `flux get kustomizations` shows `flux-system` Ready. The pulled commit adds `gotk-components.yaml`, `gotk-sync.yaml` and `kustomization.yaml` under `clusters/lab-kubeadm/flux/flux-system/`. `kubectl -n flux-system get pods` shows `source-controller`, `kustomize-controller`, `helm-controller` and `notification-controller` Running.
+`flux check` ends with `all checks passed`. `flux get sources git` shows `flux-system` Ready with a revision on `main`. `flux get kustomizations` shows `flux-system` Ready. The pulled commit adds `gotk-components.yaml`, `gotk-sync.yaml` and `kustomization.yaml` under `clusters/lab-kubeadm/flux/flux-system/`. Listing the pods shows `source-controller`, `kustomize-controller`, `helm-controller` and `notification-controller` Running:
+```bash
+kubectl -n flux-system get pods
+```
 :::
 
 ### Check yourself
@@ -718,7 +744,11 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
    flux get kustomizations bookinfo-routing
    istioctl analyze -A
    ```
-   You should see `READY True` (it applied fine: it's valid YAML) and then `istioctl analyze` report something like `Error [...] (HTTPRoute default/reviews) Referenced parent ... not found` (the exact code varies by Istio version). Traffic to reviews misbehaves exactly as in week 21. Fix it with a revert of the merge (`git revert -m 1 <merge-sha>`, through a pull request) and reconcile. The lesson: **GitOps rolls out mistakes as reliably as fixes.** Ready means "applied", not "correct". Next week adds checks that run before merge.
+   You should see `READY True` (it applied fine: it's valid YAML) and then `istioctl analyze` report something like `Error [...] (HTTPRoute default/reviews) Referenced parent ... not found` (the exact code varies by Istio version). Traffic to reviews misbehaves exactly as in week 21. Fix it with a revert of the merge, through a pull request (put the merge commit's hash in place of `<merge-sha>`), then reconcile:
+   ```bash
+   git revert -m 1 <merge-sha>
+   ```
+   The lesson: **GitOps rolls out mistakes as reliably as fixes.** Ready means "applied", not "correct". Next week adds checks that run before merge.
 
 6. **Commit.**
    ```bash
@@ -858,9 +888,24 @@ spec:
 ```
 
 #### Pausing the thermostat in an emergency
-Sometimes you must change something by hand now (scale up during an incident) and fix git afterwards. If the GitOps tool is still running, it undoes your change. Both tools have a pause:
-- **Flux**: `flux suspend kustomization web` sets `spec.suspend: true` on that one object; Flux stops reconciling it. `flux resume kustomization web` restarts it, and the next reconcile puts git's state back. Flux applies with server-side apply and only owns the fields it wrote, so the `suspend` field you set isn't reverted by the parent `flux-system` Kustomization.
-- **Argo CD**: turn off automated sync for the Application (`argocd app set web --sync-policy none`). But `web` is a child of `root`, and the root's self-heal compares the Application object with git: it will put `automated` straight back. So in Argo CD you pause the **root first**, then the child. That's a real difference worth writing down.
+Sometimes you must change something by hand now (scale up during an incident) and fix git afterwards. If the GitOps tool is still running, it undoes your change. Both tools have a pause.
+
+**Flux** sets `spec.suspend: true` on that one object, and stops reconciling it. Resuming restarts it, and the next reconcile puts git's state back:
+
+```bash
+flux suspend kustomization web
+flux resume kustomization web
+```
+
+Flux applies with server-side apply and only owns the fields it wrote, so the `suspend` field you set isn't reverted by the parent `flux-system` Kustomization.
+
+**Argo CD** pauses by turning off automated sync for the Application:
+
+```bash
+argocd app set web --sync-policy none
+```
+
+But `web` is a child of `root`, and the root's self-heal compares the Application object with git: it will put `automated` straight back. So in Argo CD you pause the **root first**, then the child. That's a real difference worth writing down.
 
 #### The translation table
 By now you can line the tools up:
@@ -893,9 +938,16 @@ By now you can line the tools up:
    GW=$(kubectl -n web get gateway web -o jsonpath='{.status.addresses[0].value}'); echo $GW
    curl -s -H 'Host: web.lab.test' http://$GW/ | head -5
    ```
-   You should see `web` `READY True`, a Gateway `web` with `PROGRAMMED True` and an address from the MetalLB pool (for example `192.168.122.201`), the HTTPRoute, one pod, and your lab-kubeadm page message from curl. If the Gateway has no address, check `kubectl -n web get svc`: Istio creates a LoadBalancer Service `web-istio` for it, which MetalLB must fill.
+   You should see `web` `READY True`, a Gateway `web` with `PROGRAMMED True` and an address from the MetalLB pool (for example `192.168.122.201`), the HTTPRoute, one pod, and your lab-kubeadm page message from curl. If the Gateway has no address, check the Services: Istio creates a LoadBalancer Service `web-istio` for it, which MetalLB must fill:
+   ```bash
+   kubectl -n web get svc
+   ```
 
-2. **Manage podinfo with a Flux HelmRelease.** Pick the chart version with `helm search repo podinfo/podinfo --versions | head -3`, write `clusters/lab-kubeadm/flux/podinfo.yaml` with a `Namespace` `demo`, the HelmRepository and the HelmRelease (annotated above; full file in the reference solution), with a `ui.message` different from lab-k3s. Merge and check:
+2. **Manage podinfo with a Flux HelmRelease.** Pick the chart version (use the top `CHART VERSION`; if the repo isn't known on this host, add it first as in week 2):
+   ```bash
+   helm search repo podinfo/podinfo --versions | head -3
+   ```
+   Then write `clusters/lab-kubeadm/flux/podinfo.yaml` with a `Namespace` `demo`, the HelmRepository and the HelmRelease (annotated above; full file in the reference solution), with a `ui.message` different from lab-k3s. Merge and check:
    ```bash
    flux reconcile source git flux-system
    flux get sources helm -A
@@ -906,7 +958,7 @@ By now you can line the tools up:
 
 3. **One pull request, two clusters.** Make one change in `apps/web/base`, for example add a label `team: lab` to the Deployment's pod template, through a single pull request. After merging:
    ```bash
-   argocd app get web --refresh | head -8                        # lab-k3s, via Argo CD
+   argocd --kube-context lab-k3s app get web --refresh | head -8   # lab-k3s, via Argo CD
    flux --context lab-kubeadm reconcile kustomization web --with-source
    kubectl --context lab-k3s -n web get pods --show-labels | head -3
    kubectl --context lab-kubeadm -n web get pods --show-labels | head -3
@@ -1006,7 +1058,14 @@ Flux's helm-controller installs the chart with Helm, which records a release. Ar
 :::
 
 :::details How do you make a temporary manual change with each tool without it being reverted?
-Flux: `flux suspend kustomization <name>`, change, then `flux resume`. Argo CD: turn off automated sync on the parent (root) first, then on the child Application, change, then turn the root back on (which restores the child from git).
+Flux: suspend the Kustomization, make the change, then resume it:
+
+```bash
+flux suspend kustomization web
+flux resume kustomization web
+```
+
+Argo CD: turn off automated sync on the parent (root) first, then on the child Application, make the change, then turn the root back on (which restores the child from git).
 :::
 
 :::details After one pull request to `apps/web/base`, what differed between the two clusters, and why?
@@ -1102,7 +1161,10 @@ An object with no sticker was made by something else: Kubernetes itself, K3s, an
    kubectl --context lab-kubeadm -n web get cm -o json | jq -r '.items[]
      | select(.metadata.labels["kustomize.toolkit.fluxcd.io/name"] == null) | .metadata.name'
    ```
-   You should see `kube-root-ca.crt` and `stray`. `stray` is invisible to Flux: it's not in git, so Flux doesn't prune it (Flux only deletes objects it labelled), and it would silently vanish in a rebuild. That's exactly what the inventory is for. Delete it: `kubectl --context lab-kubeadm -n web delete configmap stray`.
+   You should see `kube-root-ca.crt` and `stray`. `stray` is invisible to Flux: it's not in git, so Flux doesn't prune it (Flux only deletes objects it labelled), and it would silently vanish in a rebuild. That's exactly what the inventory is for. Delete it:
+   ```bash
+   kubectl --context lab-kubeadm -n web delete configmap stray
+   ```
 
 6. **Commit, push, open a pull request and merge.**
    ```bash
@@ -1110,7 +1172,12 @@ An object with no sticker was made by something else: Kubernetes itself, K3s, an
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
-   After the merge, check both tools are happy: `argocd --kube-context lab-k3s app list` shows everything `Synced`/`Healthy`, and `flux --context lab-kubeadm get kustomizations` shows everything `READY True`.
+   After the merge, check both tools are happy:
+   ```bash
+   argocd --kube-context lab-k3s app list
+   flux --context lab-kubeadm get kustomizations
+   ```
+   The first should show everything `Synced`/`Healthy`, and the second everything `READY True`.
 
 :::details Stuck? Reference classification
 | Object | Class | Action |
