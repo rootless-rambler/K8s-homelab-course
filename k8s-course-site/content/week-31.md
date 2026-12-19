@@ -64,7 +64,7 @@ Where the analogy breaks: Terraform doesn't actually look in the whole fridge. I
 4. **`terraform destroy`**: removes everything the state lists.
 
 #### Providers and resources
-Terraform itself knows nothing about files, VMs or Kubernetes. A **provider** is a plugin that talks to one API: the `local` provider manages files on this machine, the `kubernetes` provider talks to a Kubernetes API server, the `libvirt` provider (week 33) talks to libvirt. Providers are downloaded from the **Terraform Registry** by their **source address**, such as `hashicorp/local` (publisher/name).
+Terraform itself knows nothing about files, VMs or Kubernetes. A **provider** is a plugin that talks to one API: the `local` provider manages files on this machine, the `kubernetes` provider talks to a Kubernetes API server, the `libvirt` provider (week 34) talks to libvirt. Providers are downloaded from the **Terraform Registry** by their **source address**, such as `hashicorp/local` (publisher/name).
 
 A **resource** is one thing a provider creates and Terraform owns. Read today's configuration:
 
@@ -127,7 +127,11 @@ In 2023 HashiCorp moved Terraform to the Business Source License, which isn't op
    sudo dnf install -y terraform
    terraform version
    ```
-   You should see something like `Terraform v1.1x.y on linux_amd64`. If `dnf --version` says 5, the repo command is `sudo dnf config-manager addrepo --from-repofile=https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo`. If `dnf install` can't find packages for your release, HashiCorp may not have published for Rocky 10 yet: download the Linux amd64 zip from HashiCorp's Terraform install page instead and put the `terraform` binary in `~/.local/bin`.
+   You should see something like `Terraform v1.1x.y on linux_amd64`. If `dnf --version` says 5, the `config-manager` syntax is different, so use this line instead of the `--add-repo` one:
+   ```bash
+   sudo dnf config-manager addrepo --from-repofile=https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo
+   ```
+   If `dnf install` can't find packages for your release, HashiCorp may not have published for Rocky 10 yet: download the Linux amd64 zip from HashiCorp's Terraform install page instead and put the `terraform` binary in `~/.local/bin`.
 
    Turn on tab completion (it adds a line to `~/.bashrc`):
    ```bash
@@ -176,7 +180,12 @@ In 2023 HashiCorp moved Terraform to the Business Source License, which isn't op
    selections it made above.
    Terraform has been successfully initialized!
    ```
-   Your version number may be newer. Look at what it left: `ls -a` shows `.terraform/` and `.terraform.lock.hcl`, and `cat .terraform.lock.hcl` shows the version and a list of `hashes`.
+   Your version number may be newer. Look at what it left:
+   ```bash
+   ls -a
+   cat .terraform.lock.hcl
+   ```
+   `ls -a` shows `.terraform/` and `.terraform.lock.hcl`, and the lock file shows the version and a list of `hashes`.
 
    ```bash
    terraform plan
@@ -220,7 +229,10 @@ In 2023 HashiCorp moved Terraform to the Business Source License, which isn't op
    cd ~/k8s-lab && git add .gitignore iac && git status --short
    git commit -m "feat: terraform installed, first local config"
    ```
-   `git status --short` should list `.gitignore`, `iac/learn/01-local/.terraform.lock.hcl` and `iac/learn/01-local/main.tf`, and never `terraform.tfstate` or `.terraform/`. If it does list them, your `.gitignore` lines didn't save: check `tail .gitignore`.
+   `git status --short` should list `.gitignore`, `iac/learn/01-local/.terraform.lock.hcl` and `iac/learn/01-local/main.tf`, and never `terraform.tfstate` or `.terraform/`. If it does list them, your `.gitignore` lines didn't save. Check them with:
+   ```bash
+   tail .gitignore
+   ```
 
 ### Check yourself
 :::details What are the four commands in the core loop, and which one changes nothing?
@@ -404,7 +416,11 @@ The `random` provider makes random values: `random_pet` makes readable names lik
    │
    │ env must be dev or prod.
    ```
-   Read it top to bottom: what went wrong, which file and line, the value it got, and your own message. Now put `length = "two"` in `terraform.tfvars` and run `terraform plan`. You should see an error saying the value is invalid because `a number is required`. Remove that line again and run `terraform plan` to confirm `No changes.`
+   Read it top to bottom: what went wrong, which file and line, the value it got, and your own message. Now put `length = "two"` in `terraform.tfvars` and plan again:
+   ```bash
+   terraform plan
+   ```
+   You should see an error saying the value is invalid because `a number is required`. Remove that line again and re-run the same command to confirm `No changes.`
 
 6. **Commit.**
    ```bash
@@ -593,7 +609,11 @@ Run both before every commit from now on.
    ```
    You should see `local_file.team[0]`, `local_file.team[1]` and `local_file.team[2]`.
 
-2. **Remove the first team and read the plan.** Change `teams` to `["data", "cache"]` and run `terraform plan` (don't apply). Look for lines starting with `#`:
+2. **Remove the first team and read the plan.** Change `teams` to `["data", "cache"]` and plan (don't apply):
+   ```bash
+   terraform plan
+   ```
+   Look for lines starting with `#`:
    ```text Expected output, roughly
      # local_file.team[0] must be replaced
      # local_file.team[1] must be replaced
@@ -624,7 +644,10 @@ Run both before every commit from now on.
    terraform output hosts
    ls out/hosts/
    ```
-   You should see a map like `{ "cp1" = "192.168.122.11", "lb1" = "192.168.122.10", ... }` and one file per host. If you see `Invalid index` on `split(" ", line)[1]`, a line in `infra/hosts` has only one word or an extra blank with spaces: look at the file with `cat -A infra/hosts`.
+   You should see a map like `{ "cp1" = "192.168.122.11", "lb1" = "192.168.122.10", ... }` and one file per host. If you see `Invalid index` on `split(" ", line)[1]`, a line in `infra/hosts` has only one word or an extra blank with spaces. Look at the file, where `-A` shows tabs and line ends:
+   ```bash
+   cat -A ~/k8s-lab/infra/hosts
+   ```
 
 5. **Break it on purpose: two mistakes `validate` catches.** Add `count = 2` to the `local_file.host` block (next to `for_each`) and run:
    ```bash
@@ -765,7 +788,7 @@ Since week 27, apps on lab-k3s belong to Argo CD. If Terraform and Argo CD both 
 | Drift | Reality changed behind Terraform's back; seen at the next plan |
 
 ### Do
-1. **Write the providers file.** Check the current major versions first: on the Terraform Registry, open `hashicorp/kubernetes` and `hashicorp/helm` and note the latest version of each. This page uses `~> 3.0` for both. If the kubernetes provider's latest is still `2.x` when you read this, use `~> 2.x` with that minor number (the `_v1` resources and the block syntax are the same). The helm provider's syntax in this page is the 3.x syntax. Type `iac/learn/03-lab-k3s/providers.tf` from the annotated version.
+1. **Write the providers file.** Check the current major versions first: on the Terraform Registry, open `hashicorp/kubernetes` and `hashicorp/helm` and note the latest version of each. This page uses `~> 3.0` for both. If the kubernetes provider's latest is still `2.x` when you read this, use `~> 2.N` with that minor number (the `_v1` resources and the block syntax are the same). The helm provider's syntax in this page is the 3.x syntax. Type `iac/learn/03-lab-k3s/providers.tf` from the annotated version.
 
 2. **Write the configuration.** In `iac/learn/03-lab-k3s/main.tf` add:
    - variables `kubeconfig` (default `"~/.kube/config"`), `context` (default `"lab-k3s"`) and `greeting` (default `"hello"`);
@@ -789,7 +812,10 @@ Since week 27, apps on lab-k3s belong to Argo CD. If Terraform and Argo CD both 
    ```
    You should see the ConfigMap with your two keys and the `managed-by: terraform` label; a state list of `data.kubernetes_service_v1.traefik`, `kubernetes_config_map_v1.settings` and `kubernetes_namespace_v1.demo`; and your host's IP (K3s's built-in load balancer gives Traefik the node's address). `"none"` means the lookup found no address.
 
-4. **An in-place update.** Set `greeting = "hello from week 31"` in `terraform.tfvars` and run `terraform plan`:
+4. **An in-place update.** Set `greeting = "hello from week 31"` in `terraform.tfvars` and plan:
+   ```bash
+   terraform plan
+   ```
    ```text Expected output, roughly
      # kubernetes_config_map_v1.settings will be updated in-place
      ~ resource "kubernetes_config_map_v1" "settings" {
@@ -822,7 +848,11 @@ Since week 27, apps on lab-k3s belong to Argo CD. If Terraform and Argo CD both 
    ```bash
    terraform plan -var context=does-not-exist
    ```
-   You should see an error from the provider saying the context was not found. Now clean up: `terraform apply` (puts the ConfigMap back, removes `EXTRA`), and `kubectl --context lab-k3s -n tf-demo delete configmap handmade`.
+   You should see an error from the provider saying the context was not found. Now clean up. Apply puts the ConfigMap back and removes `EXTRA`; then delete the hand-made one:
+   ```bash
+   terraform apply
+   kubectl --context lab-k3s -n tf-demo delete configmap handmade
+   ```
 
 6. **Commit.**
    ```bash
@@ -1009,8 +1039,13 @@ Deployment:       replicas: 5 (changed by kubectl)             <- Terraform does
    ```
    You should see `"Deployed by Terraform"`. The `&` runs the port-forward in the background and `kill %1` stops it.
 
-4. **Upgrade through Terraform.** Change `ui.message` to something else and run `terraform plan`. You should see `helm_release.podinfo will be updated in-place` with a `~ values` change showing the old and new YAML. Apply, then:
+4. **Upgrade through Terraform.** Change `ui.message` to something else and plan:
    ```bash
+   terraform plan
+   ```
+   You should see `helm_release.podinfo will be updated in-place` with a `~ values` change showing the old and new YAML. Apply, then look at the history:
+   ```bash
+   terraform apply
    helm --kube-context lab-k3s -n tf-demo history podinfo
    ```
    You should see revision 2, `deployed`, and revision 1 `superseded`. Terraform ran a `helm upgrade`.
@@ -1019,7 +1054,11 @@ Deployment:       replicas: 5 (changed by kubectl)             <- Terraform does
    ```bash
    terraform apply -var podinfo_version=0.0.1
    ```
-   You should see the plan, then after `yes` an error like `chart "podinfo" version "0.0.1" not found in https://stefanprodan.github.io/podinfo repository`. The release is unchanged (check `helm history`). Run `terraform plan` to confirm the configuration still says your real version and nothing is pending.
+   You should see the plan, then after `yes` an error like `chart "podinfo" version "0.0.1" not found in https://stefanprodan.github.io/podinfo repository`. The release is unchanged. Check, and plan again to confirm the configuration still says your real version and nothing is pending:
+   ```bash
+   helm --kube-context lab-k3s -n tf-demo history podinfo
+   terraform plan
+   ```
 
    Now change something inside the release:
    ```bash
@@ -1111,8 +1150,11 @@ variable "teams" {
     pods   = number          # e.g. 20
   }))
 }
+```
 
-# terraform.tfvars
+and `terraform.tfvars` sets the values:
+
+```hcl terraform.tfvars
 teams = {
   web  = { cpu = "2", memory = "2Gi", pods = 20 }
   data = { cpu = "1", memory = "4Gi", pods = 10 }
@@ -1127,10 +1169,10 @@ A **ResourceQuota** (week 3) is a spending limit for a namespace: the total CPU 
 #### Saved plans: what was reviewed is what gets applied
 Normally `terraform apply` makes a fresh plan and asks you to confirm. In a team, that's a problem: the plan someone reviewed this morning may not be the plan that runs this afternoon (the code or the real world changed in between). A **saved plan** fixes that:
 
-```text
-terraform plan -out=tfplan     -> writes the exact actions to a file
-terraform show tfplan          -> anyone can read it (review)
-terraform apply tfplan         -> applies exactly that, no second prompt
+```bash
+terraform plan -out=tfplan     # writes the exact actions to a file
+terraform show tfplan          # anyone can read it (review)
+terraform apply tfplan         # applies exactly that, no second prompt
 ```
 
 `apply tfplan` doesn't ask "yes?" because the review *was* the confirmation. And if the state changed since the plan was made (someone else applied), Terraform refuses: the plan is **stale**. CI pipelines work this way. A saved plan can contain sensitive values, which is why `.gitignore` excludes it.
@@ -1177,7 +1219,14 @@ Write the start time of each task in `notes/week-31.md`.
    ```
    You should see `Plan: 9 to add` and `Saved the plan to: tfplan`; `apply tfplan` runs with no prompt and ends `Resources: 9 added`. Then three `team-*` namespaces, and the `team-ml` quota with `Used 0` against your limits.
 
-4. **Change one team, remove another (20 min).** Raise `data`'s memory and delete the `ml` line, then `terraform plan`. Before reading the answer, predict how many resources change and how many are destroyed. Apply it.
+4. **Change one team, remove another (20 min).** Raise `data`'s memory and delete the `ml` line, then plan:
+   ```bash
+   terraform plan
+   ```
+   Before reading the answer, predict how many resources change and how many are destroyed. Then apply it:
+   ```bash
+   terraform apply
+   ```
 
 5. **Break it on purpose: a stale plan, and the quota (25 min).**
    ```bash
@@ -1293,7 +1342,7 @@ Quota is checked by the API server when the pod is created. A pod that would exc
 :::
 
 :::details How long did a full destroy and rebuild take, and what would make it faster?
-Your measured times; usually seconds, dominated by namespace deletion. Fewer objects or a faster API won't matter much here; for VMs in week 33 the times get much longer.
+Your measured times; usually seconds, dominated by namespace deletion. Fewer objects or a faster API won't matter much here; for VMs in week 34 the times get much longer.
 :::
 
 Docs: tfplan tfapply tfshow tfdestroy tfforeach

@@ -63,19 +63,31 @@ Docs: itm igw
 
 ## Commands: Commands and manifests
 
-```bash Install ambient and enrol Bookinfo
+```bash Install ambient with istioctl
 istioctl install --set profile=ambient --skip-confirmation
-# Gateway API CRDs: set GW to the version the Istio docs give
-kubectl get crd gateways.gateway.networking.k8s.io || \
-  kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/$GW/standard-install.yaml
+```
 
+Install the Gateway API CRDs if they are missing. Set `GW` to the version the Istio docs give:
+
+```bash Gateway API CRDs
+export GW=vX.Y.Z
+kubectl get crd gateways.gateway.networking.k8s.io || \
+  kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/$GW/standard-install.yaml
+```
+
+Deploy Bookinfo, put it in the mesh and add a waypoint:
+
+```bash Bookinfo and the waypoint
 kubectl apply -f samples/bookinfo/platform/kube/bookinfo.yaml
 kubectl apply -f samples/bookinfo/platform/kube/bookinfo-versions.yaml
 kubectl apply -f samples/bookinfo/gateway-api/bookinfo-gateway.yaml
 kubectl label namespace default istio.io/dataplane-mode=ambient
 istioctl waypoint apply -n default --enroll-namespace   # adds L7
+```
 
-# the Helm way
+The Helm way to install ambient:
+
+```bash Install ambient with Helm
 helm install istio-base istio/base -n istio-system --create-namespace
 helm install istiod istio/istiod -n istio-system --set profile=ambient
 helm install istio-cni istio/cni -n istio-system --set profile=ambient
@@ -144,17 +156,27 @@ spec:
     - {name: v2, labels: {version: v2}}
 ```
 
-```bash Diagnostics, sidecar mode and canary upgrade
+```bash Diagnostics
 istioctl analyze -A
 istioctl proxy-status
 istioctl ztunnel-config workloads
 istioctl ztunnel-config certificates
 
-kubectl label namespace legacy istio-injection=enabled   # sidecar mode
-kubectl rollout restart deploy -n legacy                  # pods need a restart
+```
 
+Sidecar mode: label the namespace, then restart its pods so they get a sidecar:
+
+```bash Sidecar injection
+kubectl label namespace legacy istio-injection=enabled
+kubectl rollout restart deploy -n legacy
+```
+
+Canary upgrade: install a second revision beside the old one, then move the `default` tag to it and check:
+
+```bash Canary upgrade
 istioctl install --set revision=canary --set profile=ambient
-# move namespaces to the new revision, check, then remove the old one
+istioctl tag set default --revision canary --overwrite
+istioctl tag list
 ```
 
 ## Gate: Secure mesh app

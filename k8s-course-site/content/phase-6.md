@@ -74,28 +74,31 @@ export VERSION=$(curl -s https://storage.googleapis.com/kubevirt-prow/release/ku
 kubectl create -f https://github.com/kubevirt/kubevirt/releases/download/$VERSION/kubevirt-operator.yaml
 kubectl create -f https://github.com/kubevirt/kubevirt/releases/download/$VERSION/kubevirt-cr.yaml
 kubectl -n kubevirt wait kv kubevirt --for condition=Available --timeout=10m
+```
 
-# only if there is no /dev/kvm:
+Only if the host has no `/dev/kvm`, turn on software emulation (slow, last resort):
+
+```bash Emulation fallback
 kubectl -n kubevirt patch kubevirt kubevirt --type=merge \
   -p '{"spec":{"configuration":{"developerConfiguration":{"useEmulation":true}}}}'
 ```
 
-```yaml A Rocky VM with an imported disk and cloud-init
+```yaml A Rocky Linux 10 VM with an imported disk and cloud-init
 apiVersion: kubevirt.io/v1
 kind: VirtualMachine
-metadata: {name: rocky-vm}
+metadata: {name: rocky1}
 spec:
   runStrategy: Always
   dataVolumeTemplates:
-    - metadata: {name: rocky-root}
+    - metadata: {name: rocky1-root}
       spec:
         storage:
           resources: {requests: {storage: 20Gi}}
         source:
           http:
-            url: https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2
+            url: https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2
   template:
-    metadata: {labels: {app: rocky-vm}}
+    metadata: {labels: {app: rocky1}}
     spec:
       domain:
         cpu: {cores: 2}
@@ -106,7 +109,7 @@ spec:
             - {name: cloudinit, disk: {bus: virtio}}
       volumes:
         - name: root
-          dataVolume: {name: rocky-root}
+          dataVolume: {name: rocky1-root}
         - name: cloudinit
           cloudInitNoCloud:
             userData: |
@@ -118,13 +121,13 @@ spec:
 
 ```bash Drive it with virtctl
 kubectl get vm,vmi
-kubectl get pods -l kubevirt.io/domain=rocky-vm     # the virt-launcher pod
-virtctl stop rocky-vm && virtctl start rocky-vm
-virtctl console rocky-vm                            # Ctrl+] to leave
-virtctl ssh rocky@vm/rocky-vm
-virtctl expose vm rocky-vm --name=rocky-ssh --port=22 --type=NodePort
-virtctl expose vm rocky-vm --name=rocky-web --port=80
-virtctl migrate rocky-vm                            # needs RWX storage and 2+ nodes
+kubectl get pods -l kubevirt.io/domain=rocky1     # the virt-launcher pod
+virtctl stop rocky1 && virtctl start rocky1
+virtctl console rocky1                            # Ctrl+] to leave
+virtctl ssh rocky@vm/rocky1
+virtctl expose vm rocky1 --name=rocky-ssh --port=22 --type=NodePort
+virtctl expose vm rocky1 --name=rocky-web --port=80
+virtctl migrate rocky1                            # needs RWX storage and 2+ nodes
 ```
 
 ## Gate: VM beside a pod

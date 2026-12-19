@@ -12,7 +12,7 @@ links: argo flux ogo cgoa
 Make git the source of truth, so a tool running in each cluster keeps it matching the repo and you can rebuild everything from scratch.
 
 ## Intro
-Start with Argo CD, because its UI shows what is happening while you learn, then try Flux for comparison. Both watch a git repo and apply what's in it. The CNCF Certified GitOps Associate exam is optional.
+Start with Argo CD, because its UI shows what is happening while you learn, then try Flux for comparison. Both watch a git repo and apply what's in it. The mental model for the whole phase: git is the only input, an agent in the cluster is the only writer, and a rebuild from scratch is the test. The CNCF Certified GitOps Associate exam is optional.
 
 ## Concepts: What you need to understand
 
@@ -65,12 +65,6 @@ Undoing a bad change means `git revert`, which adds a new commit that cancels th
 
 Docs: kubeconform grevert
 
-### How to learn this phase
-- **Mental model:** git is the only input, an agent in the cluster is the only writer, and a rebuild is the test.
-- **Inspect:** `argocd app list`, `argocd app diff <app>`, `flux get kustomizations`, `kubeconform -strict`.
-- **Recall:** each week, write the bootstrap steps from memory before opening your procedure.
-- **Log:** every improvised step in `notes/mistakes.md`, then fix the README.
-
 ## Commands: Commands and manifests
 
 ```bash Install Argo CD
@@ -99,15 +93,23 @@ spec:
     syncOptions: [CreateNamespace=true]
 ```
 
-```bash SOPS and age
+```bash Make an age key
+mkdir -p ~/.config/sops/age
 age-keygen -o ~/.config/sops/age/keys.txt
+```
 
-# .sops.yaml at the repo root
+Put the public key it prints into `.sops.yaml` at the repo root:
+
+```yaml .sops.yaml
 creation_rules:
   - path_regex: .*secret.*\.yaml$
     encrypted_regex: ^(data|stringData)$
     age: age1yourpublickey...
+```
 
+Then encrypt the secret file and commit it:
+
+```bash Encrypt and commit
 sops --encrypt --in-place apps/db/overlays/lab-k3s/db-secret.yaml
 git add apps/db && git commit -m "feat: encrypted db secret"
 ```

@@ -116,9 +116,15 @@ Terragrunt runs `tofu` if it finds it on your `PATH`, otherwise `terraform`. If 
    install -m 0755 terragrunt_linux_amd64 ~/.local/bin/terragrunt
    terragrunt --version
    ```
-   You should see `terragrunt_linux_amd64: OK` from the checksum line, then something like `terragrunt version v0.9x.y` (or `v1.x` if 1.0 is out by the time you read this). If the checksum says `FAILED`, delete the file and download it again; never install a binary that fails the check. If `terragrunt: command not found`, `~/.local/bin` isn't on your `PATH`: log out and in, or add `export PATH=$HOME/.local/bin:$PATH` to `~/.bashrc`.
+   You should see `terragrunt_linux_amd64: OK` from the checksum line, then something like `terragrunt version v0.9x.y` (or `v1.x` if 1.0 is out by the time you read this). If the checksum says `FAILED`, delete the file and download it again; never install a binary that fails the check. If `terragrunt: command not found`, `~/.local/bin` isn't on your `PATH`: log out and in, or add it yourself:
+   ```bash
+   echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.bashrc && source ~/.bashrc
+   ```
 
-   If OpenTofu is installed too and you want Terraform: `echo 'export TG_TF_PATH=terraform' >> ~/.bashrc && source ~/.bashrc`.
+   If OpenTofu is installed too and you want Terraform to be the one Terragrunt runs:
+   ```bash
+   echo 'export TG_TF_PATH=terraform' >> ~/.bashrc && source ~/.bashrc
+   ```
 
 2. **Write the first unit.** Type the annotated unit above into `iac/live/dev/namespace/terragrunt.hcl` (comments optional). It keeps local state for today; tomorrow it moves to lab-k3s.
 
@@ -132,7 +138,7 @@ Terragrunt runs `tofu` if it finds it on your `PATH`, otherwise `terraform`. If 
    terragrunt apply                      # type yes
    find .terragrunt-cache -maxdepth 3 -name '*.tf' | head
    cat $(find .terragrunt-cache -name provider.tf | head -1)
-   kubectl get ns dev-podinfo --show-labels
+   kubectl --context lab-k3s get ns dev-podinfo --show-labels
    ```
    The `find` shows a copy of your module files plus `provider.tf` deep inside the cache. That's where Terraform really ran. The namespace has `lab.example/env=dev` among its labels.
 
@@ -149,7 +155,7 @@ Terragrunt runs `tofu` if it finds it on your `PATH`, otherwise `terraform`. If 
    terragrunt hcl validate --inputs
    terragrunt plan
    ```
-   The first reports that the required variable `name` has no value, before Terraform runs at all. The second fails inside Terraform with `Error: No value for required variable`. What it teaches: Terragrunt can check inputs against a module's variables cheaply. (If your version rejects `--inputs`, check `terragrunt hcl validate --help`.) Put the line back, then remove today's objects, since tomorrow the unit starts again with remote state:
+   The first reports that the required variable `name` has no value, before Terraform runs at all. The second fails inside Terraform with `Error: No value for required variable`. What it teaches: Terragrunt can check inputs against a module's variables cheaply. (If your version rejects `--inputs`, see the options with `terragrunt hcl validate --help`.) Put the line back, then remove today's objects, since tomorrow the unit starts again with remote state:
    ```bash
    terragrunt destroy                    # type yes
    ```
@@ -159,7 +165,10 @@ Terragrunt runs `tofu` if it finds it on your `PATH`, otherwise `terraform`. If 
    cd ~/k8s-lab && git add iac && git status --short
    git commit -m "feat: first terragrunt unit"
    ```
-   Check the status list doesn't contain `.terragrunt-cache/` or a `terraform.tfstate`. If it does, add `.terragrunt-cache/` and `*.tfstate*` to `.gitignore`, `git rm -r --cached` the file, and commit again.
+   Check the status list doesn't contain `.terragrunt-cache/` or a `terraform.tfstate`. If it does, add `.terragrunt-cache/` and `*.tfstate*` to `.gitignore`, untrack the offending path, and commit again:
+   ```bash
+   git rm -r --cached PATH_THAT_SHOULD_NOT_BE_THERE
+   ```
 
 ### Check yourself
 
@@ -308,7 +317,7 @@ A unit can include several files, each with a label. `_common/k8s-providers.hcl`
    cd ~/k8s-lab/iac/live/dev/namespace
    rm -rf .terragrunt-cache terraform.tfstate*     # start clean: no local state from Day 1
    terragrunt apply                                # type yes
-   kubectl -n tfstate get secret tfstate-default-dev-namespace
+   kubectl --context lab-k3s -n tfstate get secret tfstate-default-dev-namespace
    cat $(find .terragrunt-cache -name backend.tf | head -1)
    ```
    You should see the Secret listed, and a generated `backend.tf` containing literal values, roughly:
@@ -327,7 +336,10 @@ A unit can include several files, each with a label. `_common/k8s-providers.hcl`
    ```bash
    terragrunt render | head -40
    ```
-   You should see `inputs` with `name = "dev-podinfo"`, the `remote_state` block and both `generate` blocks in one place. If `render` isn't in your version, try `terragrunt info print`.
+   You should see `inputs` with `name = "dev-podinfo"`, the `remote_state` block and both `generate` blocks in one place. If `render` isn't in your version, try this instead:
+   ```bash
+   terragrunt info print
+   ```
 
 4. **Format.**
    ```bash
@@ -337,9 +349,20 @@ A unit can include several files, each with a label. `_common/k8s-providers.hcl`
    `--diff` shows what would change; the second command changes it. Like `terraform fmt`, it only fixes spacing.
 
 5. **Break it twice.**
-   First, in `root.hcl` change `secret_suffix` to just `path_relative_to_include()` (no `replace`) and run `terragrunt plan` in `dev/namespace`. Terragrunt sees the backend changed and runs init, which fails with an error about an invalid Secret name, because `tfstate-default-dev/namespace` contains a slash. What it teaches: generated names must still be valid Kubernetes names. Put the `replace` back (and run `terragrunt init -reconfigure` if it complains the backend changed).
+   First, in `root.hcl` change `secret_suffix` to just `path_relative_to_include()` (no `replace`) and plan in `dev/namespace`:
+   ```bash
+   cd ~/k8s-lab/iac/live/dev/namespace && terragrunt plan
+   ```
+   Terragrunt sees the backend changed and runs init, which fails with an error about an invalid Secret name, because `tfstate-default-dev/namespace` contains a slash. What it teaches: generated names must still be valid Kubernetes names. Put the `replace` back. If it complains the backend changed, run:
+   ```bash
+   terragrunt init -reconfigure
+   ```
 
-   Second, rename `root.hcl` to `terragrunt.hcl`, change the unit's include to `find_in_parent_folders()` with no argument, and run `terragrunt plan`. You should see a deprecation warning about using `terragrunt.hcl` as the root file (newer versions may refuse outright). Rename it back and restore the `"root.hcl"` argument.
+   Second, rename `root.hcl` to `terragrunt.hcl`, change the unit's include to `find_in_parent_folders()` with no argument, and plan again:
+   ```bash
+   terragrunt plan
+   ```
+   You should see a deprecation warning about using `terragrunt.hcl` as the root file (newer versions may refuse outright). Rename it back and restore the `"root.hcl"` argument.
 
 6. **Commit.**
    ```bash
@@ -482,8 +505,8 @@ Two things to know about `run --all -- apply`:
    ```
    Terragrunt asks something like `Are you sure you want to run 'terragrunt apply' in each unit of the run queue displayed above? (y/n)`. Type `y`. There is no second prompt per unit. Then check:
    ```bash
-   helm -n dev-podinfo list
-   kubectl -n tfstate get secret | grep dev-
+   helm --kube-context lab-k3s -n dev-podinfo list
+   kubectl --context lab-k3s -n tfstate get secret | grep dev-
    ```
    You should see the `podinfo` release `deployed`, and two state Secrets: `tfstate-default-dev-namespace` and `tfstate-default-dev-podinfo`.
 
@@ -499,7 +522,11 @@ Two things to know about `run --all -- apply`:
    In the podinfo part of the output, find `namespace = "mock-namespace"`. That's the stand-in, because `prod/namespace` has no state yet.
 
 5. **Break it twice.**
-   First, delete the three `mock_outputs` lines in `prod/podinfo` and run `terragrunt run --all -- plan` in `prod/` again. You should see an error saying the `namespace` dependency has no outputs (roughly: `... detected no outputs. Either the target module has not been applied yet, or the module has no outputs`). Put the lines back.
+   First, delete the three `mock_outputs` lines in `prod/podinfo` and plan again from `prod/`:
+   ```bash
+   cd ~/k8s-lab/iac/live/prod && terragrunt run --all -- plan
+   ```
+   You should see an error saying the `namespace` dependency has no outputs (roughly: `... detected no outputs. Either the target module has not been applied yet, or the module has no outputs`). Put the lines back.
 
    Second, run apply in `prod/podinfo` alone, before `prod/namespace` exists:
    ```bash
@@ -686,11 +713,15 @@ Two flags help while you work: `--source-update` makes Terragrunt download a git
    You should see four units. Dev's two say `No changes`; prod's namespace says `2 to add` (namespace and quota) and prod's podinfo `1 to add`, still with the mock namespace in its plan. Then:
    ```bash
    cd prod && terragrunt run --all -- apply      # y
-   helm -n prod-podinfo get values podinfo
+   helm --kube-context lab-k3s -n prod-podinfo get values podinfo
    ```
    You should see `replicaCount: 2` and `ui: message: ...` in the values. Note the order: the namespace unit applied first, so podinfo got the real name, not the mock.
 
-5. **Break it twice.** In `prod/podinfo`, set the ref to `podinfo-v9.9.9` and run `terragrunt plan` in that folder. You should see a download error from git, roughly `... couldn't find remote ref podinfo-v9.9.9` or `Remote branch ... not found`. Then fix the ref but drop the `//` (write `k8s-lab.git/iac/modules/podinfo`) and plan again. This time git can't even find the repository, because Terragrunt thinks the folder path is part of the repo URL. What it teaches: the ref must exist, and `//` is the line between "which repo" and "which folder in it". Put the correct source back.
+5. **Break it twice.** In `prod/podinfo`, set the ref to `podinfo-v9.9.9` and plan in that folder:
+   ```bash
+   cd ~/k8s-lab/iac/live/prod/podinfo && terragrunt plan
+   ```
+   You should see a download error from git, roughly `... couldn't find remote ref podinfo-v9.9.9` or `Remote branch ... not found`. Then fix the ref but drop the `//` (write `k8s-lab.git/iac/modules/podinfo`) and run the same plan again. This time git can't even find the repository, because Terragrunt thinks the folder path is part of the repo URL. What it teaches: the ref must exist, and `//` is the line between "which repo" and "which folder in it". Put the correct source back.
 
 6. **Commit.**
    ```bash
@@ -838,7 +869,11 @@ In 2025 Terragrunt redesigned its CLI. Old posts are still useful if you transla
    ```
    After the podinfo unit's apply output you should see the hook's output, roughly `NAME: podinfo ... STATUS: deployed`, with a Terragrunt log line naming the hook `helm_status`. The namespace unit doesn't run it, because it doesn't include `_common/podinfo.hcl`.
 
-   Prod defines its own `terraform` block, which replaces the included one, so its hook may be gone. Check with `terragrunt render` in `prod/podinfo` and look for `after_hook`. If it's missing, copy the hook into prod's `terraform` block.
+   Prod defines its own `terraform` block, which replaces the included one, so its hook may be gone. Check, and look for `after_hook` in the output:
+   ```bash
+   cd ~/k8s-lab/iac/live/prod/podinfo && terragrunt render | grep -n after_hook
+   ```
+   If it's missing, copy the hook into prod's `terraform` block.
 
 3. **See a whole environment's outputs.**
    ```bash
@@ -851,7 +886,11 @@ In 2025 Terragrunt redesigned its CLI. Old posts are still useful if you transla
    cd ~/k8s-lab/iac/live && terragrunt dag graph > ~/k8s-lab/notes/week-33-dag.dot
    cat ~/k8s-lab/notes/week-33-dag.dot
    ```
-   You should see a `digraph` with lines like `"dev/podinfo" -> "dev/namespace";` (an arrow from a unit to what it depends on). If Graphviz is installed (`sudo dnf install -y graphviz`), draw it: `dot -Tsvg ~/k8s-lab/notes/week-33-dag.dot > ~/k8s-lab/notes/week-33-dag.svg`.
+   You should see a `digraph` with lines like `"dev/podinfo" -> "dev/namespace";` (an arrow from a unit to what it depends on). To see it as a picture, install Graphviz and draw it:
+   ```bash
+   sudo dnf install -y graphviz
+   dot -Tsvg ~/k8s-lab/notes/week-33-dag.dot > ~/k8s-lab/notes/week-33-dag.svg
+   ```
 
 5. **Break it: old forms and a failing hook.**
    ```bash
@@ -953,7 +992,7 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
    You should see podinfo's `helm_release.this` as `~ update in-place`, with the values string changing to include the colour. Prod isn't touched: it's pinned to `v0.1.0`. Apply dev, then look:
    ```bash
    terragrunt run --all -- apply                                   # y
-   kubectl -n dev-podinfo port-forward svc/podinfo 9898:9898
+   kubectl --context lab-k3s -n dev-podinfo port-forward svc/podinfo 9898:9898
    ```
    Open `http://localhost:9898` (from the host, or through an SSH tunnel). The page background should be the new blue. `Ctrl+C` stops the port-forward.
 
@@ -962,7 +1001,11 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
    cd ~/k8s-lab && git push
    git tag -a podinfo-v0.2.0 -m "podinfo module v0.2.0" && git push origin podinfo-v0.2.0
    ```
-   Change prod's podinfo `ref` from `podinfo-v0.1.0` to `podinfo-v0.2.0` and commit that one line on its own (`git commit -m "chore(prod): podinfo v0.2.0"`). Then:
+   Change prod's podinfo `ref` from `podinfo-v0.1.0` to `podinfo-v0.2.0` and commit that one line on its own:
+   ```bash
+   cd ~/k8s-lab && git add iac && git commit -m "chore(prod): podinfo v0.2.0"
+   ```
+   Then plan prod:
    ```bash
    cd ~/k8s-lab/iac/live/prod && terragrunt run --all -- plan
    ```
@@ -972,7 +1015,7 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
    ```bash
    cd ~/k8s-lab/iac/live
    time terragrunt run --all -- destroy          # y
-   kubectl -n tfstate get secret | grep -E 'dev-|prod-'
+   kubectl --context lab-k3s -n tfstate get secret | grep -E 'dev-|prod-'
    time terragrunt run --all -- apply            # y
    terragrunt run --all -- plan
    ```
@@ -997,7 +1040,10 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
    git commit -m "feat: podinfo v0.2.0 promoted to prod, terragrunt readme"
    git push && gh pr create --fill --base main && gh pr checks --watch && gh pr merge --merge
    ```
-   If `gh pr checks` reports no checks, run `gh pr merge --merge` on its own.
+   If `gh pr checks` reports no checks, merge on its own:
+   ```bash
+   gh pr merge --merge
+   ```
 
 :::details Stuck? Reference solution for the `color` input (write yours first)
 ```hcl iac/modules/podinfo (changes)

@@ -87,7 +87,11 @@ sudo systemctl enable --now containerd kubelet
 sudo kubeadm init --control-plane-endpoint=cp.lab:6443 --pod-network-cidr=10.244.0.0/16
 mkdir -p $HOME/.kube && sudo cp /etc/kubernetes/admin.conf $HOME/.kube/config
 sudo chown $(id -u):$(id -g) $HOME/.kube/config
-# install a CNI plugin (Calico, Flannel or Cilium), then print the join command
+```
+
+Install a CNI plugin (Calico, Flannel or Cilium) as in week 8, then print the join command for the workers:
+
+```bash Print the join command
 kubeadm token create --print-join-command
 ```
 
@@ -105,7 +109,8 @@ sudo vi /etc/kubernetes/manifests/etcd.yaml
 ```
 
 ```bash Upgrade one minor version
-# control plane: point /etc/yum.repos.d/kubernetes.repo at the next minor, then
+# control plane: point the repo file at the next minor, then install kubeadm
+sudo vi /etc/yum.repos.d/kubernetes.repo
 sudo dnf install -y 'kubeadm-1.37.*' --disableexcludes=kubernetes
 sudo kubeadm upgrade plan
 sudo kubeadm upgrade apply v1.37.x
@@ -118,7 +123,7 @@ kubectl uncordon cp1
 sudo kubeadm upgrade node
 ```
 
-```yaml RBAC and a new user
+```bash RBAC and a new user
 k create ns dev
 k create role pod-reader --verb=get,list,watch --resource=pods -n dev
 k create rolebinding jane-reads --role=pod-reader --user=jane -n dev

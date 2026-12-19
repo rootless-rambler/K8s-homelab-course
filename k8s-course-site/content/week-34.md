@@ -22,7 +22,7 @@ Each day has the same shape as before: **Learn** (read it first), **Do** (steps 
 Goal: Prepare the host for the libvirt provider, and create the lab-iac network and the Rocky Linux 10 base image from a Terragrunt unit.
 
 :::note
-**Outside reading needed today: the libvirt provider's own docs for `libvirt_network` and `libvirt_volume`, for the exact version you install** (on the Terraform Registry under `dmacvicar/libvirt`, choosing your version in the version picker; about 15 minutes). Why: the provider was rewritten at v0.9 and its attribute names follow libvirt's XML, which is still settling between releases. This page explains the ideas and gives code written against the v0.9 docs, but I can't promise every attribute name matches the version you get. When `terraform validate` rejects a name, the docs page for your version is the answer. Most blog posts show the old v0.8 schema; ignore those.
+**Outside reading needed today: the libvirt provider's own docs for `libvirt_network` and `libvirt_volume`, for the exact version you install** (on the Terraform Registry under `dmacvicar/libvirt`, choosing your version in the version picker; about 15 minutes). Why: the provider was rewritten at v0.9 and its attribute names follow libvirt's XML, which is still settling between releases. This page explains the ideas and gives code written against the v0.9 docs, but attribute names may differ in the version you get. When `terraform validate` rejects a name, the docs page for your version is the answer. Most blog posts show the old v0.8 schema; ignore those.
 :::
 
 ### Learn (25 min)
@@ -105,7 +105,11 @@ resource "libvirt_network" "this" {
      virsh -c qemu:///system pool-autostart default; }
    free -g
    ```
-   You should see `in libvirt group`, your week 8 VMs listed (no permission error), `pool-info` showing `State: running`, and in `free -g` at least 9 GB in the `available` column for two 4 GiB VMs. If not, shut lab-kubeadm down with `virsh -c qemu:///system shutdown cp1` (and the workers). If `virsh list` says `authentication unavailable` or `permission denied`, the group hasn't applied: log out fully and in again.
+   You should see `in libvirt group`, your week 8 VMs listed (no permission error), `pool-info` showing `State: running`, and in `free -g` at least 9 GB in the `available` column for two 4 GiB VMs. If not, shut lab-kubeadm down (repeat for each of its VMs, such as `cp1`, `worker1`, `worker2`):
+   ```bash
+   virsh -c qemu:///system shutdown cp1
+   ```
+   If `virsh list` says `authentication unavailable` or `permission denied`, the group hasn't applied: log out fully and in again.
 
 2. **Add the lab-iac environment and a libvirt provider include.**
    ```hcl iac/live/lab-iac/env.hcl
@@ -144,6 +148,7 @@ resource "libvirt_network" "this" {
 
 4. **Apply and look at the result with virsh.**
    ```bash
+   cd ~/k8s-lab/iac/live/lab-iac/network
    terragrunt apply           # 2 to add; the image download takes a few minutes
    grep -A3 'dmacvicar/libvirt' $(find .terragrunt-cache -name .terraform.lock.hcl | head -1)
    virsh -c qemu:///system net-list --all
@@ -162,7 +167,13 @@ resource "libvirt_network" "this" {
    ```
    Read it against your HCL: every attribute became an XML attribute. Pin the exact provider version you saw in the module's `required_providers` (for example `version = "0.9.1"`, or `~> 0.9.1`): with a provider this young, an unplanned upgrade is the most likely thing to break your build.
 
-5. **Break it: overlap the default network.** In `env.hcl`, change `cidr` to `192.168.122.0/24` and run `terragrunt plan`, then `terragrunt apply`. The plan shows the network will be **replaced** (a network's address can't change in place). The apply fails with a libvirt error, roughly `internal error: Network is already in use by interface virbr0`. What it teaches: Terraform plans happily, but libvirt refuses an overlapping range at apply time, which is one reason the baseline gives lab-iac its own CIDR. Put `192.168.150.0/24` back and apply until the plan is clean.
+5. **Break it: overlap the default network.** In `env.hcl`, change `cidr` to `192.168.122.0/24` and plan, then apply:
+   ```bash
+   cd ~/k8s-lab/iac/live/lab-iac/network
+   terragrunt plan
+   terragrunt apply
+   ```
+   The plan shows the network will be **replaced** (a network's address can't change in place). The apply fails with a libvirt error, roughly `internal error: Network is already in use by interface virbr0`. What it teaches: Terraform plans happily, but libvirt refuses an overlapping range at apply time, which is one reason the baseline gives lab-iac its own CIDR. Put `192.168.150.0/24` back and apply until the plan is clean.
 
 6. **Commit.**
    ```bash
@@ -340,7 +351,10 @@ The K3s token and the kubeconfig both end up in state. That's acceptable for a d
 | `host-passthrough` | VM sees the host CPU's real features |
 
 ### Do
-1. **Write the module.** Create `iac/modules/k3s-vms` with `versions.tf` (libvirt pinned as on Day 1, and `hashicorp/random`), `variables.tf`, the cloud-init template, the kubeconfig script, `main.tf` and `outputs.tf`. Start from the reference at the end of the day if the v0.9 domain schema stops you; type it rather than paste it, reading each line. Make the script executable: `chmod +x iac/modules/k3s-vms/fetch-kubeconfig.sh`.
+1. **Write the module.** Create `iac/modules/k3s-vms` with `versions.tf` (libvirt pinned as on Day 1, and `hashicorp/random`), `variables.tf`, the cloud-init template, the kubeconfig script, `main.tf` and `outputs.tf`. Start from the reference at the end of the day if the v0.9 domain schema stops you; type it rather than paste it, reading each line. Make the script executable:
+   ```bash
+   chmod +x ~/k8s-lab/iac/modules/k3s-vms/fetch-kubeconfig.sh
+   ```
 
 2. **Add the unit, depending on the network unit.**
    ```hcl iac/live/lab-iac/vms/terragrunt.hcl
@@ -397,7 +411,16 @@ The K3s token and the kubeconfig both end up in state. That's acceptable for a d
    iac-cp1   Ready    control-plane,master   3m    v1.3x.y+k3s1   192.168.150.11   ...
    iac-w1    Ready    <none>                 2m    v1.3x.y+k3s1   192.168.150.21   ...
    ```
-   If the script times out waiting for K3s: `virsh -c qemu:///system console iac-cp1` shows the boot (leave with `Ctrl+]`), and `sudo cloud-init status --long` plus `sudo journalctl -u k3s` inside the VM show what failed. A VM that never gets an IP usually has a MAC that doesn't match the reservation.
+   If the script times out waiting for K3s, watch the boot on the serial console (leave with `Ctrl+]`):
+   ```bash
+   virsh -c qemu:///system console iac-cp1
+   ```
+   then, inside the VM, read what failed:
+   ```bash
+   sudo cloud-init status --long
+   sudo journalctl -u k3s
+   ```
+   A VM that never gets an IP usually has a MAC that doesn't match the reservation.
 
 4. **Read the XML the provider wrote.**
    ```bash
@@ -405,11 +428,18 @@ The K3s token and the kubeconfig both end up in state. That's acceptable for a d
    ```
    Find `<memory unit='KiB'>4194304</memory>` (4096 MiB, converted), `<cpu mode='host-passthrough'`, two `<disk>` entries (the overlay on `vda`, the seed ISO as a `cdrom`) and `<mac address='52:54:00:1a:c0:11'/>`. Each one is a line of your HCL. Press `q` to quit.
 
-5. **Break it: a MAC that doesn't match.** Change `iac-w1`'s `mac` in `env.hcl` (say `...:c0:99`) and apply only the VMs unit (`terragrunt apply` in `vms/`). Then:
+5. **Break it: a MAC that doesn't match.** Change `iac-w1`'s `mac` in `env.hcl` (say `...:c0:99`) and apply only the VMs unit:
+   ```bash
+   cd ~/k8s-lab/iac/live/lab-iac/vms && terragrunt apply
+   ```
+   Then look at the leases:
    ```bash
    virsh -c qemu:///system net-dhcp-leases lab-iac
    ```
-   The agent has an address from the `.100`-`.199` range instead of `.21`, because the network unit, which you didn't apply, still reserves `.21` for the old MAC. K3s on it was also told `--node-ip 192.168.150.21`, which the VM doesn't have, so it won't join properly. What it teaches: two units sharing data must be applied together. Put the MAC back and run `terragrunt run --all -- apply` from `lab-iac/`, so both units see the change.
+   The agent has an address from the `.100`-`.199` range instead of `.21`, because the network unit, which you didn't apply, still reserves `.21` for the old MAC. K3s on it was also told `--node-ip 192.168.150.21`, which the VM doesn't have, so it won't join properly. What it teaches: two units sharing data must be applied together. Put the MAC back and apply both units together, so both see the change:
+   ```bash
+   cd ~/k8s-lab/iac/live/lab-iac && terragrunt run --all -- apply
+   ```
 
 6. **Commit.**
    ```bash
@@ -682,17 +712,36 @@ Copy this table into the README in step 6.
    NAME      SYNC STATUS   HEALTH STATUS
    podinfo   Synced        Healthy
    ```
-   and a podinfo Deployment in the `podinfo` namespace. Terraform never created that namespace or Deployment: Argo CD did. If the Application shows `OutOfSync` or `Unknown` for a minute, wait; if it stays, `kubectl -n argocd describe application podinfo` shows the reason under `Status`. `unset KUBECONFIG` matters: forget it and your next `kubectl` goes to lab-iac instead of lab-k3s.
+   and a podinfo Deployment in the `podinfo` namespace. Terraform never created that namespace or Deployment: Argo CD did. If the Application shows `OutOfSync` or `Unknown` for a minute, wait; if it stays, this shows the reason under `Status`:
+   ```bash
+   kubectl --kubeconfig ~/.kube/lab-iac.yaml -n argocd describe application podinfo
+   ```
+   `unset KUBECONFIG` matters: forget it and your next `kubectl` goes to lab-iac instead of lab-k3s.
 
 4. **Prove who owns what.**
    ```bash
    kubectl --kubeconfig ~/.kube/lab-iac.yaml -n podinfo delete deploy podinfo
    kubectl --kubeconfig ~/.kube/lab-iac.yaml -n podinfo get deploy -w     # Ctrl+C once it's back
+   cd ~/k8s-lab/iac/live/lab-iac/addons && terragrunt plan
+   ```
+   Argo CD's self-heal recreates the Deployment within seconds, and `terragrunt plan` says `No changes`: Terraform never knew it existed. Now change something Terraform does own: set `podinfo_chart_version` to an older version from step 1's list and apply:
+   ```bash
+   terragrunt apply
+   ```
+   Terraform updates the Application's values (one `~ update in-place` on `helm_release.root_apps`), and Argo CD rolls out the new version.
+
+5. **Break it: try `kubernetes_manifest` on a fresh cluster.** Destroy the add-ons first so the CRD is gone:
+   ```bash
+   terragrunt destroy
+   ```
+   Then add the `hashicorp/kubernetes` provider to the module (configured from the same kubeconfig) and replace the `root_apps` release with a `kubernetes_manifest` describing the same Application (`apiVersion: argoproj.io/v1alpha1`, `kind: Application`). Plan:
+   ```bash
    terragrunt plan
    ```
-   Argo CD's self-heal recreates the Deployment within seconds, and `terragrunt plan` says `No changes`: Terraform never knew it existed. Now change something Terraform does own: set `podinfo_chart_version` to an older version from step 1's list and `terragrunt apply`. Terraform updates the Application's values (one `~ update in-place` on `helm_release.root_apps`), and Argo CD rolls out the new version.
-
-5. **Break it: try `kubernetes_manifest` on a fresh cluster.** Destroy the add-ons first so the CRD is gone: `terragrunt destroy`. Then add the `hashicorp/kubernetes` provider to the module (configured from the same kubeconfig) and replace the `root_apps` release with a `kubernetes_manifest` describing the same Application (`apiVersion: argoproj.io/v1alpha1`, `kind: Application`). Run `terragrunt plan`. You should see an error roughly like `API did not recognize GroupVersionKind from manifest (CRD may not be installed)` / `no matches for kind "Application" in group "argoproj.io"`. What it teaches: the plan needs the type before the apply that would create it, a chicken-and-egg problem the Helm chart avoids. Revert to the chart and `terragrunt apply` again.
+   You should see an error roughly like `API did not recognize GroupVersionKind from manifest (CRD may not be installed)` / `no matches for kind "Application" in group "argoproj.io"`. What it teaches: the plan needs the type before the apply that would create it, a chicken-and-egg problem the Helm chart avoids. Revert to the chart and apply again:
+   ```bash
+   terragrunt apply
+   ```
 
 6. **Write "Where Terraform stops" and commit.** Add a short `README.md` section: the ownership table above, the rule "nothing is owned by both", and the bootstrap order. Then:
    ```bash
@@ -886,7 +935,14 @@ On Day 4 of week 32 drift was a label. On VMs it looks like a stopped domain (`v
    virsh -c qemu:///system destroy iac-w1        # hard power-off, the VM still exists
    cd ~/k8s-lab/iac/live/lab-iac/vms && terragrunt plan
    ```
-   With `running = true` in your domain, the plan probably shows `~ update in-place` with `running = false -> true`; apply it and the VM starts. If the plan says `No changes`, your provider version doesn't track the power state: start it by hand with `virsh -c qemu:///system start iac-w1` and note that gap in your notes. Either way, `kubectl --kubeconfig ~/.kube/lab-iac.yaml get nodes` shows `iac-w1` `NotReady` for a minute, then `Ready`.
+   With `running = true` in your domain, the plan probably shows `~ update in-place` with `running = false -> true`; apply it and the VM starts. If the plan says `No changes`, your provider version doesn't track the power state: start it by hand and note that gap in your notes:
+   ```bash
+   virsh -c qemu:///system start iac-w1
+   ```
+   Either way, the node shows `NotReady` for a minute, then `Ready`:
+   ```bash
+   kubectl --kubeconfig ~/.kube/lab-iac.yaml get nodes
+   ```
 
 4. **List what each unit owns, and back up the state.**
    ```bash
@@ -902,11 +958,19 @@ On Day 4 of week 32 drift was a label. On VMs it looks like a stopped domain (`v
    ```bash
    virsh -c qemu:///system destroy iac-w1
    virsh -c qemu:///system vol-delete --pool default iac-w1.qcow2
-   terragrunt run --all -- plan
+   cd ~/k8s-lab/iac/live/lab-iac && terragrunt run --all -- plan
    ```
-   The refresh finds the disk gone, so the vms unit plans to create `libvirt_volume.disk["iac-w1"]` again, and possibly to replace the domain that uses it. Apply with `terragrunt run --all -- apply`. The agent boots from a blank overlay, so cloud-init runs again and reinstalls K3s.
+   The refresh finds the disk gone, so the vms unit plans to create `libvirt_volume.disk["iac-w1"]` again, and possibly to replace the domain that uses it. Apply:
+   ```bash
+   terragrunt run --all -- apply
+   ```
+   The agent boots from a blank overlay, so cloud-init runs again and reinstalls K3s.
 
-   Check whether it rejoined: `kubectl --kubeconfig ~/.kube/lab-iac.yaml get nodes`. It may stay `NotReady`, or the agent's log may say `Node password rejected`: K3s remembers a password per node name, and the rebuilt agent has a new one. Fix it by deleting the old node object, which lets K3s forget the old password, then restarting the agent:
+   Check whether it rejoined:
+   ```bash
+   kubectl --kubeconfig ~/.kube/lab-iac.yaml get nodes
+   ```
+   It may stay `NotReady`, or the agent's log may say `Node password rejected`: K3s remembers a password per node name, and the rebuilt agent has a new one. Fix it by deleting the old node object, which lets K3s forget the old password, then restarting the agent:
    ```bash
    kubectl --kubeconfig ~/.kube/lab-iac.yaml delete node iac-w1
    ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null lab@192.168.150.21 'sudo systemctl restart k3s-agent'
@@ -942,7 +1006,7 @@ Docs: tgrun tfdestroy tflifecycle tfplan
 Goal: Stop broken Terraform and Terragrunt code before it merges, with `fmt`, `validate` and `tflint` in pre-commit and CI, and a `plan` before every push.
 
 :::note
-**Outside reading needed today: the releases pages of the three GitHub Actions in step 4** (`actions/checkout`, `hashicorp/setup-terraform`, `terraform-linters/setup-tflint`; each repo's "Releases" list on GitHub, about 5 minutes). Why: the workflow pins each action to a major version (`@v4` and so on), and I can't promise the numbers on this page are still the current ones. Use the newest major version each page shows.
+**Outside reading needed today: the releases pages of the three GitHub Actions in step 4** (`actions/checkout`, `hashicorp/setup-terraform`, `terraform-linters/setup-tflint`; each repo's "Releases" list on GitHub, about 5 minutes). Why: the workflow pins each action to a major version (`@v4` and so on), and the numbers on this page may no longer be current. Use the newest major version each page shows.
 :::
 
 ### Learn (20 min)
@@ -1015,7 +1079,13 @@ One detail: `validate` in a module folder creates a `.terraform.lock.hcl` there.
    ```bash
    chmod +x ci/iac-check.sh && ci/iac-check.sh
    ```
-   You should see four `==` headings. Expect a few findings the first time: `fmt` prints a diff of a file to reformat (fix with `terraform fmt -recursive iac` and `terragrunt hcl fmt`), and TFLint prints warnings such as `Warning: variable "pool" is declared but not used (terraform_unused_declarations)` with the file and line. Fix each and run again until the script exits quietly (`echo $?` prints `0`).
+   You should see four `==` headings. Expect a few findings the first time: `fmt` prints a diff of a file to reformat, and TFLint prints warnings such as `Warning: variable "pool" is declared but not used (terraform_unused_declarations)` with the file and line. Fix the formatting with these two commands, fix the lint warnings by hand, and run the script again until it exits quietly:
+   ```bash
+   terraform fmt -recursive iac
+   (cd iac/live && terragrunt hcl fmt)
+   ci/iac-check.sh; echo $?
+   ```
+   The last line printing `0` means every check passed.
 
 3. **Add two local hooks.** Add them to the `local` repo entry you created in week 29 in `.pre-commit-config.yaml`, not as a second `local` entry:
    ```yaml .pre-commit-config.yaml
@@ -1047,7 +1117,10 @@ One detail: `validate` in a module folder creates a `.terraform.lock.hcl` there.
    git push -u origin phase-08/week-34-lab-iac
    gh pr create --fill --base main --draft && gh pr checks --watch
    ```
-   You should see the `iac / check` job go from pending to `pass`. If it fails, `gh run view --log-failed` shows the failing step's log.
+   You should see the `iac / check` job go from pending to `pass`. If it fails, this shows the failing step's log:
+   ```bash
+   gh run view --log-failed
+   ```
 
 5. **Break it three times.** Add `variable "unused" {}` to one module, and remove the `version` line from a provider in another module's `required_providers`. Commit: the `iac-check` hook fails, and TFLint names both, roughly `terraform_unused_declarations` and `terraform_required_providers` (`Missing version constraint for provider ...`). Then misindent a line in a `terragrunt.hcl` and see `hcl fmt --check` fail. What it teaches: `validate` accepts all three; only the linter and formatter catch them. Fix all three and commit.
 
@@ -1201,7 +1274,11 @@ One `terragrunt run --all -- apply` from the clone, then a `run --all -- plan` w
    ```bash
    cd ~/k8s-lab-gate/iac/live/lab-iac/vms && terragrunt apply
    ```
-   Leave it at `Enter a value:`. In terminal 2, run `terragrunt plan` in the same folder. You should see `Error acquiring the state lock`, naming the Lease `lock-tfstate-default-lab-iac-vms`. Answer `no` in terminal 1.
+   Leave it at `Enter a value:`. In terminal 2, plan in the same folder:
+   ```bash
+   cd ~/k8s-lab-gate/iac/live/lab-iac/vms && terragrunt plan
+   ```
+   You should see `Error acquiring the state lock`, naming the Lease `lock-tfstate-default-lab-iac-vms`. Answer `no` in terminal 1.
 
 5. **Finish the README and the notes.** Add a "lab-iac" section to `README.md` in `~/k8s-lab`: the layout of `iac/`, the rebuild command and its time, the external inputs table from today's Learn section, where state lives and how it's backed up, the checks, and "Where Terraform stops" from Day 3. Add `iac-done` to the list of milestone tags. Tick the gate on the phase 8 page and write `notes/phase-08.md`: what you'd tell yourself at the start of week 31.
 
@@ -1214,7 +1291,14 @@ One `terragrunt run --all -- apply` from the clone, then a `run --all -- plan` w
    ```
    You should see `iac-done` in the tag list alongside your earlier milestone tags. If `main` is protected, push the README commit through a pull request first, then tag the merged commit.
 
-7. **Decide what stays running.** lab-iac is disposable: destroy it (`cd ~/k8s-lab/iac/live/lab-iac && terragrunt run --all -- destroy`) to free memory, and rebuild it whenever you want a clean cluster. Keep lab-k3s running, because it holds the Terraform state. If you shut lab-kubeadm down on Day 1, start it again with `virsh -c qemu:///system start` for each VM when you need it.
+7. **Decide what stays running.** lab-iac is disposable: destroy it to free memory, and rebuild it whenever you want a clean cluster.
+   ```bash
+   cd ~/k8s-lab/iac/live/lab-iac && terragrunt run --all -- destroy
+   ```
+   Keep lab-k3s running, because it holds the Terraform state. If you shut lab-kubeadm down on Day 1, start each of its VMs again when you need it (repeat for `cp1`, `worker1`, `worker2`):
+   ```bash
+   virsh -c qemu:///system start cp1
+   ```
 
 :::details Common reasons the clean-clone rebuild fails
 - A module or include path that only worked from your working copy: a hard-coded `~/k8s-lab` instead of `get_repo_root()`.
