@@ -199,7 +199,10 @@ resources:
               secret: <base64 of 32 random bytes>   # e.g. head -c 32 /dev/urandom | base64
       - identity: {}                # "no encryption": lets the API server still read old, unencrypted data
 ```
-The API server reads that file through its `--encryption-provider-config` flag (plus a volume mount for the file in its static pod manifest). After enabling it, existing Secrets stay unencrypted until they are rewritten: `kubectl get secrets -A -o json | kubectl replace -f -`.
+The API server reads that file through its `--encryption-provider-config` flag (plus a volume mount for the file in its static pod manifest). After enabling it, existing Secrets stay unencrypted until they are rewritten. This command rewrites them all:
+```bash
+kubectl get secrets -A -o json | kubectl replace -f -
+```
 :::
 
 ### Check yourself
@@ -610,7 +613,15 @@ In production you'd run two load balancers sharing a floating IP (for example wi
    ```
    How to read it: `ok` came from `cp1`'s API server, through HAProxy. (`-k` tells curl not to check the certificate, because this test uses an IP address, not `cp.lab`.) The `;csv` URL gives the stats page as comma-separated text; field 1 is the frontend or backend name, field 2 the server, and field 18 its status. The `BACKEND` row is `UP` because at least one server is. You can also open `http://192.168.122.10:8404/stats` in a browser on the host for the coloured version.
 
-   If `curl` hangs or says `Connection refused`, check on `lb1` with `sudo ss -ltnp | grep -E '6443|8404'` (is HAProxy listening?) and `sudo firewall-cmd --list-ports`. If `cp1` shows `DOWN`, read the reason with `sudo journalctl -u haproxy -n 20 --no-pager` on `lb1`.
+   If `curl` hangs or says `Connection refused`, check on `lb1` whether HAProxy is listening and which firewall ports are open:
+   ```bash
+   sudo ss -ltnp | grep -E '6443|8404'
+   sudo firewall-cmd --list-ports
+   ```
+   If `cp1` shows `DOWN`, read the reason on `lb1`:
+   ```bash
+   sudo journalctl -u haproxy -n 20 --no-pager
+   ```
 
 5. **Break it on purpose: switch the SELinux boolean off.**
    ```bash
@@ -734,7 +745,14 @@ Every kubeconfig and kubelet in the cluster points at `https://cp.lab:6443`. Non
      ssh lab@$h 'cat /tmp/hosts | sudo tee -a /etc/hosts >/dev/null && sudo K8S_MINOR=v1.36 bash /tmp/node-prep.sh control'
    done
    ```
-   Each ends with `prepared cp2 as control with v1.36.x`. The patch number must match `cp1`'s (`ssh lab@cp1 kubeadm version -o short`). If it's newer, install the matching patch on cp2 and cp3: `sudo dnf install -y kubeadm-1.36.x kubelet-1.36.x kubectl-1.36.x --disableexcludes=kubernetes` with your numbers.
+   Each ends with `prepared cp2 as control with v1.36.x`. The patch number must match `cp1`'s; check it with:
+   ```bash
+   ssh lab@cp1 kubeadm version -o short
+   ```
+   If cp2 and cp3 got a newer patch, install the matching one on each of them (replace `1.36.x` with your numbers):
+   ```bash
+   sudo dnf install -y kubeadm-1.36.x kubelet-1.36.x kubectl-1.36.x --disableexcludes=kubernetes
+   ```
 
 2. **Move `cp.lab` to the load balancer everywhere:** in `infra/hosts`, on the host, and on every VM:
    ```bash
@@ -748,7 +766,7 @@ Every kubeconfig and kubelet in the cluster points at `https://cp.lab:6443`. Non
    for h in cp1 worker1 cp2; do ssh lab@$h 'getent hosts cp.lab'; done
    kubectl get nodes
    ```
-   The `cat` should show `192.168.122.10 lb1 cp.lab` and `192.168.122.11 cp1`. Every `getent` must print `192.168.122.10 ... cp.lab`. If one still prints `.11`, that machine's `/etc/hosts` has a slightly different line: fix it by hand with `sudo vi /etc/hosts`. `kubectl get nodes` still works, and it now goes through HAProxy. You changed no kubeconfig.
+   The `cat` should show `192.168.122.10 lb1 cp.lab` and `192.168.122.11 cp1`. Every `getent` must print `192.168.122.10 ... cp.lab`. If one still prints `.11`, that machine's `/etc/hosts` has a slightly different line: log in and fix it by hand with an editor. `kubectl get nodes` still works, and it now goes through HAProxy. You changed no kubeconfig.
 
 3. **Upload the certificates and join `cp2` as a control plane.** The certificate key is a secret, so the commands keep it in a variable instead of printing it:
    ```bash
@@ -767,7 +785,11 @@ Every kubeconfig and kubelet in the cluster points at `https://cp.lab:6443`. Non
    * The Kubernetes control plane instances scaled up.
    * A new etcd member was added to the local/stacked etcd cluster.
    ```
-   If it fails, the error names the phase. A join that fails after preflight leaves files behind: run `ssh lab@cp2 'sudo kubeadm reset -f'` before trying again, and if a half-added etcd member shows up in step 5, remove it as the reference below shows.
+   If it fails, the error names the phase. A join that fails after preflight leaves files behind. Reset the node before trying again:
+   ```bash
+   ssh lab@cp2 'sudo kubeadm reset -f'
+   ```
+   If a half-added etcd member shows up in step 5, remove it as the reference below shows.
 
 4. **Break it on purpose with `cp3`: a wrong certificate key.** Change the last character of the key and try:
    ```bash
@@ -955,7 +977,11 @@ You need **two terminals on the host**: Terminal A for watching, Terminal B for 
    date; sudo virsh start cp2; sudo virsh start cp3
    kubectl get nodes -w --request-timeout=0
    ```
-   If the watch errors out at first, just run `kubectl get nodes` again every 15 seconds. Note the time when all five nodes are `Ready` again; one to three minutes is typical. Then confirm etcd healed: `ssh lab@cp1 'source ~/etcd.env; sudo -E etcdctl endpoint health --cluster'` should print three `is healthy` lines. Nothing to fix by hand: once two members are back, etcd has quorum, the API servers pass their health checks, and HAProxy puts them back in rotation.
+   If the watch errors out at first, just run `kubectl get nodes` again every 15 seconds. Note the time when all five nodes are `Ready` again; one to three minutes is typical. Then confirm etcd healed:
+   ```bash
+   ssh lab@cp1 'source ~/etcd.env; sudo -E etcdctl endpoint health --cluster'
+   ```
+   This should print three `is healthy` lines. Nothing to fix by hand: once two members are back, etcd has quorum, the API servers pass their health checks, and HAProxy puts them back in rotation.
 
 6. **Optional (allow 10 minutes): kill a worker and time the eviction.**
    ```bash
@@ -963,7 +989,11 @@ You need **two terminals on the host**: Terminal A for watching, Terminal B for 
    date; sudo virsh destroy worker2
    kubectl get pods -o wide -l app=ha-test -w
    ```
-   For about five minutes, the pods on `worker2` still say `Running`: the cluster doesn't know yet whether `worker2` is dead or just slow. `kubectl get nodes` shows `worker2 NotReady` after about 50 seconds. Roughly five minutes after that, the old pods go `Terminating` and new ones appear on `worker1`. Bring the worker back with `sudo virsh start worker2`, then `kubectl delete deploy ha-test`.
+   For about five minutes, the pods on `worker2` still say `Running`: the cluster doesn't know yet whether `worker2` is dead or just slow. `kubectl get nodes` shows `worker2 NotReady` after about 50 seconds. Roughly five minutes after that, the old pods go `Terminating` and new ones appear on `worker1`. Bring the worker back and remove the test Deployment:
+   ```bash
+   sudo virsh start worker2
+   kubectl delete deploy ha-test
+   ```
 
 7. **Write the timeline and commit.** In `notes/week-09.md`, write what failed when and what recovered when, and each prediction you got wrong in `notes/mistakes.md`.
    ```bash
@@ -1040,7 +1070,11 @@ WantedBy=timers.target
 
 systemd only allows comments on their own lines, starting with `#`. A comment after a value on the same line becomes part of the value and breaks the setting.
 
-`systemd-analyze calendar '00/6:00'` prints when an `OnCalendar` value will next fire: use it whenever you write one.
+This command prints when an `OnCalendar` value will next fire; use it whenever you write one:
+
+```bash
+systemd-analyze calendar '00/6:00'
+```
 
 #### Restoring a cluster with three etcd members (read, don't do)
 On day 2 you restored one member. With three, the rule is: **every member gets restored from the same snapshot**, all at the same time, as if building a new committee from one photo. In outline:
@@ -1117,7 +1151,10 @@ What must be **the same** on every node: the snapshot, `--initial-cluster` and `
      sudo systemctl start etcd-backup.service && systemctl list-timers etcd-backup.timer'
    ls -l /srv/nfs/backups
    ```
-   `df` should show `192.168.122.1:/srv/nfs/backups` mounted on `/mnt/backups`; if `mount` hangs or says `access denied`, recheck the export and the firewall zone from step 2. `systemctl start etcd-backup.service` waits until the backup finishes. `list-timers` shows the timer with its `NEXT` run time (the next 00, 06, 12 or 18 o'clock). On the host, `ls` should show a file like `cp1-2026-12-17-1432.db` of a few MB. If not, read what went wrong: `ssh lab@cp1 'sudo journalctl -u etcd-backup.service -n 30 --no-pager'`.
+   `df` should show `192.168.122.1:/srv/nfs/backups` mounted on `/mnt/backups`; if `mount` hangs or says `access denied`, recheck the export and the firewall zone from step 2. `systemctl start etcd-backup.service` waits until the backup finishes. `list-timers` shows the timer with its `NEXT` run time (the next 00, 06, 12 or 18 o'clock). On the host, `ls` should show a file like `cp1-2026-12-17-1432.db` of a few MB. If not, read what went wrong:
+   ```bash
+   ssh lab@cp1 'sudo journalctl -u etcd-backup.service -n 30 --no-pager'
+   ```
 
    One member's snapshot contains the whole cluster, so backing up from `cp1` alone is enough. Installing the timer on `cp2` too means backups continue if `cp1` is down.
 
@@ -1129,7 +1166,7 @@ What must be **the same** on every node: the snapshot, `--initial-cluster` and `
    sudo etcdutl snapshot status /tmp/copy.db -w table; echo "exit code: $?"
    sudo rm /tmp/copy.db; exit
    ```
-   Instead of the table you should get an error (the exact words vary by version; something about the file being invalid or failing to open the database) and a non-zero exit code. That's why the backup script runs `status` straight after `save`: with `set -e`, a bad file stops the script and the service shows as failed in `systemctl status etcd-backup.service`, instead of you discovering it on the day you need it.
+   Instead of the table you should get an error (the exact words vary by version; something about the file being invalid or failing to open the database) and a non-zero exit code. That's why the backup script runs `status` straight after `save`: with `set -e`, a bad file stops the script and the service shows as failed (check with `systemctl status etcd-backup.service`), instead of you discovering it on the day you need it.
 
 5. **Timed task, exam phrasing (7 minutes, start a timer).** Do it without the env file, typing every flag:
 

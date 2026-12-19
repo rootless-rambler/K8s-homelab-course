@@ -47,7 +47,7 @@ Four tools make practice realistic:
 4. **A drill file format** with four parts: the task text, the time budget, how to check it, and your solution. Keep the solution in a **separate file** so you cannot glance at it while practising.
 
 #### The speed ideas this day uses
-- **Generators.** `kubectl create deploy`, `create cm`, `create secret`, `create cronjob`, `run` can write YAML for you with `$do` (the `--dry-run=client -o yaml` shortcut from week 2). You then edit only the part the generator cannot express.
+- **Generators.** `kubectl create deploy`, `create cm`, `create secret`, `create cronjob`, `run` can write YAML for you with `$do` (the `--dry-run=client -o yaml` shortcut from week 2; the answers also use `k` for `kubectl`). You then edit only the part the generator cannot express.
 - **Things without a generator** (so you copy from the docs): PersistentVolume, PersistentVolumeClaim, StorageClass, NetworkPolicy, DaemonSet, HPA with `behavior`, LimitRange. Know which docs page holds each example.
 - **The verify habit.** Every task ends with one command that proves the result: `rollout status`, `exec ... env`, `get ... -o wide`.
 
@@ -80,7 +80,10 @@ Check:    kubectl -n t1 rollout history deploy/frontend    (revision 2, cause "u
    kubectl config get-contexts
    mkdir -p drills/cka-core drills/solutions/cka-core drills/gates
    ```
-   You should see a context table with `lab-k3s` marked `*` (current). If `rename-context` says `cannot rename the context "default", it's not in ...`, you have renamed it already or your K3s context has another name: read the table from `get-contexts` and use that name instead. If `git pull` complains about no tracking information, run `git push -u origin main` once first.
+   You should see a context table with `lab-k3s` marked `*` (current). If `rename-context` says `cannot rename the context "default", it's not in ...`, you have renamed it already or your K3s context has another name: read the table from `get-contexts` and use that name instead. If `git pull` complains about no tracking information, set the upstream once and pull again:
+   ```bash
+   git push -u origin main
+   ```
 
 2. **Write the reset helper and a timer.** The reset script gives each task a clean namespace; the `tm` function times you:
    ```bash
@@ -97,7 +100,15 @@ Check:    kubectl -n t1 rollout history deploy/frontend    (revision 2, cause "u
    EOF
    source ~/.bashrc
    ```
-   Test the script: `drills/reset.sh t0` should print `namespace/t0 created` and `Context "lab-k3s" modified.` Run `tm`, wait two seconds and press Enter: it prints `elapsed: 2 s`. (Anything that works is fine; a phone timer is also fine.) Delete the test namespace with `kubectl delete ns t0`.
+   Test the script and the timer:
+   ```bash
+   drills/reset.sh t0
+   tm
+   ```
+   The script should print `namespace/t0 created` and `Context "lab-k3s" modified.` For `tm`, wait two seconds and press Enter: it prints `elapsed: 2 s`. (Anything that works is fine; a phone timer is also fine.) Delete the test namespace:
+   ```bash
+   kubectl delete ns t0
+   ```
 
 3. **Break it on purpose: the wrong namespace.** This is the exam's most expensive mistake, so feel it once. Run a task in the wrong place and see how the check misses it:
    ```bash
@@ -105,9 +116,13 @@ Check:    kubectl -n t1 rollout history deploy/frontend    (revision 2, cause "u
    kubectl -n default create deploy frontend --image=nginx:1.27 --replicas=3
    kubectl get deploy
    ```
-   `get deploy` shows `No resources found in t1 namespace.` The work exists, but not where the task wanted it. In the exam that is a zero. Clean it up with `kubectl -n default delete deploy frontend`. Lesson: run `drills/reset.sh tN` (or set the namespace) first, every time.
+   `get deploy` shows `No resources found in t1 namespace.` The work exists, but not where the task wanted it. In the exam that is a zero. Clean it up:
+   ```bash
+   kubectl -n default delete deploy frontend
+   ```
+   Lesson: run `drills/reset.sh tN` (or set the namespace) first, every time.
 
-4. **Do tasks 1 to 5.** Before each task run `drills/reset.sh t<N>` and start `tm`. Docs only. Do not look at the answers until you have a result and have verified it.
+4. **Do tasks 1 to 5.** Before each task run `drills/reset.sh t<N>` (a fresh namespace) and start `tm`. Docs only. Do not look at the answers until you have a result and have verified it.
    - Task 1 (4 min): Create a Deployment `frontend` in namespace `t1` with image `nginx:1.27`, 3 replicas, and container port 80. Then update it to `nginx:1.28` and record the change cause `upgrade`.
    - Task 2 (3 min): The Deployment `frontend` is broken after an update. Roll it back to the previous revision. (Set it up first: update to `nginx:0.0-bad`.)
    - Task 3 (5 min): In `t3`, create a ConfigMap `app-config` with `COLOR=blue` and `SIZE=large`, and a pod `config-pod` (image `busybox:stable`, command `sleep 3600`) that loads both keys as environment variables.
@@ -385,7 +400,11 @@ Every taint, whatever its key, value and effect. It is how system DaemonSets run
 :::
 
 :::details Where would you check that a LimitRange default was applied?
-On the pod, with `kubectl get pod <name> -o jsonpath='{.spec.containers[0].resources}'` (or `kubectl describe pod`). The defaults are written into the pod spec when it is created.
+On the pod itself. The defaults are written into the pod spec when it is created, so this shows them:
+```bash
+kubectl get pod <name> -o jsonpath='{.spec.containers[0].resources}'
+```
+`kubectl describe pod <name>` shows the same under the container.
 :::
 
 Docs: assign taint lr ds
@@ -436,11 +455,19 @@ For NetworkPolicy tasks, write the test for "allowed" and the test for "blocked"
 1. **Do tasks 11 to 15** with a reset and timer each, except where noted. The tasks build on each other: tasks 12 and 13 use the Deployment from task 11 (do not reset between them), and task 15 uses the Service from task 11, so keep namespace `t11` until you finish.
    - Task 11 (3 min): In `t11`, expose an existing Deployment `api` (create it: `nginx:stable`, 2 replicas) on a ClusterIP Service `api-svc` port 8080 to container port 80, and prove it answers from another pod.
    - Task 12 (4 min): Expose the same Deployment as a NodePort Service `api-np` on node port 31000.
-   - Task 13 (6 min): Create an Ingress `api-ing` for host `api.example.test` that sends `/` to `api-svc` port 8080, using the `traefik` class. Prove it with `curl -H 'Host: api.example.test' http://127.0.0.1/`.
+   - Task 13 (6 min): Create an Ingress `api-ing` for host `api.example.test` that sends `/` to `api-svc` port 8080, using the `traefik` class. Prove it with a `curl` that sends that Host header (see step 2).
    - Task 14 (8 min): In `t14`, pods labelled `role=db` must only accept traffic on TCP 5432 from pods labelled `role=api` in the same namespace. Everything else to `role=db` is blocked.
    - Task 15 (7 min): In namespace `t15`, block all egress from all pods except DNS, and prove a pod can resolve `kubernetes.default` but not fetch `http://api-svc.t11:8080`.
 
-2. **Check the result of each one the way the exam would.** After task 11 you should see the page text `Welcome to nginx!`; after task 12, `curl http://127.0.0.1:31000` returns the same; after task 13, the same through the Ingress; for tasks 14 and 15 compare the blocked/allowed outputs with the table above.
+2. **Check the result of each one the way the exam would.** After task 11 you should see the page text `Welcome to nginx!`. After task 12, this returns the same page:
+   ```bash
+   curl http://127.0.0.1:31000
+   ```
+   After task 13, this returns it through the Ingress (the Host header picks the rule):
+   ```bash
+   curl -H 'Host: api.example.test' http://127.0.0.1/
+   ```
+   For tasks 14 and 15 compare the blocked and allowed outputs with the table above.
 
 3. **Write them into `drills/`**, including the allowed and blocked tests you used, and commit:
    ```bash
@@ -578,11 +605,26 @@ For the two storage tasks, remember Day 2 of week 6: a hand-made PV and claim bi
 
 ### Do
 1. **Do tasks 16 to 20** with a reset and a timer each. For 18 to 20 run the setup line first, **then** start the timer, because the setup is not part of the task.
-   - Task 16 (6 min): Create a PV `pv-data` (1Gi, RWO, hostPath `/srv/k8s-pv/data`, class `manual`, `Retain`) and a claim `pvc-data` in `t16` that binds to it. Mount it at `/data` in a pod `data-pod`. (Create the folder first and label it: `sudo mkdir -p /srv/k8s-pv/data && sudo chcon -R -t container_file_t /srv/k8s-pv`.)
+   - Task 16 (6 min): Create a PV `pv-data` (1Gi, RWO, hostPath `/srv/k8s-pv/data`, class `manual`, `Retain`) and a claim `pvc-data` in `t16` that binds to it. Mount it at `/data` in a pod `data-pod`. (Create and label the folder first: setup A below.)
    - Task 17 (4 min): Create a claim `fast` in `t17` for 500Mi from the `nfs-csi` class, `ReadWriteMany`, and expand it to 1Gi. (As in week 6 day 4, whether the capacity really changes depends on the driver. Do the steps, and report the claim's status honestly.)
-   - Task 18 (5 min): Setup: `k run crash --image=busybox:stable -- sh -c 'echo starting; exit 3'`. Task: find out why the pod `crash` keeps restarting and what it printed before it died.
-   - Task 19 (5 min): Setup: `k create deploy web --image=nginx:stable && k expose deploy web --port=80 && k patch svc web -p '{"spec":{"selector":{"app":"wbe"}}}'`. Task: the Service `web` doesn't answer. Fix it.
-   - Task 20 (6 min): Setup: `k run hungry --image=polinux/stress --restart=Never $do -- stress --vm 1 --vm-bytes 250M --vm-hang 1 > h.yaml`, add a 100Mi memory limit and apply. Task: the pod `hungry` won't stay up. Find the reason and make it run without changing what it does.
+   - Task 18 (5 min): Setup: B below. Task: find out why the pod `crash` keeps restarting and what it printed before it died.
+   - Task 19 (5 min): Setup: C below. Task: the Service `web` doesn't answer. Fix it.
+   - Task 20 (6 min): Setup: D below, then add a 100Mi memory limit to `h.yaml` and apply it. Task: the pod `hungry` won't stay up. Find the reason and make it run without changing what it does.
+
+   The setup commands, to run (and not study) before the timer starts:
+   ```bash
+   # A (task 16): create the folder and let containers write to it
+   sudo mkdir -p /srv/k8s-pv/data && sudo chcon -R -t container_file_t /srv/k8s-pv
+
+   # B (task 18): a pod that fails on purpose
+   k run crash --image=busybox:stable -- sh -c 'echo starting; exit 3'
+
+   # C (task 19): a Service with a misspelt selector
+   k create deploy web --image=nginx:stable && k expose deploy web --port=80 && k patch svc web -p '{"spec":{"selector":{"app":"wbe"}}}'
+
+   # D (task 20): write the pod YAML for a memory hog
+   k run hungry --image=polinux/stress --restart=Never $do -- stress --vm 1 --vm-bytes 250M --vm-hang 1 > h.yaml
+   ```
 
 2. **Break it for yourself first, then solve it as a stranger would.** Tasks 18 to 20 are faults someone else set; for two of them, do the setup, then close the setup commands out of your mind and use only the loop above. If you catch yourself guessing the cause because you wrote the setup, stop and run `describe` anyway: in the exam you will not know.
 
@@ -671,7 +713,13 @@ Almost all of a pod's spec is immutable once created, including resource limits.
 :::
 
 :::details A Service has no endpoints. Name your first two commands.
-`kubectl get endpointslices -l kubernetes.io/service-name=<name>` to confirm it, then `kubectl get pods --show-labels` compared with `kubectl get svc <name> -o jsonpath='{.spec.selector}'` to see why the selector matches nothing (or `kubectl describe pod` if the pods are not Ready).
+Confirm it, then compare the pods' labels with the Service's selector to see why it matches nothing:
+```bash
+kubectl get endpointslices -l kubernetes.io/service-name=<name>
+kubectl get pods --show-labels
+kubectl get svc <name> -o jsonpath='{.spec.selector}'
+```
+If the labels match, the pods are probably not Ready: `kubectl describe pod` shows why.
 :::
 
 Docs: dbgpod dbgsvc pv
@@ -804,7 +852,11 @@ Choose tasks you have **not** done in exactly this form. Reword them, change the
    kubectl get pv
    kubectl get ns
    ```
-   `xargs -r` skips the delete if nothing matched. Delete any stray PVs (`kubectl delete pv <name>`) and check no node taints or labels from the week remain (`kubectl describe node | grep -E 'Taints|env='`).
+   `xargs -r` skips the delete if nothing matched. Delete any stray PVs, then check that no node taints or labels from the week remain:
+   ```bash
+   kubectl delete pv <name>
+   kubectl describe node | grep -E 'Taints|env='
+   ```
 
 2. **Choose 12 tasks:** 3 workloads, 3 scheduling, 3 networking, 2 storage, 1 troubleshooting. Shuffle them, reword them, and write the list with a budget for each into `drills/gates/phase-02.md`. The budgets should add up to about 70 minutes. If you have nobody to choose for you, use the sample set at the end of this page (no answers visible until you have finished: it is in a collapsed block, but its task list is not the answer). Write each task's check command in the file next to it.
 
@@ -823,7 +875,11 @@ Choose tasks you have **not** done in exactly this form. Reword them, change the
    git tag -a phase-02-complete -m "Phase 2 gate: timed tasks, no notes"
    git push origin phase-02-complete
    ```
-   The tag is made **after** you are back on `main` with the merge pulled, so it points at the merge commit. If `gh` is not set up, make the pull request and merge it in the GitHub website, then run the last four lines. Check the tag with `git tag -n | grep phase-02` and `git log --oneline -1`.
+   The tag is made **after** you are back on `main` with the merge pulled, so it points at the merge commit. If `gh` is not set up, make the pull request and merge it in the GitHub website, then run the last four lines. Check the tag:
+   ```bash
+   git tag -n | grep phase-02
+   git log --oneline -1
+   ```
 
 7. **Look ahead.** Next week moves to `lab-kubeadm`: real virtual machines on this host. Check the host has room. For week 8 you need `cp1` (4 GB RAM) and `worker1` and `worker2` (16 GB each on a 64 GB host, or 8 GB each on a 32 GB host); see the sizing table on the [baseline](#baseline) page. Confirm virtualisation works:
    ```bash
@@ -849,16 +905,23 @@ Scheduling
 Networking
 - N1 (6 min): Expose a Deployment `gate` (`nginx:stable`) as a Service, and create an Ingress for host `gate.lab.test`, path `/shop`, class `traefik`, to it.
 - N2 (8 min): In `g2`, pods `app=backend` accept TCP 8080 only from pods `app=frontend` in namespaces labelled `tier=web`. (Create a namespace and label it for the test.)
-- N3 (6 min): Setup: `k create deploy site --image=nginx:stable && k expose deploy site --port=80 && k patch svc site -p '{"spec":{"selector":{"app":"sitee"}}}'`. The Service does not answer. Fix it.
+- N3 (6 min): Setup: N3 setup below. The Service does not answer. Fix it.
 
 Storage
 - ST1 (6 min): Create a 200Mi claim `notes` from the default class, mount it in a pod, write a file, delete the pod, and read the file from a new pod.
 - ST2 (6 min): Create a StatefulSet `kv` with 2 replicas (`nginx:stable`) with a 100Mi `volumeClaimTemplates` entry, and its headless Service.
 
 Troubleshooting
-- T1 (6 min): Setup: `k create deploy broken --image=nginx:stable-typo`. Find out why no pod is running and fix it.
+- T1 (6 min): Setup: T1 setup below. Find out why no pod is running and fix it.
 
-Budgets add up to 73 minutes.
+Budgets add up to 73 minutes. Run the two setup commands before starting the timer on N3 and T1:
+```bash
+# N3 setup
+k create deploy site --image=nginx:stable && k expose deploy site --port=80 && k patch svc site -p '{"spec":{"selector":{"app":"sitee"}}}'
+
+# T1 setup
+k create deploy broken --image=nginx:stable-typo
+```
 :::
 
 :::details Worked answers for the sample set (open only after the run)
@@ -1010,7 +1073,16 @@ A command succeeding only means the API accepted it. Verifying means a pod is `R
 :::
 
 :::details Is `phase-02-complete` on the merge commit in `main`?
-Check with `git log --oneline -3` and `git show phase-02-complete --stat | head`. The tag should point at the commit that merged the week 7 branch into `main`. If it points at a branch commit, delete it (`git tag -d phase-02-complete` and `git push origin :refs/tags/phase-02-complete`), switch to `main`, pull, and tag again.
+Check with:
+```bash
+git log --oneline -3
+git show phase-02-complete --stat | head
+```
+The tag should point at the commit that merged the week 7 branch into `main`. If it points at a branch commit, delete it, switch to `main`, pull, and tag again:
+```bash
+git tag -d phase-02-complete
+git push origin :refs/tags/phase-02-complete
+```
 :::
 
 Docs: cka cur tips

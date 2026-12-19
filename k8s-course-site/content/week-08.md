@@ -195,7 +195,14 @@ packages: [vim-enhanced, bash-completion, tar, jq, nfs-utils, iproute-tc]   # ex
    ```
    Each `create-vm.sh` should end with something like `Domain creation completed.` `virsh list` should show all three as `running`. The final loop should print `cp1`, `worker1`, `worker2`: each VM answering with the name cloud-init gave it. `StrictHostKeyChecking=accept-new` means "trust a host's key the first time you see it", so you aren't asked three yes/no questions.
 
-   If SSH says `Connection refused` or times out, the VM is still booting: wait 30 seconds and try again. If it asks for a password, cloud-init didn't install your key: check the template's `__SSHKEY__` line and that the first line is exactly `#cloud-config`. To watch a VM boot, `sudo virsh console cp1` attaches to its serial screen; leave with `Ctrl+]`. Inside a VM, `cloud-init status --wait` waits until first boot is finished and prints `status: done`.
+   If SSH says `Connection refused` or times out, the VM is still booting: wait 30 seconds and try again. If it asks for a password, cloud-init didn't install your key: check the template's `__SSHKEY__` line and that the first line is exactly `#cloud-config`. To watch a VM boot, attach to its serial screen (leave with `Ctrl+]`):
+   ```bash
+   sudo virsh console cp1
+   ```
+   To wait until a VM's first boot is finished, run this inside the VM; it prints `status: done`:
+   ```bash
+   cloud-init status --wait
+   ```
 
 6. **Give every VM the same phone book**, so they can find each other by name:
    ```bash
@@ -295,7 +302,15 @@ API server  ──orders──>  kubelet  ──CRI──>  containerd  ──> 
 The `containerd.io` package comes from Docker's repository, and it is set up for Docker, which talks to containerd its own way. Its default `/etc/containerd/config.toml` switches the CRI plugin *off*, so the kubelet would get no answer. The script replaces that file with containerd's full default config (`containerd config default`), which has CRI on, then flips `SystemdCgroup` to `true`.
 
 #### SELinux stays on
-The kubeadm docs suggest setting SELinux to permissive. This course keeps it enforcing, because it works for this setup and it is what a real server would run. If a component fails and `sudo ausearch -m avc -ts recent` shows denials you can't fix, setting that one VM to permissive (`sudo setenforce 0`) is an acceptable lab fallback. Write it in `notes/mistakes.md` if you do.
+The kubeadm docs suggest setting SELinux to permissive. This course keeps it enforcing, because it works for this setup and it is what a real server would run. If a component fails and this shows SELinux denials you can't fix:
+```bash
+sudo ausearch -m avc -ts recent
+```
+then setting that one VM to permissive is an acceptable lab fallback:
+```bash
+sudo setenforce 0
+```
+Write it in `notes/mistakes.md` if you do.
 
 #### Words you just met
 
@@ -558,7 +573,14 @@ networking:
    kubeadm join cp.lab:6443 --token abcdef.0123456789abcdef \
            --discovery-token-ca-cert-hash sha256:1f2e...
    ```
-   You don't need to copy the join commands; day 4 makes fresh ones. If init fails, the last lines say which phase. The most common cause is the kubelet never becoming healthy: run `sudo journalctl -u kubelet --no-pager | tail -30` and read the first error. To retry cleanly, wipe with `sudo kubeadm reset -f && sudo rm -rf /etc/cni/net.d ~/.kube`, fix the cause, and run init again.
+   You don't need to copy the join commands; day 4 makes fresh ones. If init fails, the last lines say which phase. The most common cause is the kubelet never becoming healthy. Read its log and look at the first error:
+   ```bash
+   sudo journalctl -u kubelet --no-pager | tail -30
+   ```
+   To retry cleanly, wipe the node, fix the cause, and run init again:
+   ```bash
+   sudo kubeadm reset -f && sudo rm -rf /etc/cni/net.d ~/.kube
+   ```
 
 2. **Give yourself kubectl on `cp1` and look:**
    ```bash
@@ -580,9 +602,17 @@ networking:
    kube-system   kube-proxy-klmno              1/1     Running   0          80s
    kube-system   kube-scheduler-cp1            1/1     Running   0          90s
    ```
-   How to read it: the four control plane pods end in `-cp1`. That suffix marks a static pod: the name is the manifest's name plus the node it runs on. `NotReady` and `Pending` CoreDNS are exactly the "no CNI yet" symptom from Learn. Confirm it: `kubectl describe node cp1 | grep -i network` should mention that the network plugin is not ready.
+   How to read it: the four control plane pods end in `-cp1`. That suffix marks a static pod: the name is the manifest's name plus the node it runs on. `NotReady` and `Pending` CoreDNS are exactly the "no CNI yet" symptom from Learn. Confirm it; the output should mention that the network plugin is not ready:
+   ```bash
+   kubectl describe node cp1 | grep -i network
+   ```
 
-3. **Read the log you saved.** `less ~/kubeadm-init.log` (quit with `q`). Match each `[prefix]` to the phase table above. Then see that every phase is its own command: `sudo kubeadm init phase --help` lists them.
+3. **Read the log you saved.** Open it (quit with `q`) and match each `[prefix]` to the phase table above. Then see that every phase is its own command:
+   ```bash
+   less ~/kubeadm-init.log
+   sudo kubeadm init phase --help
+   ```
+   The second command lists the phases.
 
 4. **Install Calico with its operator.** Use the version you looked up. If the quickstart has an `operator-crds.yaml` step, keep that line; if not, delete it.
    ```bash
@@ -600,7 +630,11 @@ networking:
    kubectl get tigerastatus
    kubectl get nodes
    ```
-   Over two to four minutes you should see pods in `tigera-operator` and `calico-system` appear and reach `Running`, then CoreDNS leave `Pending`. `kubectl get tigerastatus` shows each Calico component with `AVAILABLE True` when done, and `cp1` turns `Ready`. If Calico pods sit in `ImagePullBackOff`, the version string is wrong (check `kubectl describe pod -n calico-system <pod>`). If CoreDNS stays Pending after Calico is up, describe it and read the Events.
+   Over two to four minutes you should see pods in `tigera-operator` and `calico-system` appear and reach `Running`, then CoreDNS leave `Pending`. `kubectl get tigerastatus` shows each Calico component with `AVAILABLE True` when done, and `cp1` turns `Ready`. If Calico pods sit in `ImagePullBackOff`, the version string is wrong; check with:
+   ```bash
+   kubectl describe pod -n calico-system <pod>
+   ```
+   If CoreDNS stays Pending after Calico is up, describe it and read the Events.
 
 5. **Use the cluster from the Rocky host** with a clear context name. Leave `cp1` with `exit` first. You copy the admin kubeconfig down and merge it into your existing one, which holds `lab-k3s`:
    ```bash
@@ -613,7 +647,10 @@ networking:
    kubectl config get-contexts
    kubectl --context lab-kubeadm get nodes
    ```
-   How it works: `KUBECONFIG` with two files separated by `:` makes kubectl see both as one, and `view --flatten` writes that combined view out as a single file with the certificates embedded. `get-contexts` should list both `lab-k3s` and `lab-kubeadm`, and the last command shows `cp1 Ready`. The host reaches `cp.lab` because you put it in the host's `/etc/hosts` on day 1. If something goes wrong, `cp ~/.kube/config.bak ~/.kube/config` puts your old file back.
+   How it works: `KUBECONFIG` with two files separated by `:` makes kubectl see both as one, and `view --flatten` writes that combined view out as a single file with the certificates embedded. `get-contexts` should list both `lab-k3s` and `lab-kubeadm`, and the last command shows `cp1 Ready`. The host reaches `cp.lab` because you put it in the host's `/etc/hosts` on day 1. If something goes wrong, put your old file back:
+   ```bash
+   cp ~/.kube/config.bak ~/.kube/config
+   ```
 
 6. **Save the Calico change in the repo** and make sure no secret is staged:
    ```bash
@@ -622,7 +659,10 @@ networking:
    echo "CALICO=$CALICO" > infra/kubeadm/calico-version   # set CALICO on the host first if this shell doesn't have it
    git add infra && git status
    ```
-   `git status` must list only files under `infra/`. If it ever lists a kubeconfig or `admin.conf`, unstage it with `git restore --staged <file>`.
+   `git status` must list only files under `infra/`. If it ever lists a kubeconfig or `admin.conf`, unstage it:
+   ```bash
+   git restore --staged <file>
+   ```
 
 7. **Commit:**
    ```bash
@@ -642,7 +682,11 @@ openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt | openssl rsa -pubin -outfor
 sudo journalctl -u kubelet --no-pager | tail -20
 sudo kubeadm reset -f && sudo rm -rf /etc/cni/net.d ~/.kube
 ```
-Nodes stay `NotReady` until the Calico pods are Running. `kubectl get pods -n calico-system` shows progress, and `kubectl -n kube-system get pods -l k8s-app=kube-dns` shows CoreDNS leaving Pending.
+Nodes stay `NotReady` until the Calico pods are Running. These two commands show progress and CoreDNS leaving Pending:
+```bash
+kubectl get pods -n calico-system
+kubectl -n kube-system get pods -l k8s-app=kube-dns
+```
 :::
 
 ### Check yourself
@@ -656,7 +700,11 @@ It puts a stable name (`cp.lab:6443`) into the API server certificate and every 
 :::
 
 :::details What are the two ways to get a join command after `kubeadm init` has scrolled away?
-`kubeadm token create --print-join-command` on the control plane, or `kubeadm token list` plus computing the CA hash from `ca.crt` with `openssl`. (Or read the log you saved with `tee`, if the token is less than 24 hours old.)
+Run this on the control plane:
+```bash
+sudo kubeadm token create --print-join-command
+```
+Or list the tokens with `kubeadm token list` and compute the CA hash from `ca.crt` with `openssl`. (Or read the log you saved with `tee`, if the token is less than 24 hours old.)
 :::
 
 :::details How do the control plane pods start if the API server isn't running yet?
@@ -708,7 +756,11 @@ worker1: now has its own certificate; registers as a Node
 #### When a node won't join, or joins but stays `NotReady`
 Look in two places, in this order:
 1. The **error printed by `kubeadm join`** itself, or `kubectl describe node <name>`: the `Conditions` section has a `Ready` row with a human-readable message.
-2. **The kubelet's log on that node**: `sudo journalctl -u kubelet -n 50 --no-pager`. The kubelet says exactly what it is waiting for.
+2. **The kubelet's log on that node**. The kubelet says exactly what it is waiting for. You read it with the command in the block below.
+
+```bash
+sudo journalctl -u kubelet -n 50 --no-pager
+```
 
 Common causes: the container runtime isn't running, the CNI pods can't start on that node (often a firewall port), or the clock is badly wrong (certificates look "not yet valid").
 
@@ -766,7 +818,11 @@ Common causes: the container runtime isn't running, the CNI pods can't start on 
    worker1   Ready    <none>          3m    v1.36.2   192.168.122.21
    worker2   Ready    <none>          1m    v1.36.2   192.168.122.22
    ```
-   A worker stuck on `NotReady` for more than three minutes: `kubectl describe node worker1 | sed -n '/Conditions/,/Addresses/p'` and `kubectl get pods -n calico-system -o wide`, then read that node's kubelet log as Learn describes.
+   If a worker is stuck on `NotReady` for more than three minutes, run these, then read that node's kubelet log as Learn describes:
+   ```bash
+   kubectl describe node worker1 | sed -n '/Conditions/,/Addresses/p'
+   kubectl get pods -n calico-system -o wide
+   ```
 
 4. **Label the workers and spread a Deployment:**
    ```bash
@@ -774,7 +830,11 @@ Common causes: the container runtime isn't running, the CNI pods can't start on 
    kubectl create deploy spread --image=nginx:stable --replicas=6
    kubectl get pods -o wide
    ```
-   The label only changes the `ROLES` column to `worker`; it's cosmetic. The pods should be split between `worker1` and `worker2`, and none on `cp1`. Confirm why: `kubectl describe node cp1 | grep Taints` shows `node-role.kubernetes.io/control-plane:NoSchedule`.
+   The label only changes the `ROLES` column to `worker`; it's cosmetic. The pods should be split between `worker1` and `worker2`, and none on `cp1`. Confirm why:
+   ```bash
+   kubectl describe node cp1 | grep Taints
+   ```
+   It shows `node-role.kubernetes.io/control-plane:NoSchedule`.
 
 5. **Revisit week 4's scheduling rules on real nodes.** First, a Deployment that demands "never two of us on the same node":
    ```yaml phase-03-cluster-admin/week-08/anti.yaml
@@ -809,14 +869,25 @@ Common causes: the container runtime isn't running, the CNI pods can't start on 
    ```
    You should see two pods `Running` (one per worker) and one `Pending`. Its event says something like `0/3 nodes are available: 1 node(s) had untolerated taint {node-role.kubernetes.io/control-plane: }, 2 node(s) didn't match pod anti-affinity rules`. Read that sentence carefully: it accounts for all three nodes. This is what "required" means: the scheduler would rather leave a pod Pending than break the rule.
 
-   Then add a `topologySpreadConstraints` block to `spread` (`kubectl edit deploy spread`, or export it to a file first) with `maxSkew: 1` on `kubernetes.io/hostname`, as in the reference below. Check the count per node with `kubectl get pods -l app=spread -o wide --no-headers | awk '{print $7}' | sort | uniq -c`: it should be 3 and 3. Delete `anti` afterwards with `kubectl delete -f phase-03-cluster-admin/week-08/anti.yaml`.
+   Then add a `topologySpreadConstraints` block to `spread` with `maxSkew: 1` on `kubernetes.io/hostname`, as in the reference below. Open the Deployment in your editor (or export it to a file first), add the block, and save:
+   ```bash
+   kubectl edit deploy spread
+   ```
+   Check the count of pods per node; it should be 3 and 3:
+   ```bash
+   kubectl get pods -l app=spread -o wide --no-headers | awk '{print $7}' | sort | uniq -c
+   ```
+   Delete `anti` afterwards:
+   ```bash
+   kubectl delete -f phase-03-cluster-admin/week-08/anti.yaml
+   ```
 
 6. **Check pod-to-pod networking across nodes, and DNS:**
    ```bash
    kubectl expose deploy spread --port=80
    kubectl run t --rm -it --image=busybox:stable --restart=Never -- sh -c 'nslookup spread; wget -qO- -T 3 spread | head -3'
    ```
-   You should see `nslookup` return a `10.96.x.x` address for `spread.default.svc.cluster.local`, then the first lines of nginx's HTML (`<!DOCTYPE html>`...). That one command proves CoreDNS works, the Service works, and Calico carries traffic between nodes. The `--rm` removes the test pod when it exits. If `nslookup` times out, check the CoreDNS pods are Running; if DNS works but `wget` times out, suspect the firewall rules for Calico (port 4789/udp) on the workers.
+   You should see `nslookup` return a `10.96.x.x` address for `spread.default.svc.cluster.local`, then the first lines of nginx's HTML (`<!DOCTYPE html>`...). That one command proves CoreDNS works, the Service works, and Calico carries traffic between nodes. The `--rm` removes the test pod when it exits. If `nslookup` times out, check that the CoreDNS pods are Running (`kubectl -n kube-system get pods -l k8s-app=kube-dns`); if DNS works but `wget` times out, suspect the firewall rules for Calico (port 4789/udp) on the workers.
 
 7. **Write a join helper and commit.** Put step 1 in `infra/join-workers.sh` (the reference below has one), then:
    ```bash
@@ -997,7 +1068,10 @@ Three places, from most to least specific: `/var/lib/kubelet/config.yaml` (setti
    ssh lab@cp1 'sudo mv /root/kube-scheduler.yaml /etc/kubernetes/manifests/'
    kubectl get pods -l app=sched-test -w
    ```
-   Within about 30 seconds the pod goes `ContainerCreating`, then `Running`. Stop the watch with `Ctrl+C` and clean up: `kubectl delete deploy sched-test`.
+   Within about 30 seconds the pod goes `ContainerCreating`, then `Running`. Stop the watch with `Ctrl+C` and clean up:
+   ```bash
+   kubectl delete deploy sched-test
+   ```
 
 6. **Write your own map and commit.** In `notes/week-08.md`, draw the file map from memory first, then correct it against the reference below, and add one line on what reads each file.
    ```bash
@@ -1083,7 +1157,7 @@ Node prep is usually the slowest stage (package downloads), and it is the one yo
    ```
    `virsh list --all` should show none of the three. Leave the base image and the `default` network alone; they are not part of the cluster.
 
-2. **Start a timer and rebuild from the repo only.** Follow days 1 to 4 using only the files in `infra/` (not this page). Write the clock time at the start and end of each of the six stages above. Each time you have to look something up or type something not in `infra/`, write it on a "gaps" list. After the merge on the host, the old user and cluster entries named `kubernetes-admin` and `kubernetes` may still be in `~/.kube/config`; `kubectl config delete-user kubernetes-admin` and `kubectl config delete-cluster kubernetes` before the merge avoids a clash.
+2. **Start a timer and rebuild from the repo only.** Follow days 1 to 4 using only the files in `infra/` (not this page). Write the clock time at the start and end of each of the six stages above. Each time you have to look something up or type something not in `infra/`, write it on a "gaps" list. Deleting the old `kubernetes-admin` user and `kubernetes` cluster entries in step 1 is what avoids a clash when you merge the new kubeconfig.
 
 3. **Wrap the stages into one script,** `infra/build-lab-kubeadm.sh`, with the versions as variables at the top. Try to write it yourself from your stage list; the reference below is a working outline. Run it on a fresh set of VMs if you have time (destroy first).
 

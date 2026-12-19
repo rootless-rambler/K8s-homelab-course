@@ -143,7 +143,11 @@ spec:
    kubectl get pod ghost
    kubectl describe pod ghost | tail -n 8
    ```
-   `ContainerCreating` forever, and an event like `MountVolume.SetUp failed for volume "cfg" : configmap "missing" not found`. This teaches the difference between "invalid YAML" (rejected at apply) and "valid YAML that refers to something missing" (accepted, stuck, explained in Events). Create the ConfigMap (`kubectl create cm missing --from-literal=a=b`) and the pod starts by itself within a minute.
+   `ContainerCreating` forever, and an event like `MountVolume.SetUp failed for volume "cfg" : configmap "missing" not found`. This teaches the difference between "invalid YAML" (rejected at apply) and "valid YAML that refers to something missing" (accepted, stuck, explained in Events). Create the missing ConfigMap:
+   ```bash
+   kubectl create cm missing --from-literal=a=b
+   ```
+   The pod starts by itself within a minute.
 
 7. **Clean up and commit.**
    ```bash
@@ -374,14 +378,21 @@ spec:
    kubectl patch pv manual-1g --type=json -p='[{"op":"remove","path":"/spec/claimRef"}]'
    kubectl get pv,pvc
    ```
-   Within a few seconds the PV goes `Available` and then `Bound` to the new claim. Run your `writer.yaml` pod again and check with `kubectl exec writer -- cat /data/proof` that the old file is still there. In real life this "clear the claimRef" step is a deliberate administrator decision, because it hands someone else's leftover data to a new claim.
+   Within a few seconds the PV goes `Available` and then `Bound` to the new claim. Run your `writer.yaml` pod again and check that the old file is still there:
+   ```bash
+   kubectl exec writer -- cat /data/proof
+   ```
+   In real life this "clear the claimRef" step is a deliberate administrator decision, because it hands someone else's leftover data to a new claim.
 
 6. **Ask for something no PV can satisfy.** Create a second claim `big` asking for `ReadWriteMany` and `5Gi`, class `manual`, and read its events:
    ```bash
    kubectl get pvc big
    kubectl describe pvc big | tail -n 5
    ```
-   It stays `Pending`. With no PV that satisfies it and no StorageClass able to make one, nothing will ever provision it. The event wording is something like `no persistent volumes available` or `storageclass ... not found`. Delete it: `kubectl delete pvc big`.
+   It stays `Pending`. With no PV that satisfies it and no StorageClass able to make one, nothing will ever provision it. The event wording is something like `no persistent volumes available` or `storageclass ... not found`. Delete it:
+   ```bash
+   kubectl delete pvc big
+   ```
 
 7. **Clean up and commit.** Leave the PV for Day 4 if you like; delete the pod and claim:
    ```bash
@@ -474,7 +485,10 @@ One class can be marked the **default** with the annotation `storageclass.kubern
 - a **controller** (a Deployment): creates, deletes and sometimes resizes volumes;
 - a **node** part (a DaemonSet, one pod per node): mounts the volume on whichever node the pod lands.
 
-`kubectl get csidrivers` lists the drivers installed.
+Once a driver is installed (step 4 below), this lists the drivers in the cluster:
+```bash
+kubectl get csidrivers
+```
 
 #### When is the volume created: `volumeBindingMode`
 ```text Two binding modes
@@ -540,7 +554,11 @@ mountOptions:
    sudo firewall-cmd --permanent --add-service=nfs && sudo firewall-cmd --reload
    showmount -e $HOST_IP
    ```
-   You should see `exporting 192.168.1.50:/srv/nfs/k3s` from `exportfs` and, from `showmount`, a line `/srv/nfs/k3s 192.168.1.50`. If `showmount` fails with `RPC: Program not registered`, the NFS service is not running: `systemctl status nfs-server`. The IP in your export line must be the address the node mounts from (your host IP), or you will see `access denied` later.
+   You should see `exporting 192.168.1.50:/srv/nfs/k3s` from `exportfs` and, from `showmount`, a line `/srv/nfs/k3s 192.168.1.50`. If `showmount` fails with `RPC: Program not registered`, the NFS service is not running. Check it:
+   ```bash
+   systemctl status nfs-server
+   ```
+   The IP in your export line must be the address the node mounts from (your host IP), or you will see `access denied` later.
 
 3. **SELinux.** Containers writing to NFS mounts need a boolean turned on under SELinux on Red Hat family systems:
    ```bash
@@ -558,7 +576,11 @@ mountOptions:
    kubectl -n kube-system get pods -l app.kubernetes.io/instance=csi-driver-nfs
    kubectl get csidrivers
    ```
-   `helm search` shows the current chart versions; Helm installs the newest by default. You should see something like a `csi-nfs-controller-...` pod and a `csi-nfs-node-...` pod, all `Running` after a minute or two, and a CSIDriver called `nfs.csi.k8s.io`. If the pods stay `Pending` or `ImagePullBackOff`, `kubectl -n kube-system describe pod <name>` tells you why. If `helm` cannot reach the repository, use the project page named at the top for the current address.
+   The `helm search` line shows the current chart versions; Helm installs the newest by default. You should see something like a `csi-nfs-controller-...` pod and a `csi-nfs-node-...` pod, all `Running` after a minute or two, and a CSIDriver called `nfs.csi.k8s.io`. If the pods stay `Pending` or `ImagePullBackOff`, this tells you why:
+   ```bash
+   kubectl -n kube-system describe pod <name>
+   ```
+   If `helm` cannot reach the repository, use the project page named at the top for the current address.
 
 5. **Write the StorageClass and claim from it.** Save the annotated class above as `sc-nfs.yaml` with your host's IP, apply it, then create a claim. Write the claim yourself (name `shared`, `ReadWriteMany`, class `nfs-csi`, `1Gi`); the reference is at the end of the day:
    ```bash
@@ -568,7 +590,11 @@ mountOptions:
    kubectl get pv
    ls /srv/nfs/k3s/
    ```
-   You should see the claim `Bound` straight away (no pod needed, because the mode is `Immediate`), a PV named like `pvc-5b0e...`, and a new folder of the same name under `/srv/nfs/k3s/`. That folder is your volume. If the claim stays `Pending`, run `kubectl describe pvc shared` and read the event; an `access denied by server` message means the export does not allow your client address.
+   You should see the claim `Bound` straight away (no pod needed, because the mode is `Immediate`), a PV named like `pvc-5b0e...`, and a new folder of the same name under `/srv/nfs/k3s/`. That folder is your volume. If the claim stays `Pending`, read its events:
+   ```bash
+   kubectl describe pvc shared
+   ```
+   An `access denied by server` message means the export does not allow your client address.
 
 6. **Compare binding modes.** Create a claim on `local-path` (no class named, so the default applies) and watch it:
    ```bash
@@ -582,7 +608,10 @@ mountOptions:
    EOF
    kubectl get pvc lp
    ```
-   It shows `Pending` with `waiting for first consumer to be created before binding` in `kubectl describe pvc lp`. Nothing is wrong. `nfs-csi` bound at once; `local-path` waits for a pod. Delete it: `kubectl delete pvc lp`.
+   It shows `Pending` with `waiting for first consumer to be created before binding` in the output of `kubectl describe pvc lp`. Nothing is wrong. `nfs-csi` bound at once; `local-path` waits for a pod. Delete it:
+   ```bash
+   kubectl delete pvc lp
+   ```
 
 7. **Break it on purpose, twice.** First a typo in the class name:
    ```bash
@@ -597,8 +626,9 @@ mountOptions:
    EOF
    kubectl describe pvc typo | tail -n 4
    ```
-   It stays `Pending` forever, with an event like `storageclass.storage.k8s.io "nfs-cs" not found`. No robot exists for that menu entry, so nothing will ever build the volume. Delete it. Second, stop the NFS server and make a real claim:
+   It stays `Pending` forever, with an event like `storageclass.storage.k8s.io "nfs-cs" not found`. No robot exists for that menu entry, so nothing will ever build the volume. Delete it, then do the second break: stop the NFS server and make a real claim.
    ```bash
+   kubectl delete pvc typo
    sudo systemctl stop nfs-server
    kubectl create -f - <<'EOF'
    apiVersion: v1
@@ -612,7 +642,11 @@ mountOptions:
    sleep 20; kubectl describe pvc nofs | tail -n 6
    kubectl -n kube-system logs deploy/csi-nfs-controller -c nfs --tail=5
    ```
-   Now the class exists but the robot cannot do its job: the claim stays `Pending`, with a `ProvisioningFailed` event that mentions a failed mount or connection (the wording varies). The driver's own log is where the underlying error lives, which is why you read it. Start the server again (`sudo systemctl start nfs-server`); the claim binds on a later retry. Delete it afterwards.
+   Now the class exists but the robot cannot do its job: the claim stays `Pending`, with a `ProvisioningFailed` event that mentions a failed mount or connection (the wording varies). The driver's own log is where the underlying error lives, which is why you read it. Start the server again:
+   ```bash
+   sudo systemctl start nfs-server
+   ```
+   The claim binds on a later retry. Delete it afterwards.
 
 8. **Commit.** Record the host setup in `infra/host-nfs.md` too, since week 11 needs the same export:
    ```bash
@@ -708,7 +742,7 @@ To make a claim bigger, edit `spec.resources.requests.storage` to a larger numbe
  3. The node part grows the filesystem when mounted      (condition: FileSystemResizePending)
  4. status.capacity on the claim changes to 2Gi
 ```
-You watch it with `kubectl get pvc -w` and `kubectl describe pvc`. The claim's `status.capacity` is the size really provisioned; `spec.resources.requests` is only what you asked for.
+You can watch a claim with `kubectl get pvc -w` and read its events with `kubectl describe pvc`. The claim's `status.capacity` is the size really provisioned; `spec.resources.requests` is only what you asked for.
 
 One honest warning about NFS: an NFS share has no per-folder size limit built in, and not every NFS driver implements resizing. So today you try the expansion and read the result carefully, whichever it is. The rules above are what the exam tests.
 
@@ -862,7 +896,7 @@ A Deployment is hot-desking: sit anywhere, no one cares who. A **StatefulSet** i
 ```
 Three pieces make this work:
 - **Stable names.** Pods are numbered, not random, and keep their name when replaced.
-- **A headless Service** (Day 1: `clusterIP: None`) named in `serviceName`. It gives each pod its own DNS entry, so `db-0.db` always finds pod 0.
+- **A headless Service** (week 5: `clusterIP: None`) named in `serviceName`. It gives each pod its own DNS entry, so `db-0.db` always finds pod 0.
 - **`volumeClaimTemplates`.** A template the StatefulSet uses to stamp out one PVC per pod, named `<template>-<pod>`. A replacement `db-1` re-attaches to `data-db-1`.
 
 By default the claims are **kept** when you scale down or delete the StatefulSet, so data is not lost by accident. `persistentVolumeClaimRetentionPolicy` lets you choose to delete them (`whenDeleted`, `whenScaled`).
@@ -940,7 +974,10 @@ spec:
    ```bash
    kubectl get pvc
    ```
-   You should see `data-db-0`, `data-db-1`, `data-db-2`, all `Bound` to `local-path` volumes. If a pod is stuck `Pending`, `kubectl describe pod db-1` names the reason; the previous pod not being Ready is the usual one.
+   You should see `data-db-0`, `data-db-1`, `data-db-2`, all `Bound` to `local-path` volumes. If a pod is stuck `Pending`, `kubectl describe pod db-1` names the reason (the previous pod not being Ready is the usual one):
+   ```bash
+   kubectl describe pod db-1
+   ```
 
 2. **Give each pod its own content and reach each by its stable name.** nginx serves an empty folder (the volume hides its default page), so each pod needs a page first:
    ```bash
@@ -988,7 +1025,10 @@ spec:
    kubectl delete -f sts.yaml
    sleep 10; kubectl get pvc
    ```
-   You should see `No resources found`: the claims were removed together with the StatefulSet, and since the class reclaim policy is `Delete`, the data is gone too. Use this only for data you can recreate. If the claims are still listed, the policy was not applied before the delete: apply it, wait a few seconds, and delete again; if they remain, remove them with `kubectl delete pvc data-db-0 data-db-1 data-db-2`.
+   You should see `No resources found`: the claims were removed together with the StatefulSet, and since the class reclaim policy is `Delete`, the data is gone too. Use this only for data you can recreate. If the claims are still listed, the policy was not applied before the delete: apply it, wait a few seconds, and delete again; if they remain, remove them by hand:
+   ```bash
+   kubectl delete pvc data-db-0 data-db-1 data-db-2
+   ```
 
 7. **Commit.**
    ```bash
@@ -1088,7 +1128,10 @@ Most Kubernetes objects have a `kubectl create` shortcut that writes the YAML fo
 Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wrong access mode means deleting and re-creating the claim.
 
 ### Do
-1. **Timed drills.** Docs only, a fresh namespace each (for example `kubectl create ns d1 && kubectl config set-context --current --namespace=d1`), a timer for each. Write your answer first, then compare with the worked answers at the end.
+1. **Timed drills.** Docs only, a fresh namespace each, a timer for each. Write your answer first, then compare with the worked answers at the end. Make a fresh namespace for each drill like this (change `d1` each time):
+   ```bash
+   kubectl create ns d1 && kubectl config set-context --current --namespace=d1
+   ```
    - Drill 1 (6 min): Create a PV `pv-log` of 2Gi, `ReadWriteMany`, `Retain`, hostPath `/srv/k8s-pv/log`, class `manual`, and a claim `pvc-log` of 1Gi that binds to it. (Create the folder and label it with `chcon` as on Day 2.)
    - Drill 2 (4 min): Mount `pvc-log` at `/var/log/app` in a pod `logger` and prove a file written there reaches the host directory.
    - Drill 3 (6 min): Create a StorageClass `fast-local` using the `rancher.io/local-path` provisioner with `WaitForFirstConsumer` and `Retain`, and make it the default class instead of `local-path`.
@@ -1114,7 +1157,15 @@ Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wro
    kubectl apply -k apps/db/overlays/lab-k3s
    kubectl -n db rollout status sts/db
    ```
-   `kubectl kustomize` prints the finished YAML without applying it, so you can check it first. You should end with `partitioned roll out complete: 1 new pods have been updated` (or similar) and `kubectl -n db get pods,pvc` showing `db-0` `1/1 Running` and `data-db-0` `Bound`. If `db-0` is `CrashLoopBackOff`, `kubectl -n db logs db-0` will say why; a missing Secret or a `PGDATA` problem are the usual causes.
+   `kubectl kustomize` prints the finished YAML without applying it, so you can check it first. You should end with `partitioned roll out complete: 1 new pods have been updated` (or similar). Then check the pod and its claim:
+   ```bash
+   kubectl -n db get pods,pvc
+   ```
+   You should see `db-0` `1/1 Running` and `data-db-0` `Bound`. If `db-0` is `CrashLoopBackOff`, read its log:
+   ```bash
+   kubectl -n db logs db-0
+   ```
+   A missing Secret or a `PGDATA` problem are the usual causes.
 
 3. **Prove the data survives.** Create a table and a row, delete the pod, and read the row from the replacement:
    ```bash
@@ -1131,7 +1182,10 @@ Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wro
    kubectl delete sc fast-local
    kubectl get sc
    ```
-   You should see `(default)` next to `local-path` only. (K3s may re-apply its own default annotation when the K3s service restarts; either way, check with `kubectl get sc` before you rely on it.)
+   You should see `(default)` next to `local-path` only. K3s may re-apply its own default annotation when the K3s service restarts, so check before you rely on it:
+   ```bash
+   kubectl get sc
+   ```
 
 5. **Write the drills into the repo.** Tasks go in `drills/storage/` (one file each, in the same four-part format as before) and your solutions in `drills/solutions/storage/`. Add a break/fix scenario for next week: `drills/breakfix/04-released-pv.md` (a PV is `Released` and a new claim stays Pending; the fixer must find the stale `claimRef`). Fix last week's scenario from memory first.
 
@@ -1164,7 +1218,7 @@ spec:
   storageClassName: manual
   resources: {requests: {storage: 1Gi}}
 ```
-```yaml drill 2: pod (then: kubectl exec logger -- sh -c 'echo hi > /var/log/app/x'; sudo cat /srv/k8s-pv/log/x)
+```yaml drill 2: pod
 apiVersion: v1
 kind: Pod
 metadata: {name: logger}
@@ -1177,6 +1231,11 @@ spec:
   volumes:
     - name: logs
       persistentVolumeClaim: {claimName: pvc-log}
+```
+Then prove the file reaches the host:
+```bash
+kubectl exec logger -- sh -c 'echo hi > /var/log/app/x'
+sudo cat /srv/k8s-pv/log/x
 ```
 ```yaml drill 3: fast-local as the default
 apiVersion: storage.k8s.io/v1
@@ -1195,15 +1254,19 @@ kubectl patch sc local-path -p '{"metadata":{"annotations":{"storageclass.kubern
 kubectl get sc       # (default) only on fast-local
 
 # drill 4: expansion (class must allow it; the driver must be able to do it)
-kubectl patch pvc shared -p '{"spec":{"resources":{"requests":{"storage":"3Gi"}}}}'
-kubectl get pvc shared; kubectl describe pvc shared | tail -n 6
+kubectl -n st patch pvc shared -p '{"spec":{"resources":{"requests":{"storage":"3Gi"}}}}'
+kubectl -n st get pvc shared; kubectl -n st describe pvc shared | tail -n 6
 
 # drill 5: why is it Pending?
 kubectl describe pvc stuck | tail -n 5     # no persistent volumes available for this claim
 kubectl get pv pv-x                        # offers RWO only; the claim wants RWX
 # claim specs can't be edited for this: delete the claim and re-create it with ReadWriteOnce
 ```
-In drill 5 the cause is a mismatch between the claim and every available PV (here the access mode); the same method finds a class, size or `Released` problem. Verify the fix by checking `kubectl get pvc` shows `Bound`.
+In drill 5 the cause is a mismatch between the claim and every available PV (here the access mode); the same method finds a class, size or `Released` problem. Verify the fix by running this and checking the claim shows `Bound`:
+
+```bash
+kubectl get pvc
+```
 :::
 
 :::details Reference for apps/db (write yours first)
