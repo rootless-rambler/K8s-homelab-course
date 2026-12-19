@@ -147,7 +147,17 @@ For QEMU to use KVM, the host needs:
    ```
    How to read it: every KVM, `/dev/kvm`, `vhost-net` and `tun` line must say PASS. The `grep` count is the number of CPU threads with the virtualisation flag; anything above zero is good. A WARN about **IOMMU** only matters for passing real PCI devices (like a GPU) into a VM, which this course doesn't do, so ignore it. (On AMD you see `kvm_amd` instead of `kvm_intel`.)
 
-   If hardware virtualisation FAILs or the grep prints `0`, it is switched off in the BIOS/UEFI: reboot into the firmware setup and enable "Intel VT-x"/"Virtualization Technology" or "SVM Mode". If `/dev/vhost-net` is missing, load it with `sudo modprobe vhost_net`. If `rpm -q` says a package is not installed, install it with `sudo dnf install -y container-selinux`.
+   If hardware virtualisation FAILs or the grep prints `0`, it is switched off in the BIOS/UEFI: reboot into the firmware setup and enable "Intel VT-x"/"Virtualization Technology" or "SVM Mode". If `/dev/vhost-net` is missing, load it:
+
+   ```bash
+   sudo modprobe vhost_net
+   ```
+
+   If `rpm -q` says a package is not installed, install it (shown for `container-selinux`):
+
+   ```bash
+   sudo dnf install -y container-selinux
+   ```
 
 3. **Free some memory for VMs.** lab-kubeadm's VMs use most of the host's RAM and are not needed until week 26. Shut them down cleanly; they keep their disks and state:
    ```bash
@@ -155,7 +165,17 @@ For QEMU to use KVM, the host needs:
    sleep 60; sudo virsh list --all
    free -g
    ```
-   You should see every VM as `shut off` (some may not exist if you removed `cp2`, `cp3` or `lb1` after week 9; that's fine) and the `available` column in `free -g` grow by several GB. If one still says `running` after a minute, its guest ignored the shutdown request: wait a little more, then `sudo virsh destroy <vm>` (a hard power-off, safe for a stopped cluster). If they start again at every host boot and you're short of memory, run `sudo virsh autostart --disable <vm>` for each.
+   You should see every VM as `shut off` (some may not exist if you removed `cp2`, `cp3` or `lb1` after week 9; that's fine) and the `available` column in `free -g` grow by several GB. If one still says `running` after a minute, its guest ignored the shutdown request: wait a little more, then hard power it off (safe for a stopped cluster):
+
+   ```bash
+   sudo virsh destroy <vm>
+   ```
+
+   If they start again at every host boot and you're short of memory, run this for each:
+
+   ```bash
+   sudo virsh autostart --disable <vm>
+   ```
 
 4. **Write down the architecture in your own words.** Create `notes/kubevirt-arch.md` and draw the chain and the components from the Learn section from memory (a text diagram like the one above is fine). For each component write: Deployment or DaemonSet, and one sentence on its job. Add one line saying which pod the QEMU process of a VM lives in. You'll extend this file through the phase.
 
@@ -347,7 +367,11 @@ If your install script always fetched "the latest", a rebuild in week 30 could s
      "devices.kubevirt.io/tun": "1k",
      "devices.kubevirt.io/vhost-net": "1k",
    ```
-   These are the device plugin's resources. `1k` means "up to 1000 pods on this node may have one", which is a soft limit, not a count of hardware. If `kvm` shows `0`, virt-handler could not open `/dev/kvm`: go back to Day 1's host check. (If `jq` is missing, `sudo dnf install -y jq`.)
+   These are the device plugin's resources. `1k` means "up to 1000 pods on this node may have one", which is a soft limit, not a count of hardware. If `kvm` shows `0`, virt-handler could not open `/dev/kvm`: go back to Day 1's host check. (If `jq` is missing, install it with the block below.)
+
+   ```bash
+   sudo dnf install -y jq
+   ```
 
 6. **Commit.**
    ```bash
@@ -473,7 +497,7 @@ spec:
    NAME                         READY   STATUS    RESTARTS   AGE
    virt-launcher-cirros-x7k2m   3/3     Running   0          40s
    ```
-   How to read it: the VMI is `Running` and has a pod IP from `10.42.0.0/16`. Its launcher pod is named after it. `3/3` means the pod has several containers (you'll look inside on week 23 Day 4). If the VMI stays in `Scheduling`, `kubectl describe pod virt-launcher-cirros-...` usually says why in Events.
+   How to read it: the VMI is `Running` and has a pod IP from `10.42.0.0/16`. Its launcher pod is named after it. `3/3` means the pod has several containers (you'll look inside on week 23 Day 4). If the VMI stays in `Scheduling`, describing the launcher pod (`kubectl describe pod virt-launcher-cirros-...`) usually says why in Events.
 
    `Ready` means the VM process is running, not that the guest OS finished booting. To time the actual boot, watch the guest's serial output, which KubeVirt copies into a container called `guest-console-log` in the launcher pod (in recent versions; if your version has no such container, skip the timing and compare by eye with `virtctl console` tomorrow):
    ```bash
@@ -481,7 +505,7 @@ spec:
    kubectl get $POD -o jsonpath='{.spec.containers[*].name}{"\n"}'
    kubectl logs $POD -c guest-console-log | tail -5
    ```
-   You should see the container names (something like `compute volumeroot guest-console-log`) and, at the end of the log, the CirrOS login prompt, roughly `cirros login:`. To time it properly from a fresh start, you'll measure in step 3.
+   You should see the container names (something like `compute volumeroot guest-console-log`) and, at the end of the log, the CirrOS login prompt, roughly `cirros login:`. You'll time it properly in steps 3 and 4.
 
 2. **Prove it's using KVM.** On the host, find the QEMU process and look at its accelerator argument:
    ```bash
@@ -511,7 +535,11 @@ spec:
      -p '[{"op":"remove","path":"/spec/configuration/developerConfiguration/useEmulation"}]'
    kubectl -n kubevirt get kubevirt kubevirt -o jsonpath='{.spec.configuration}{"\n"}'
    ```
-   You should see a configuration with no `useEmulation` in it, for example `{"developerConfiguration":{"featureGates":[]}}`. The JSON patch `remove` operation deletes a field, which a merge patch can't do cleanly. If it says `the server rejected our request ... path ... does not exist`, the field was already gone: fine. Now boot the VMI once more and run the same timing loop from step 3 to get your KVM number, then delete it: `kubectl delete vmi cirros`.
+   You should see a configuration with no `useEmulation` in it, for example `{"developerConfiguration":{"featureGates":[]}}`. The JSON patch `remove` operation deletes a field, which a merge patch can't do cleanly. If it says `the server rejected our request ... path ... does not exist`, the field was already gone: fine. Now boot the VMI once more and run the same timing loop from step 3 to get your KVM number, then delete it:
+
+   ```bash
+   kubectl delete vmi cirros
+   ```
 
 5. **Write down when emulation is acceptable.** In `notes/week-22.md` write: the two boot times, and when you'd use emulation (a laptop VM with no nested virtualisation, a CI runner that can't have KVM) and why not otherwise (slow, and it hides a misconfigured node).
 
@@ -638,7 +666,11 @@ These roles are also aggregated into the built-in `view`, `edit` and `admin` rol
    uname -a
    ip a
    ```
-   You are now *inside the guest*: its own kernel (from `uname`) and its own `eth0` with a private address (week 25 explains why it isn't the pod IP). Leave the console with `Ctrl+]` (hold Ctrl, press the right square bracket). The VM keeps running when you leave; that's just closing the window. Then delete it: `kubectl delete vmi cirros`.
+   You are now *inside the guest*: its own kernel (from `uname`) and its own `eth0` with a private address (week 25 explains why it isn't the pod IP). Leave the console with `Ctrl+]` (hold Ctrl, press the right square bracket). The VM keeps running when you leave; that's just closing the window. Then delete it:
+
+   ```bash
+   kubectl delete vmi cirros
+   ```
 
    If `virtctl console` hangs with no output, the guest may still be booting; wait and press Enter. If it fails with `Forbidden`, your kubeconfig user lacks the console subresource permission (unlikely as cluster admin).
 
@@ -791,7 +823,13 @@ By default KubeVirt also refuses to uninstall while VMs or VMIs still exist, so 
    # 2. then the operator, CRDs and namespace
    kubectl delete -f kubevirt-operator.yaml --wait=true --ignore-not-found
    ```
-   Make them executable: `chmod +x clusters/lab-k3s/kubevirt/*.sh`. `set -euo pipefail` makes the script stop at the first failing command instead of carrying on blindly.
+   Make them executable:
+
+   ```bash
+   chmod +x clusters/lab-k3s/kubevirt/*.sh
+   ```
+
+   `set -euo pipefail` makes the script stop at the first failing command instead of carrying on blindly.
 
 3. **Write your upgrade plan.** Read the outside page named at the top. In `notes/week-22.md` write: your current version, the next version you'd go to, what you'd check first (release notes, the support matrix for your K3s version, whether your feature gates still exist), and the steps (download new manifests into the repo, update `VERSION`, run `install.sh`, check `observedKubeVirtVersion`).
 
@@ -822,7 +860,13 @@ By default KubeVirt also refuses to uninstall while VMs or VMIs still exist, so 
 **Break/fix.** Step 5 above: a typo'd feature gate.
 
 :::details Break/fix answer (try it first)
-The API server accepts it, because gates are free-form strings, and nothing happens: the feature stays off with no error. Check the gate list with `kubectl get kubevirt -o yaml` and compare the spelling with the feature gate list for your version, then fix it in git and re-apply.
+The API server accepts it, because gates are free-form strings, and nothing happens: the feature stays off with no error. Look at the gate list in the live object and compare the spelling with the feature gate list for your version:
+
+```bash
+kubectl -n kubevirt get kubevirt kubevirt -o yaml
+```
+
+Then fix it in git and re-apply.
 :::
 
 ### Check yourself
@@ -831,7 +875,13 @@ The operator is what removes the components when the resource disappears. Delete
 :::
 
 :::details Which feature gate will week 24 need, and how do you confirm it's on?
-`Snapshot` (for snapshots, restores and clones). Confirm with `kubectl -n kubevirt get kubevirt kubevirt -o jsonpath='{.spec.configuration.developerConfiguration.featureGates}'`, and check the gate list for your version in case it has graduated.
+`Snapshot` (for snapshots, restores and clones). Confirm with:
+
+```bash
+kubectl -n kubevirt get kubevirt kubevirt -o jsonpath='{.spec.configuration.developerConfiguration.featureGates}'
+```
+
+Also check the gate list for your version in case it has graduated.
 :::
 
 :::details What happens to running VMs when you upgrade the operator without a workload update strategy?
@@ -875,7 +925,7 @@ Break it into pieces and you can see the plan:
 | Reachable by name through a Service | A Service in front of the VM, used from a pod | 25 |
 
 #### The whole path, one more time
-Practise saying this without notes, because you will write it down in step 4: you `kubectl apply` a VirtualMachine; virt-api validates it; the VM controller creates a VMI; virt-controller creates a virt-launcher pod for it, requesting `devices.kubevirt.io/kvm`; the scheduler puts the pod on a node; virt-handler on that node tells the launcher to start; the launcher starts libvirt, which starts QEMU with `-accel kvm`; the guest boots.
+Practise saying this without notes, because you will write it down in step 4: you `kubectl apply` a VirtualMachine; virt-api validates it; virt-controller creates a VMI from it, then a virt-launcher pod for that VMI, requesting `devices.kubevirt.io/kvm`; the scheduler puts the pod on a node; virt-handler on that node tells the launcher to start; the launcher starts libvirt, which starts QEMU with `-accel kvm`; the guest boots.
 
 ### Do
 1. **Rebuild from a clean clone.** Push your branch first so the clone has it:
@@ -896,7 +946,13 @@ Practise saying this without notes, because you will write it down in step 4: yo
    kubectl wait vmi cirros --for condition=Ready --timeout=5m
    virtctl console cirros
    ```
-   Log in (`cirros` / `gocubsgo`), run `uname -r`, leave with `Ctrl+]`, then `kubectl delete vmi cirros`. If `/tmp/vmi-cirros.yaml` has gone (the host rebooted), recreate it from Day 3.
+   Log in (`cirros` / `gocubsgo`), run `uname -r`, leave with `Ctrl+]`, then delete the VMI:
+
+   ```bash
+   kubectl delete vmi cirros
+   ```
+
+   If `/tmp/vmi-cirros.yaml` has gone (the host rebooted), recreate it from Day 3.
 
 3. **Write the phase plan.** In `notes/phase-06.md`, copy the gate table above and add a column "file in the repo" with where each piece will live: for example `apps/vms/rocky1/vm.yaml`, `apps/vms/rocky1/root-dv.yaml`, `apps/vms/rocky1/data-dv.yaml`, `apps/vms/rocky1/service.yaml`.
 

@@ -155,7 +155,11 @@ On NFS (a *filesystem* volume) the result is a single file, `disk.img`, in the v
    kubectl -n vms get dv bad-url -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
    kubectl -n vms get pods | grep importer
    ```
-   You should see the DV stuck in `ImportInProgress` (or `Pending`) with a RESTARTS count above 0, a condition message like `Unable to connect to http data source: expected status code 200, got 404. Status: 404 Not Found`, and the importer pod in `Error` or `CrashLoopBackOff`. CDI keeps retrying, with longer waits each time, in case the server comes back. It never gives up on its own, so you must notice and delete it. Read the message, then clean up: `kubectl -n vms delete dv bad-url` (that deletes its PVC too).
+   You should see the DV stuck in `ImportInProgress` (or `Pending`) with a RESTARTS count above 0, a condition message like `Unable to connect to http data source: expected status code 200, got 404. Status: 404 Not Found`, and the importer pod in `Error` or `CrashLoopBackOff`. CDI keeps retrying, with longer waits each time, in case the server comes back. It never gives up on its own, so you must notice and delete it. Read the message, then clean up (this deletes its PVC too):
+
+   ```bash
+   kubectl -n vms delete dv bad-url
+   ```
 
    If instead the importer fails with `Permission denied` writing to a scratch or local-path volume, that's SELinux: `sudo ausearch -m avc -ts recent | tail` shows the denial, and the fix is the `chcon -R -t container_file_t <folder>` you used in week 6 Day 3, on the folder named in the error.
 
@@ -577,7 +581,12 @@ spec:
    kubectl -n vms wait vmsnapshot rocky1-noagent --for condition=Ready --timeout=15m
    kubectl -n vms get vmsnapshot -o custom-columns=NAME:.metadata.name,INDICATIONS:.status.indications
    ```
-   You should see `rocky1-before` with `[Online GuestAgent]` and `rocky1-noagent` with `[Online NoGuestAgent]`. The snapshot still worked, but nothing paused the guest's writes: it's only crash-consistent, as if the power had been cut at that instant. Start the agent again (`vssh lab@vm/rocky1 -c 'sudo systemctl start qemu-guest-agent'`) and delete the extra snapshot: `kubectl -n vms delete vmsnapshot rocky1-noagent`. Keep `rocky1-before`.
+   You should see `rocky1-before` with `[Online GuestAgent]` and `rocky1-noagent` with `[Online NoGuestAgent]`. The snapshot still worked, but nothing paused the guest's writes: it's only crash-consistent, as if the power had been cut at that instant. Start the agent again and delete the extra snapshot (keep `rocky1-before`):
+
+   ```bash
+   vssh lab@vm/rocky1 -c 'sudo systemctl start qemu-guest-agent'
+   kubectl -n vms delete vmsnapshot rocky1-noagent
+   ```
 
 8. **Commit** the snapshot plumbing:
    ```bash
@@ -735,7 +744,17 @@ CDI picks the fastest method the storage offers: a **CSI clone** (the driver cop
    kubectl apply -f /tmp/clone-dv.yaml
    kubectl -n vms get dv rocky-golden -w
    ```
-   You should see phases such as `CloneScheduled` or `CSICloneInProgress` / `CloneInProgress`, then `Succeeded`. The phase name tells you which method CDI picked; also try `kubectl -n vms get dv rocky-golden -o jsonpath='{.metadata.annotations}' | tr ',' '\n' | grep -i clone`. Ctrl+C, then start rocky1 again: `virtctl -n vms start rocky1`.
+   You should see phases such as `CloneScheduled` or `CSICloneInProgress` / `CloneInProgress`, then `Succeeded`. The phase name tells you which method CDI picked; also try this:
+
+   ```bash
+   kubectl -n vms get dv rocky-golden -o jsonpath='{.metadata.annotations}' | tr ',' '\n' | grep -i clone
+   ```
+
+   Press Ctrl+C, then start rocky1 again:
+
+   ```bash
+   virtctl -n vms start rocky1
+   ```
 
 4. **Break it on purpose: a target smaller than the source.**
    ```bash
@@ -743,7 +762,11 @@ CDI picks the fastest method the storage offers: a **CSI clone** (the driver cop
    kubectl -n vms get dv too-small 2>&1
    kubectl -n vms get dv too-small -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}' 2>/dev/null
    ```
-   You should see the request refused, either straight away by CDI's admission webhook with a message like `target resources requests storage size is smaller than the source`, or as a DataVolume whose conditions say the same. A disk can't be poured into a smaller bucket. Delete it if it was created: `kubectl -n vms delete dv too-small --ignore-not-found`.
+   You should see the request refused, either straight away by CDI's admission webhook with a message like `target resources requests storage size is smaller than the source`, or as a DataVolume whose conditions say the same. A disk can't be poured into a smaller bucket. Delete it if it was created:
+
+   ```bash
+   kubectl -n vms delete dv too-small --ignore-not-found
+   ```
 
 5. **Clean up rocky2**, and look at what's left:
    ```bash
@@ -1111,7 +1134,11 @@ rocky1 currently runs on the `restore-…` PVCs from Day 3. You'll stop it, clon
    echo "root=$(vol root) data=$(vol data)"
    kubectl -n vms get dv rocky1-os rocky1-files -o custom-columns=NAME:.metadata.name,OWNERS:.metadata.ownerReferences[*].kind
    ```
-   You should see the proof file, both filesystems mounted, `root=rocky1-os data=rocky1-files`, and `<none>` in the OWNERS column for both: nobody owns them. If `/data` isn't mounted, the disk serial is still `data1` (it's on the disk slot, which you didn't change), so check `lsblk` and `sudo mount -a`.
+   You should see the proof file, both filesystems mounted, `root=rocky1-os data=rocky1-files`, and `<none>` in the OWNERS column for both: nobody owns them. If `/data` isn't mounted, the disk serial is still `data1` (it's on the disk slot, which you didn't change), so check `lsblk` and run this to mount it:
+
+   ```bash
+   sudo mount -a
+   ```
 
 5. **Prove recovery: delete the VM and bring it back from git.**
    ```bash

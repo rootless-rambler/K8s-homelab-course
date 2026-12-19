@@ -137,3 +137,28 @@ versions, event wording) as unverified.
   `destroy = false` is supported in your OpenTofu version.
 - Week 34 day 4: K3s "Node password rejected" fix (delete the node, restart the
   agent) after rebuilding an agent's disk.
+
+## Added by the formatting and editorial QA pass
+
+- Week 1 `.gitignore` patterns `*-secret.yaml`, `*.crt` and `*.pem` silently
+  ignore TLS and Secret files you meet in week 5; use `git add -f` or adjust.
+- Week 4 day 4: the kubelet's static pod path on K3s is stated from memory.
+- Week 6 day 3: the SELinux boolean for container NFS writes may be
+  `container_use_nfs` rather than `virt_use_nfs` (the latter is for VMs).
+- Week 9: the claim that etcd 3.6 removed `etcdctl snapshot restore` and
+  `snapshot status` (use `etcdutl`).
+- Week 10: `kubectl create pdb --min-available` syntax and upgrade output wording.
+- Week 11 day 6: `bitnami/kubectl:latest` may no longer exist (a fallback is
+  given). Week 12 day 2: `kubectl --server=https://cp1:6443` assumes the API
+  certificate covers the name `cp1`.
+- Weeks 17, 20: exact `istioctl` ambient subcommand names, for example
+  `ztunnel-config policy` versus `policies`.
+- Week 26 day 6: the gate assumes Services named `rocky1-ssh` and `rocky1-web`.
+- Week 29 day 2: sealing `rocky1-tls` assumes the certificate files are still
+  in `/tmp`. Week 30 day 4: `<lab-k3s host IP>` is a placeholder to fill in.
+- Phase 5 canary-upgrade snippet uses `istioctl tag set default --revision canary
+  --overwrite`; week 21 moves the tag with Helm, so confirm which is right.
+- Week 34 and week 31: libvirt provider v0.9 and Helm 3.x schemas, pinned GitHub
+  Action versions, Terragrunt `--filter` and `render` flags.
+- `git rebase -i` and `git worktree` are mentioned on the git page but not
+  practised in any week.

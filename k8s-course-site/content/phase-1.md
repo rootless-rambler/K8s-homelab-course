@@ -86,8 +86,11 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 2
+```
 
-# preview, then apply
+Preview the result, then apply it:
+
+```bash Preview and apply the overlay
 kubectl kustomize apps/web/overlays/lab-k3s
 kubectl apply -k apps/web/overlays/lab-k3s
 ```

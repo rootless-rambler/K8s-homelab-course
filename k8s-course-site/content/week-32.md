@@ -9,7 +9,11 @@ summary: Learn what the state file holds and how to inspect and change it safely
 lede: Last week the state file was a detail. This week it's the main subject. You look inside it, move it to lab-k3s where it's locked and backed up, refactor code without destroying anything, and see what happens when the cluster and the state disagree. Then you package the team namespace code as a module with a version.
 links: tfstate tfk8sbe tfmoved tfmoddev
 ---
-You work on `iac/learn/04-teams` from last Sunday, so the `team-*` namespaces should still be on lab-k3s. If you destroyed them, run `terraform apply` there first.
+You work on `iac/learn/04-teams` from last Sunday, so the `team-*` namespaces should still be on lab-k3s. If you destroyed them, apply that configuration again first:
+
+```bash
+cd ~/k8s-lab/iac/learn/04-teams && terraform apply
+```
 
 Each day has the same shape as before: **Learn** (read it first), **Do** (steps with what you should see), **Check yourself**. If a day needs you to read something on another website, a box at the top of that day says so in bold.
 
@@ -111,7 +115,10 @@ The single quotes matter: `["web"]` contains brackets and double quotes, which t
    kubernetes_resource_quota_v1.team["ml"]
    kubernetes_resource_quota_v1.team["web"]
    ```
-   If it prints nothing, you destroyed the teams last week: run `terraform apply` first. If `jq` is missing for the next step, install it with `sudo dnf install -y jq`.
+   If it prints nothing, you destroyed the teams last week: run `terraform apply` first. If `jq` is missing for the next step, install it:
+   ```bash
+   sudo dnf install -y jq
+   ```
 
 2. **Look at one object and at the whole file.**
    ```bash
@@ -271,7 +278,10 @@ One rule surprises everyone: **backend blocks can't use variables or locals.** E
    cd iac/learn/04-teams
    terraform init -migrate-state
    ```
-   It asks something like `Do you want to copy existing state to the new backend?` Type `yes`. You should end with `Terraform has been successfully initialized!`. If you see `Error: ... namespaces "tfstate" not found`, step 1 didn't run; if you see `context "lab-k3s" does not exist`, check `kubectl config get-contexts`.
+   It asks something like `Do you want to copy existing state to the new backend?` Type `yes`. You should end with `Terraform has been successfully initialized!`. If you see `Error: ... namespaces "tfstate" not found`, step 1 didn't run; if you see `context "lab-k3s" does not exist`, list your contexts:
+   ```bash
+   kubectl config get-contexts
+   ```
 
    Now look at both places:
    ```bash
@@ -317,9 +327,16 @@ One rule surprises everyone: **backend blocks can't use variables or locals.** E
    kubectl -n tfstate get secret -o yaml > ~/dr-backup/tfstate-$(date +%F).yaml
    ls -l ~/dr-backup/
    ```
-   To restore one, you would `kubectl apply -f` that file into a fresh `tfstate` namespace.
+   To restore one, you would apply that file into a fresh `tfstate` namespace (don't run this now):
+   ```bash
+   kubectl --context lab-k3s apply -f ~/dr-backup/tfstate-YYYY-MM-DD.yaml
+   ```
 
-5. **Break it: crash while holding the lock.** In terminal 1 run `terraform apply` and leave it at the prompt. In terminal 2 kill it hard, so it can't clean up:
+5. **Break it: crash while holding the lock.** In terminal 1 start an apply and leave it at the prompt:
+   ```bash
+   cd ~/k8s-lab/iac/learn/04-teams && terraform apply
+   ```
+   In terminal 2 kill it hard, so it can't clean up, then plan:
    ```bash
    pkill -9 -x terraform
    terraform plan
@@ -447,12 +464,16 @@ Version note: `import` blocks need Terraform 1.5 or newer, `removed` blocks 1.7 
      ...
    Plan: 0 to add, 0 to change, 0 to destroy.
    ```
-   Apply it (`terraform apply`, type `yes`) and run `terraform state list | grep config_map` to see the new addresses.
+   Apply it (type `yes`) and look at the new addresses:
+   ```bash
+   terraform apply
+   terraform state list | grep config_map
+   ```
 
 2. **Make something behind Terraform's back, then adopt it.**
    ```bash
-   kubectl create namespace legacy-app
-   kubectl -n legacy-app create configmap app-config --from-literal=owner=ops
+   kubectl --context lab-k3s create namespace legacy-app
+   kubectl --context lab-k3s -n legacy-app create configmap app-config --from-literal=owner=ops
    ```
    ```hcl iac/learn/04-teams/import.tf
    import {
@@ -468,7 +489,11 @@ Version note: `import` blocks need Terraform 1.5 or newer, `removed` blocks 1.7 
    ```bash
    terraform plan -generate-config-out=generated.tf
    ```
-   You should see a warning that config was generated, and a new file. Open it with `less generated.tf` (press `q` to quit). It has every attribute, many set to `null` or defaults. Trim it: keep `metadata { name, namespace }` and `data` for the ConfigMap, and `metadata { name }` for the namespace. Then:
+   You should see a warning that config was generated, and a new file. Open it:
+   ```bash
+   less generated.tf          # q to quit
+   ```
+   It has every attribute, many set to `null` or defaults. Trim it: keep `metadata { name, namespace }` and `data` for the ConfigMap, and `metadata { name }` for the namespace. Then:
    ```bash
    terraform plan          # expect: Plan: 2 to import, 0 to add, 0 to change, 0 to destroy.
    terraform apply
@@ -485,7 +510,10 @@ Version note: `import` blocks need Terraform 1.5 or newer, `removed` blocks 1.7 
    ```bash
    terraform plan -generate-config-out=oops-gen.tf
    ```
-   You should see an error saying the ID isn't in the expected `namespace/name` form (exact wording varies by provider version). Change the ID to `"legacy-app/no-such-config"` and plan again: this time the error says the object can't be found. What it teaches: an import ID must name a real object in exactly the resource's format. Clean up with `rm -f oops.tf oops-gen.tf`.
+   You should see an error saying the ID isn't in the expected `namespace/name` form (exact wording varies by provider version). Change the ID to `"legacy-app/no-such-config"` and plan again: this time the error says the object can't be found. What it teaches: an import ID must name a real object in exactly the resource's format. Clean up:
+   ```bash
+   rm -f oops.tf oops-gen.tf
+   ```
 
 4. **Stop managing the legacy objects without deleting them.** Delete both resource blocks from `generated.tf` (or the whole file if nothing else is in it), delete `import.tf`, and add to `refactor.tf`:
    ```hcl iac/learn/04-teams/refactor.tf
@@ -508,8 +536,8 @@ Version note: `import` blocks need Terraform 1.5 or newer, `removed` blocks 1.7 
    ```
    You should see `# kubernetes_namespace_v1.legacy will no longer be managed by Terraform` for both, and `0 to destroy`. Apply, then check the object survived and tidy up by hand:
    ```bash
-   kubectl get ns legacy-app          # still Active
-   kubectl delete ns legacy-app
+   kubectl --context lab-k3s get ns legacy-app          # still Active
+   kubectl --context lab-k3s delete ns legacy-app
    ```
    Compare: if you had only deleted the resource blocks, the plan would have said `will be destroyed`.
 
@@ -518,7 +546,12 @@ Version note: `import` blocks need Terraform 1.5 or newer, `removed` blocks 1.7 
    terraform state mv 'kubernetes_config_map_v1.team_info["ml"]' 'kubernetes_config_map_v1.team_info["ml2"]'
    terraform plan
    ```
-   `state mv` prints `Successfully moved 1 object(s).` with no prompt and no plan. The plan that follows wants to **destroy** `team_info["ml2"]` (the real ConfigMap in `team-ml`, since `ml2` isn't in your tfvars) and create `team_info["ml"]`. You just broke the map with one command. Move it back the same way, swapping the two addresses, and plan again: `No changes.`
+   `state mv` prints `Successfully moved 1 object(s).` with no prompt and no plan. The plan that follows wants to **destroy** `team_info["ml2"]` (the real ConfigMap in `team-ml`, since `ml2` isn't in your tfvars) and create `team_info["ml"]`. You just broke the map with one command. Move it back the same way, swapping the two addresses, and plan again:
+   ```bash
+   terraform state mv 'kubernetes_config_map_v1.team_info["ml2"]' 'kubernetes_config_map_v1.team_info["ml"]'
+   terraform plan
+   ```
+   You should see `No changes.`
 
 6. **Commit.**
    ```bash
@@ -610,8 +643,8 @@ Lifecycle values must be literal: you can't write `prevent_destroy = var.protect
 ### Do
 1. **Make drift by hand and look at it two ways.**
    ```bash
-   kubectl label ns team-web owner=alice
-   kubectl annotate ns team-web note=manual
+   kubectl --context lab-k3s label ns team-web owner=alice
+   kubectl --context lab-k3s annotate ns team-web note=manual
    cd ~/k8s-lab/iac/learn/04-teams
    terraform plan -refresh-only
    ```
@@ -654,11 +687,15 @@ Lifecycle values must be literal: you can't write `prevent_destroy = var.protect
    ```
    You should see `<sensitive>` from the first output command, then the real passwords from `-json`, then a password straight out of the state. Ask who could read that state:
    ```bash
-   kubectl auth can-i get secrets -n tfstate --as=system:serviceaccount:default:default
+   kubectl --context lab-k3s auth can-i get secrets -n tfstate --as=system:serviceaccount:default:default
    ```
    `no` is the answer you want. The lesson: `sensitive` stopped the value appearing on screen by accident; it didn't stop anyone with access to the state.
 
-4. **Break it: try to delete a protected namespace.** Remove `ml` from `terraform.tfvars` and run `terraform plan`. You should see:
+4. **Break it: try to delete a protected namespace.** Remove `ml` from `terraform.tfvars` and plan:
+   ```bash
+   terraform plan
+   ```
+   You should see:
    ```text Expected output, roughly
    Error: Instance cannot be destroyed
 
@@ -666,7 +703,11 @@ Lifecycle values must be literal: you can't write `prevent_destroy = var.protect
    Resource kubernetes_namespace_v1.team["ml"] has lifecycle.prevent_destroy set, but the plan
    calls for this resource to be destroyed. ...
    ```
-   Put `ml` back. Then try `terraform destroy` (it fails with the same error before asking anything). What this teaches: `prevent_destroy` guards against a typo in a tfvars file wiping out a team.
+   Put `ml` back. Then try a destroy, which fails with the same error before asking anything:
+   ```bash
+   terraform destroy
+   ```
+   What this teaches: `prevent_destroy` guards against a typo in a tfvars file wiping out a team.
 
 5. **Commit.**
    ```bash
@@ -790,7 +831,10 @@ For "maybe create this", use `count = condition ? 1 : 0`. With `count = var.quot
    cd ~/k8s-lab/iac/modules/app-namespace
    terraform init -backend=false && terraform validate
    ```
-   You should see `Success! The configuration is valid.` `-backend=false` because a child module has no state of its own. Delete the `.terraform` folder it made (`rm -rf .terraform .terraform.lock.hcl`): the module is never run here.
+   You should see `Success! The configuration is valid.` `-backend=false` because a child module has no state of its own. The module is never run here, so delete what `init` made:
+   ```bash
+   rm -rf .terraform .terraform.lock.hcl
+   ```
 
 2. **Call it from `04-teams`.** Replace the namespace, quota and ConfigMap resources in `main.tf` with one module call:
    ```hcl iac/learn/04-teams/main.tf
@@ -835,12 +879,24 @@ For "maybe create this", use `count = condition ? 1 : 0`. With `count = var.quot
    - `will be destroyed` on an old address: a missing or misspelled `moved` block.
    - `~ update in-place` on labels: the module's labels don't produce exactly the same map as Day 4.
 
-   Apply when it's clean, then `terraform state list` to see the new `module.team[...]` addresses.
+   Apply when it's clean, then look at the new `module.team[...]` addresses:
+   ```bash
+   terraform apply
+   terraform state list
+   ```
 
 5. **Break it twice.**
-   First, in the module's namespace add `prevent_destroy = var.protect` to its lifecycle block, add a `protect` variable, and run `terraform validate` in `04-teams`. You should see an error that variables aren't allowed there: lifecycle settings must be literal. Remove it.
+   First, in the module's namespace add `prevent_destroy = var.protect` to its lifecycle block, add a `protect` variable, and validate from `04-teams`:
+   ```bash
+   cd ~/k8s-lab/iac/learn/04-teams && terraform init && terraform validate
+   ```
+   You should see an error that variables aren't allowed there: lifecycle settings must be literal. Remove it.
 
-   Second, put a `provider "kubernetes" { config_path = "~/.kube/config" }` block inside the module and run `terraform plan`. You should see roughly:
+   Second, put a `provider "kubernetes" { config_path = "~/.kube/config" }` block inside the module and plan:
+   ```bash
+   terraform plan
+   ```
+   You should see roughly:
    ```text Expected output, roughly
    Error: Module is incompatible with count, for_each, and depends_on
 
@@ -1002,8 +1058,8 @@ The tag name includes the module name (`app-namespace-v0.1.0`) because one repo 
 `terraform init` downloads every module into `.terraform/modules/`. A plan uses that downloaded copy. So when you change a `ref`, the downloaded copy no longer matches, and `plan` refuses until you run `terraform init` again. That's a feature: nothing new arrives without you asking for it.
 
 ```text Two callers, two versions
-04-teams (prod-like)  ── ref=app-namespace-v0.1.0 ──▶  no LimitRange
-05-other (dev-like)   ── ref=app-namespace-v0.2.0 ──▶  LimitRange available
+caller A (prod-like)  ── ref=app-namespace-v0.1.0 ──▶  no LimitRange
+caller B (dev-like)   ── ref=app-namespace-v0.2.0 ──▶  LimitRange available
                                     both from the same repo, different tags
 ```
 
@@ -1032,7 +1088,11 @@ The tag name includes the module name (`app-namespace-v0.1.0`) because one repo 
    ```hcl
    source   = "git::ssh://git@github.com/YOUR-USER/k8s-lab.git//iac/modules/app-namespace?ref=app-namespace-v0.1.0"
    ```
-   (`gh api user -q .login` prints your GitHub user name.) Then:
+   If you don't remember your GitHub user name, this prints it:
+   ```bash
+   gh api user -q .login
+   ```
+   Then:
    ```bash
    cd ~/k8s-lab/iac/learn/04-teams
    terraform plan          # fails first
@@ -1040,7 +1100,10 @@ The tag name includes the module name (`app-namespace-v0.1.0`) because one repo 
    terraform plan
    ls .terraform/modules/
    ```
-   The first plan fails with roughly `Error: Module source has changed ... Run "terraform init"`. After init you should see `Downloading git::ssh://...` and then `No changes.` from the plan: the tag has the same code you already applied. If init fails with `Permission denied (publickey)`, test with `ssh -T git@github.com`; Terraform uses the same SSH key as git.
+   The first plan fails with roughly `Error: Module source has changed ... Run "terraform init"`. After init you should see `Downloading git::ssh://...` and then `No changes.` from the plan: the tag has the same code you already applied. If init fails with `Permission denied (publickey)`, test your key with the command below; Terraform uses the same SSH key as git.
+   ```bash
+   ssh -T git@github.com
+   ```
 
 3. **Make v0.2.0.** On the branch, add an optional `limits` input that creates a `kubernetes_limit_range_v1` with default container requests and limits when set (reference below). Add `v0.2.0: optional limits input` to the changelog. It's a MINOR bump because existing callers don't need to change. Then:
    ```bash
@@ -1055,11 +1118,19 @@ The tag name includes the module name (`app-namespace-v0.1.0`) because one repo 
    terraform init
    terraform plan          # expect: Plan: 1 to add, 0 to change, 0 to destroy.
    terraform apply
-   kubectl describe limitrange -n team-data
+   kubectl --context lab-k3s describe limitrange -n team-data
    ```
    You should see one LimitRange added, `module.team["data"].kubernetes_limit_range_v1.this[0]`, and `describe` shows `Container  cpu  ...  50m  200m` style rows for default request and default limit.
 
-5. **Break it: a version that doesn't exist.** Change the ref to `app-namespace-v0.3.0` and run `terraform plan`: the "module source has changed" error again. Run `terraform init`: now git itself fails, with something like `error downloading ... Remote branch app-namespace-v0.3.0 not found`. What it teaches: the error from `plan` means "you changed the source", the error from `init` means "that version doesn't exist". Put `v0.2.0` back and run `terraform init`.
+5. **Break it: a version that doesn't exist.** Change the ref to `app-namespace-v0.3.0` and plan:
+   ```bash
+   terraform plan
+   ```
+   You get the "module source has changed" error again. Now run init:
+   ```bash
+   terraform init
+   ```
+   Now git itself fails, with something like `error downloading ... Remote branch app-namespace-v0.3.0 not found`. What it teaches: the error from `plan` means "you changed the source", the error from `init` means "that version doesn't exist". Put `v0.2.0` back and run `terraform init` again.
 
 6. **Write up the week and merge.** In `notes/week-32.md`, write a short paragraph each on: what state is, why the kubernetes backend, the three refactor blocks, and module versioning. Then:
    ```bash
@@ -1067,7 +1138,11 @@ The tag name includes the module name (`app-namespace-v0.1.0`) because one repo 
    git commit -m "feat: app-namespace v0.2.0 consumed from a git tag"
    git push && gh pr create --fill --base main && gh pr checks --watch && gh pr merge --merge
    ```
-   If `gh pr checks` reports no checks, merge with `gh pr merge --merge` on its own. A merge commit (not squash) keeps the tagged commits on `main`, so the tags stay reachable from it.
+   If `gh pr checks` reports no checks, merge on its own:
+   ```bash
+   gh pr merge --merge
+   ```
+    A merge commit (not squash) keeps the tagged commits on `main`, so the tags stay reachable from it.
 
 :::details Stuck? Reference solution for the limits input (write yours first)
 ```hcl iac/modules/app-namespace/limits.tf

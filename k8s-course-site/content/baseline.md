@@ -30,9 +30,15 @@ These are the sizes the week pages use. Disk images are thin-provisioned qcow2 o
 A comfortable host has 8 or more cores, 64 GB of RAM and 300 GB of free SSD space under `/var/lib/libvirt/images`, `/srv/nfs` and `/var/lib/rancher`. The busiest moment is the three-control-plane `lab-kubeadm` with Istio running, which needs about 50 GB for the VMs alone.
 
 With 32 GB you can still do the course, but plan around it:
-- run one cluster at a time and shut the other down with `virsh shutdown`;
+- run one cluster at a time and shut the other down (`virsh shutdown <vm-name>` for each VM, shown in the block below);
 - give each worker 8 GB instead of 16 GB, and expect Istio and KubeVirt to feel tight;
 - keep `cp2`, `cp3` and `lb1` for the week 9 labs only, then remove them.
+
+To shut a VM down cleanly:
+
+```bash
+virsh shutdown worker1
+```
 
 ## Addresses and names
 Pod and Service networks must not overlap each other, the libvirt networks or your home LAN. These values are the ones the week pages use.
@@ -94,7 +100,7 @@ virt-host-validate qemu
 cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || cat /sys/module/kvm_amd/parameters/nested
 ```
 
-`Y` or `1` means nested virtualisation is on. If you see `N` or `0`, enable it for your CPU vendor, shut down every VM, and reload the module:
+`Y` or `1` means nested virtualisation is on. If you see `N` or `0`, enable it for your CPU vendor (run only the block for your CPU), shut down every VM, and reload the module:
 
 ```bash
 # Intel
@@ -105,7 +111,11 @@ echo "options kvm_amd nested=1" | sudo tee /etc/modprobe.d/kvm-nested.conf
 sudo modprobe -r kvm_amd && sudo modprobe kvm_amd
 ```
 
-If the module is in use, reboot the host instead. Guests then need a cold restart (shut down and start), not a reboot, to pick up the CPU flag. Inside a worker, `grep -cE 'vmx|svm' /proc/cpuinfo` should print a number above zero.
+If the module is in use, reboot the host instead. Guests then need a cold restart (shut down and start), not a reboot, to pick up the CPU flag. Inside a worker, run this. It should print a number above zero:
+
+```bash
+grep -cE 'vmx|svm' /proc/cpuinfo
+```
 
 ## Where things live in the repo
 Everything is committed to the private `k8s-lab` repo:
@@ -122,4 +132,4 @@ k8s-lab/
   drills/       # tasks and break/fix scenarios; solutions in drills/solutions/<domain>/
 ```
 
-Next: start with [week 1](#week-1), or read the [git workflow](#git) first.
+Next: read the [git workflow](#git) if you want the ideas first, or go straight to [week 1](#week-1).

@@ -12,7 +12,7 @@ links: tfintro tg tofu tflibvirt
 Infrastructure as code with Terraform and Terragrunt: describe the VMs, the network and the cluster bootstrap in code, keep the state safely on lab-k3s, and build or destroy a whole cluster with one command.
 
 ## Intro
-Phase 7 made git the source of truth for what runs inside the clusters. Phase 8 does the same for the layer underneath: the libvirt network, the VMs and the add-ons a new cluster needs before GitOps can take over. You learn Terraform on things that can't hurt (files on disk, then a namespace on lab-k3s), add remote state and modules, use Terragrunt to keep dev and prod DRY, and finish with lab-iac, a disposable K3s cluster in KVM VMs that you rebuild from a clean clone. Everything works the same with OpenTofu: replace `terraform` with `tofu`.
+Phase 7 made git the source of truth for what runs inside the clusters. Phase 8 does the same for the layer underneath: the libvirt network, the VMs and the add-ons a new cluster needs before GitOps can take over. You learn Terraform on things that can't hurt (files on disk, then a namespace on lab-k3s), add remote state and modules, use Terragrunt to keep dev and prod DRY, and finish with lab-iac, a disposable K3s cluster in KVM VMs that you rebuild from a clean clone. The one idea to hold on to: Terraform owns things with a lifecycle (create, rarely change, destroy), while GitOps owns things that change daily, so for every object you create, ask who owns it. Everything works the same with OpenTofu: replace `terraform` with `tofu`.
 
 ## Concepts: What you need to understand
 
@@ -75,12 +75,6 @@ Docs: boot tfhelmrel
 
 Bootstrap order for `lab-iac`, from a bare host to GitOps reconciling apps: prepare the host (libvirt group, `default` pool, SSH key, `lab-k3s` for state); apply `network`; apply `vms` and wait for K3s and the kubeconfig; apply `addons` to install Argo CD and its first Application; from then on Argo CD syncs apps from git and Terraform leaves them alone. To rebuild, destroy and apply again; to change an app, change git.
 
-### How to learn this phase
-- **Mental model:** Terraform owns things with a lifecycle (create, rarely change, destroy); GitOps owns things that change daily. Ask "who owns this object?" for everything you create.
-- **Inspect:** `terraform plan`, `terraform state list`, `terragrunt render`, `terragrunt list --dag --tree`.
-- **Recall:** write the plan, apply, refactor and handoff loop from memory each week.
-- **Log:** every unexpected plan, with its cause, in `notes/mistakes.md`.
-
 ## Commands: Commands and code
 
 ```bash Install on Rocky Linux and the core loop
@@ -95,7 +89,7 @@ terraform apply tfplan
 terraform destroy
 ```
 
-```hcl State in a Secret on lab-k3s
+```hcl Kubernetes backend (state in a Secret on lab-k3s)
 terraform {
   backend "kubernetes" {
     secret_suffix  = "teams"        # Secret tfstate-default-teams
@@ -104,8 +98,13 @@ terraform {
     config_context = "lab-k3s"
   }
 }
-# terraform init -migrate-state
-# kubectl -n tfstate get secret,lease
+```
+
+Move the existing state into it, then look at the Secret and the lock Lease it creates:
+
+```bash Migrate and inspect
+terraform init -migrate-state
+kubectl -n tfstate get secret,lease
 ```
 
 ```hcl Refactor in code, not by hand
@@ -143,8 +142,8 @@ remote_state {
 
 ```bash Terragrunt from the live folder
 cd iac/live/lab-iac
-terragrunt run --all -- plan       # was: terragrunt run-all plan
-terragrunt run --all -- apply      # adds -auto-approve for every unit
+terragrunt run --all -- plan       # older docs call this run-all plan
+terragrunt run --all -- apply      # asks once, then applies every unit
 terragrunt list --dag --tree
 terragrunt run --all -- destroy    # reverse dependency order
 terragrunt hcl fmt --check

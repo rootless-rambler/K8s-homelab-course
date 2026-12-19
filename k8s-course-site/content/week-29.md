@@ -128,7 +128,7 @@ Why `releaseName: sealed-secrets-controller`? `kubeseal` finds the controller by
    vms         fedora1-userdata   Opaque   1      2w
    vms         notes-db           Opaque   1      2w
    ```
-   This is your to-do list for Day 2. Copy it into `notes/week-29.md`. Your names may differ a little if earlier weeks used other names; use what you see.
+   This is your to-do list for Day 2, plus `rocky1-tls` from week 25, which has type `kubernetes.io/tls` so this filter doesn't show it. Copy the list into `notes/week-29.md`. Your names may differ a little if earlier weeks used other names; use what you see.
 
    See the leak for yourself (use one of *your* secrets):
    ```bash
@@ -154,17 +154,25 @@ Why `releaseName: sealed-secrets-controller`? `kubeseal` finds the controller by
    kubectl -n kube-system get pods -l app.kubernetes.io/name=sealed-secrets
    kubectl get crd sealedsecrets.bitnami.com
    ```
-   You should see `Sync Status: Synced` and `Health Status: Healthy`, one pod `sealed-secrets-controller-...` `Running`, and the CRD listed. If the app shows `application repo ... is not permitted in project 'lab-infra'`, step 3's `sourceRepos` line is missing or misspelled. If the pod label selector finds nothing, run `kubectl -n kube-system get pods | grep sealed` and use the labels you see.
-
-4. **Install `kubeseal` at the matching version and fetch the public key.** Download the Linux amd64 tarball for the app version from the project's GitHub releases page (`kubeseal-<version>-linux-amd64.tar.gz`), then:
+   You should see `Sync Status: Synced` and `Health Status: Healthy`, one pod `sealed-secrets-controller-...` `Running`, and the CRD listed. If the app shows `application repo ... is not permitted in project 'lab-infra'`, step 3's `sourceRepos` line is missing or misspelled. If the pod label selector finds nothing, look for the pod by name and use the labels you see:
    ```bash
+   kubectl -n kube-system get pods | grep sealed
+   ```
+
+4. **Install `kubeseal` at the matching version and fetch the public key.** Download the Linux amd64 tarball for the app version from the project's GitHub releases page (`kubeseal-<version>-linux-amd64.tar.gz`). With `gh` that is (put your app version in place of `v0.x.y`):
+   ```bash
+   gh release download v0.x.y -R bitnami-labs/sealed-secrets -p 'kubeseal-*-linux-amd64.tar.gz'
    tar xzf kubeseal-*-linux-amd64.tar.gz kubeseal
    install -m 0755 kubeseal ~/.local/bin/kubeseal && rm kubeseal kubeseal-*-linux-amd64.tar.gz
    kubeseal --version
    kubeseal --fetch-cert > ~/sealed-secrets-lab-k3s.pem
    head -1 ~/sealed-secrets-lab-k3s.pem
    ```
-   You should see the version you downloaded, then `-----BEGIN CERTIFICATE-----`. That certificate is the public key: it can only lock. If `--fetch-cert` says it cannot find the service, the release name or namespace differs from the defaults; add `--controller-name <name> --controller-namespace kube-system` using the Service name from `kubectl -n kube-system get svc`.
+   You should see the version you downloaded, then `-----BEGIN CERTIFICATE-----`. That certificate is the public key: it can only lock. If `--fetch-cert` says it cannot find the service, the release name or namespace differs from the defaults; find the Service name, then pass it to `kubeseal`:
+   ```bash
+   kubectl -n kube-system get svc
+   kubeseal --fetch-cert --controller-name <name> --controller-namespace kube-system > ~/sealed-secrets-lab-k3s.pem
+   ```
 
 5. **Back up the private key now**, outside the repo:
    ```bash
@@ -274,7 +282,7 @@ By default a SealedSecret is **strict**: the name and namespace are mixed into t
 | `namespace-wide` | yes | no | you need to rename within one namespace |
 | `cluster-wide` | yes | yes | the same Secret really must appear anywhere |
 
-You pick a scope with `kubeseal --scope <name>`. Stay with strict.
+You pick a scope with the `--scope` flag of `kubeseal` (for example `--scope namespace-wide`). Stay with strict.
 
 #### Taking over a Secret that already exists
 Your `db-secret` already exists, made by hand. The controller will not overwrite a Secret it doesn't own; it reports something like `Resource "db-secret" already exists and is not managed by SealedSecret` instead. You have two ways out:
@@ -326,6 +334,11 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    kubectl create secret generic fedora1-userdata -n vms --from-file=userdata=$HOME/fedora1-userdata.yaml \
      --dry-run=client -o yaml | kubeseal --format yaml > apps/vms/fedora1-userdata.sealed.yaml
    ```
+   Seal week 25's TLS Secret `rocky1-tls` the same way. Use the certificate and key files you made then (if they're gone, make a new pair as in week 25 Day 3 first):
+   ```bash
+   kubectl create secret tls rocky1-tls -n vms --cert=/tmp/rocky1.crt --key=/tmp/rocky1.key \
+     --dry-run=client -o yaml | kubeseal --format yaml > apps/vms/rocky1-tls.sealed.yaml
+   ```
    Put each file in the kustomization of the folder you keep them in (the paths above assume `apps/vms/kustomization.yaml`; use yours). If a `.gitignore` entry kept the plain user data file out of git, leave it: the plain file still must never be committed. Only the `.sealed.yaml` goes in.
 
 3. **Let the controller take over the existing Secrets, then merge.**
@@ -333,6 +346,7 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    kubectl -n db  annotate secret db-secret        sealedsecrets.bitnami.com/managed=true
    kubectl -n vms annotate secret notes-db         sealedsecrets.bitnami.com/managed=true
    kubectl -n vms annotate secret fedora1-userdata sealedsecrets.bitnami.com/managed=true
+   kubectl -n vms annotate secret rocky1-tls       sealedsecrets.bitnami.com/managed=true
    ```
    Commit, push and merge through a pull request, then (after Argo CD syncs) check:
    ```bash
@@ -349,7 +363,11 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    secret/fedora1-userdata   Opaque   1      2w
    secret/notes-db           Opaque   1      2w
    ```
-   `SYNCED True` means the controller unlocked it and wrote the Secret. The log should show lines like `Updating vms/notes-db`. If `SYNCED` is `False`, run `kubectl -n vms describe sealedsecret notes-db` and read the Events: `already exists and is not managed by SealedSecret` means the annotation is missing; `no key could decrypt secret` means it was sealed for another cluster or another name (see step 5). Older controller versions may not print the STATUS and SYNCED columns; `describe` always works.
+   `SYNCED True` means the controller unlocked it and wrote the Secret. The log should show lines like `Updating vms/notes-db`. If `SYNCED` is `False`, describe it and read the Events:
+   ```bash
+   kubectl -n vms describe sealedsecret notes-db
+   ```
+   `already exists and is not managed by SealedSecret` means the annotation is missing; `no key could decrypt secret` means it was sealed for another cluster or another name (see step 5). Older controller versions may not print the STATUS and SYNCED columns; `describe` always works.
 
 4. **Seal Argo CD's repository credential.** This is the SSH deploy key Argo CD uses to read the repo (week 27). Argo CD recognises a repository Secret by its label, so add the label before sealing:
    ```bash
@@ -368,7 +386,11 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    kubectl -n argocd get secrets -l argocd.argoproj.io/secret-type=repository
    argocd repo list
    ```
-   You should see both Secrets, and `argocd repo list` shows the repo `Successful`. Delete the old one by name with `kubectl -n argocd delete secret <old-name>`, then run `argocd repo list` again: still `Successful`.
+   You should see both Secrets, and `argocd repo list` shows the repo `Successful`. Delete the old one by name (put the generated name in place of `<old-name>`), then list the repos again; it should still be `Successful`:
+   ```bash
+   kubectl -n argocd delete secret <old-name>
+   argocd repo list
+   ```
 
    Note the chicken-and-egg problem for week 30. Argo CD needs this credential to read the repo, but the credential *is in* the repo. So on a rebuild you apply this one file by hand. Write that in `notes/rebuild.md` now.
 
@@ -391,10 +413,21 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    You should see `Passed` for gitleaks. If it fails on a `.sealed.yaml` file, that's usually a false positive on the long random blob; look at the finding, and note it for Day 6 where you handle false positives properly.
 
 :::details How would you actually change the database password from git? (worked answer)
-1. Seal a new value: the step 1 command with `$(openssl rand -hex 16)` instead of `$PW`.
-2. Change the password inside Postgres to the same value (for example with `psql -c "ALTER USER postgres PASSWORD '...'"` in the pod). The Postgres image reads `POSTGRES_PASSWORD` only when it first creates the database, so updating the Secret alone does nothing to an existing database.
-3. Commit and merge; the controller updates the Secret.
-4. Restart the pods that read it (`kubectl -n db rollout restart statefulset/<name>`), because env variables from a Secret are read only when a container starts.
+First, seal a new value: repeat the step 1 command with `$(openssl rand -hex 16)` in place of `$PW`.
+
+Second, change the password inside Postgres to the same value. The Postgres image reads `POSTGRES_PASSWORD` only when it first creates the database, so updating the Secret alone does nothing to an existing database. Run this in the database pod, with your new value:
+
+```bash
+psql -c "ALTER USER postgres PASSWORD 'the-new-value'"
+```
+
+Third, commit and merge; the controller updates the Secret.
+
+Fourth, restart the pods that read it, because environment variables from a Secret are read only when a container starts (put your StatefulSet's name in place of `<name>`):
+
+```bash
+kubectl -n db rollout restart statefulset/<name>
+```
 :::
 
 ### Check yourself
@@ -515,14 +548,16 @@ The plain values exist only inside the cluster, never in git and never on the Gi
 1. **Install the tools and make two keys.** age is packaged in EPEL; SOPS is downloaded from its GitHub releases page (`getsops/sops`), as a single binary named like `sops-v3.x.y.linux.amd64`:
    ```bash
    sudo dnf install -y epel-release && sudo dnf install -y age
-   install -m 0755 ~/Downloads/sops-v3.*.linux.amd64 ~/.local/bin/sops     # use the file you downloaded
+   mkdir -p ~/Downloads && cd ~/Downloads && gh release download -R getsops/sops -p 'sops-v3.*.linux.amd64'
+   install -m 0755 ~/Downloads/sops-v3.*.linux.amd64 ~/.local/bin/sops
+   cd ~/k8s-lab
    age --version && sops --version
    mkdir -p ~/.config/sops/age && chmod 700 ~/.config/sops/age
    age-keygen -o ~/.config/sops/age/lab-kubeadm.txt
    age-keygen -o ~/.config/sops/age/keys.txt
    grep 'public key' ~/.config/sops/age/*.txt
    ```
-   You should see two lines, each with an `age1...` public key. Write both into `notes/week-29.md`: public keys are safe to keep in the repo. If `dnf install age` finds nothing, download age from its GitHub releases page (`FiloSottile/age`) instead. If `sops --version` warns that a newer version exists, that's fine.
+   You should see two lines, each with an `age1...` public key. Write both into `notes/week-29.md`: public keys are safe to keep in the repo. If the `dnf` install of age finds nothing, download age from its GitHub releases page (`FiloSottile/age`) instead. If `sops --version` warns that a newer version exists, that's fine.
 
    Back up **both private key files** with the Sealed Secrets key from Day 1, off the host.
 
@@ -705,8 +740,9 @@ Neither check knows if a change is *wrong*. An image tag that doesn't exist, or 
 | Server dry run | Ask the real API server to validate without saving anything |
 
 ### Do
-1. **Install kubeconform.** Download the Linux amd64 tarball from the project's GitHub releases page (`yannh/kubeconform`), then:
+1. **Install kubeconform.** Download the Linux amd64 tarball from the project's GitHub releases page (`yannh/kubeconform`), then unpack and install it:
    ```bash
+   gh release download -R yannh/kubeconform -p 'kubeconform-linux-amd64.tar.gz'
    tar xzf kubeconform-linux-amd64.tar.gz kubeconform
    install -m 0755 kubeconform ~/.local/bin/ && rm kubeconform kubeconform-linux-amd64.tar.gz
    kubeconform -v
@@ -772,17 +808,17 @@ Neither check knows if a change is *wrong*. An image tag that doesn't exist, or 
    ci/dry-run.sh lab-k3s apps/vms
    ci/dry-run.sh lab-kubeadm apps/bookinfo/overlays/lab-kubeadm
    ```
-   You should see one line per object ending in `(server dry run)`, such as `virtualmachine.kubevirt.io/rocky1 unchanged (server dry run)`. Nothing actually changes. Then check the Istio routing with Istio's own analyser, pointing it at the folder where your Bookinfo routing files live:
+   You should see one line per object ending in `(server dry run)`, such as `virtualmachine.kubevirt.io/rocky1 unchanged (server dry run)`. Nothing actually changes. Then check the Istio routing with Istio's own analyser, pointing it at the folder where your Bookinfo routing files live (Bookinfo runs in the `default` namespace):
    ```bash
-   istioctl --context lab-kubeadm analyze -n bookinfo <your Bookinfo routing folder>/*.yaml
+   istioctl --context lab-kubeadm analyze -n default apps/bookinfo/routing/*.yaml
    ```
-   You should see `✔ No validation issues found when analyzing namespace: bookinfo.` or a list of warnings such as a VirtualService pointing at a subset that no DestinationRule defines.
+   You should see `✔ No validation issues found when analyzing namespace: default.` or a list of warnings such as a VirtualService pointing at a subset that no DestinationRule defines.
 
 6. **Break it on purpose, on a throwaway branch.**
    ```bash
    git stash -u 2>/dev/null; git switch -c test/validate-breaks
    sed -i 's/^\(\s*\)replicas:/\1replica:/' apps/web/base/deployment.yaml
-   sed -i 's/runStrategy: Always/runStrategy: Allways/' apps/vms/rocky1.yaml   # use your VM file's name
+   sed -i 's/runStrategy: Always/runStrategy: Allways/' apps/vms/rocky1/vm.yaml
    ci/validate.sh; echo "exit code: $?"
    ```
    You should see the web base and every overlay built on it fail with something like `additionalProperties 'replica' not allowed`, and `exit code: 1`. The `Allways` typo probably *passes* kubeconform, because KubeVirt's published schema describes `runStrategy` as any string. Now try the server:
@@ -952,7 +988,11 @@ One exception: Argo CD's pinned `install.yaml` contains a few *empty* Secrets th
    gh pr create --fill --base main --draft
    gh pr checks --watch
    ```
-   You should see the `validate` check go from `pending` to `pass` in a minute or two. `--draft` marks the pull request as not ready; you'll keep using it until Day 6. If it fails, open the run with `gh run view --log-failed` and read the last lines of the failing step: a `command not found` means an install step is wrong; a kubeconform error means CI found something your machine didn't (often a file you forgot to commit).
+   You should see the `validate` check go from `pending` to `pass` in a minute or two. `--draft` marks the pull request as not ready; you'll keep using it until Day 6. If it fails, open the log of the failed step and read its last lines:
+   ```bash
+   gh run view --log-failed
+   ```
+   A `command not found` means an install step is wrong; a kubeconform error means CI found something your machine didn't (often a file you forgot to commit).
 
 4. **Make the check required, if your plan allows.** In the repository on GitHub: Settings, then Rules (rulesets) or Branches (branch protection), add a rule for `main` that requires a pull request and requires the status check `validate`. Check from the command line:
    ```bash
@@ -1117,7 +1157,11 @@ Each task has a time box. Work on your own first, then open the worked answers a
    gh pr ready && gh pr checks --watch && gh pr merge --merge
    git switch main && git pull
    ```
-   You should see `validate` pass, then the merge. Argo CD and Flux pick up `main`; check `argocd app list` and `flux --context lab-kubeadm get kustomizations` are all Synced/Ready.
+   You should see `validate` pass, then the merge. Argo CD and Flux pick up `main`; check that everything is Synced/Ready:
+   ```bash
+   argocd app list
+   flux --context lab-kubeadm get kustomizations
+   ```
 
 :::details Worked answer: triaging the history scan
 Typical findings in this course's repo: a `change-me` password from week 6's notes (false positive in the sense that it was never a real password, but if you ever used it on a real database, rotate it), a public SSH key or age public key (false positive), a VM user data file from week 23 with a real password hash (real: change the VM user's password). Add each false positive's `Fingerprint:` line to `.gitleaksignore`:
@@ -1125,26 +1169,48 @@ Typical findings in this course's repo: a `change-me` password from week 6's not
 # week 6 notes: placeholder password, never used for real
 3f2a9c1...:notes/week-06.md:generic-api-key:12
 ```
-gitleaks accepts `#` comment lines in this file in the versions I know; if yours complains, remove the comments and keep the explanation in `notes/week-29.md` instead. Then `gitleaks git --redact` should end with `no leaks found`.
+gitleaks accepts `#` comment lines in this file in the versions I know; if yours complains, remove the comments and keep the explanation in `notes/week-29.md` instead. Then run the scan again; it should end with `no leaks found`:
+```bash
+gitleaks git --redact
+```
 :::
 
 :::details Worked answer: the secrets part of notes/rebuild.md
-```markdown
-### lab-k3s secrets (after K3s is installed, before Argo CD syncs anything)
-1. Restore the sealing key: `kubectl apply -f ~/sealed-secrets-key-backup.yaml`
-   Check: `kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key` lists the key(s).
-2. Start the controller (week 30 Day 2 shows how), or restart it if it is already running so it loads the restored key:
-   `kubectl -n kube-system delete pod -l app.kubernetes.io/name=sealed-secrets`
-   Check: the controller log says it found existing keys rather than generating a new one.
-3. After Argo CD is installed: `kubectl apply -f clusters/lab-k3s/argocd/repo-credential.sealed.yaml`
-   Check: `argocd repo list` shows the repo as Successful.
+Here are the commands in order, each followed by its check:
 
-### lab-kubeadm secrets (before flux bootstrap)
-1. `kubectl create namespace flux-system`
-2. `kubectl -n flux-system create secret generic sops-age --from-file=age.agekey=$HOME/.config/sops/age/lab-kubeadm.txt`
-   Check: `kubectl -n flux-system get secret sops-age`.
+```bash
+# lab-k3s secrets (after K3s is installed, before Argo CD syncs anything)
+
+# 1. Restore the sealing key
+kubectl apply -f ~/sealed-secrets-key-backup.yaml
+# check: this lists the key(s)
+kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key
+
+# 2. Start the controller (week 30 Day 2 shows how), or restart it if it is already
+#    running so it loads the restored key
+kubectl -n kube-system delete pod -l app.kubernetes.io/name=sealed-secrets
+# check: the controller log says it found existing keys rather than generating a new one
+kubectl -n kube-system logs deploy/sealed-secrets-controller --tail 20
+
+# 3. After Argo CD is installed
+kubectl apply -f clusters/lab-k3s/argocd/repo-credential.sealed.yaml
+# check: the repo shows as Successful
+argocd repo list
 ```
-If `kubectl apply` of the key backup fails with `resourceVersion should not be set on objects to be created`, remove the `resourceVersion`, `uid` and `creationTimestamp` lines from a copy of the backup and apply that copy.
+
+```bash
+# lab-kubeadm secrets (before flux bootstrap)
+
+# 1. The namespace Flux will live in
+kubectl --context lab-kubeadm create namespace flux-system
+
+# 2. The age key Flux decrypts with
+kubectl --context lab-kubeadm -n flux-system create secret generic sops-age --from-file=age.agekey=$HOME/.config/sops/age/lab-kubeadm.txt
+# check: the Secret exists
+kubectl --context lab-kubeadm -n flux-system get secret sops-age
+```
+
+If applying the key backup fails with `resourceVersion should not be set on objects to be created`, remove the `resourceVersion`, `uid` and `creationTimestamp` lines from a copy of the backup and apply that copy.
 :::
 
 :::details Stuck? Reference rebuild key list

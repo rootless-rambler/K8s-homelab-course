@@ -27,9 +27,9 @@ lede: The CNCF CKA page was opened in full. Other figures come from search resul
 
 ## Inside this site
 
-- [Week 1: K3s day by day](#week-1): Rocky Linux preparation, firewall, SELinux, Podman mapping and a troubleshooting table
+- [Week 1: K3s basics, day by day](#week-1): create the `k8s-lab` repo, install K3s on Rocky Linux 10, then pods, Deployments, Services, Ingress, config, probes and storage
 - [Homelab baseline](#baseline): host sizing, CIDR and address plan, the NFS export and the nested virtualisation check
-- [Git workflow](#git): the `k8s-lab` repo layout, branches, tags and commit prefixes
+- [Git workflow](#git): the ideas behind the git commands, the `k8s-lab` house rules, branches, tags and commit prefixes
 
 ## Repo layout and drill paths
 
@@ -37,4 +37,4 @@ Every week page uses the same `k8s-lab` layout: `notes/`, `phase-NN-name/`, `clu
 
 ## About the week pages
 
-Weeks 2 to 34 were written for this course from the course outline, the official documentation for each project, and the lab layout above. Commands, manifests and Terraform code are starting points: versions move quickly, so check each project's docs for the release you install, and treat any version number written as "check the current version" as exactly that.
+The week pages were written for this course from the course outline, the official documentation for each project, and the lab layout above. Commands, manifests and Terraform code are starting points: versions move quickly, so check each project's docs for the release you install, and treat any version number written as "check the current version" as exactly that.

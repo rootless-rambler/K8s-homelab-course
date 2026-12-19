@@ -91,14 +91,21 @@ Using a named port means you can change the container's port number later and on
 | ServiceLB | K3s's built-in LoadBalancer helper |
 
 ### Do
-1. **Start the branch and a namespace.** `cd $_` means "go into the folder I just made". The last command makes `net` your default namespace, so you can drop `-n net` from commands. If a command later says "No resources found", check you are in the right namespace with `kubectl config view --minify | grep namespace`.
+1. **Start the branch and a namespace.** `cd $_` means "go into the folder I just made". The last command makes `net` your default namespace, so you can drop `-n net` from commands. If a command later says "No resources found", check which namespace you are in (the last command of this step shows it).
    ```bash
    cd ~/k8s-lab && git switch main && git pull
    git switch -c phase-02/week-05-networking
    mkdir -p phase-02-cka-core/week-05 && cd $_
    kubectl create ns net && kubectl config set-context --current --namespace=net
    ```
-   If `git pull` complains that there is no remote tracking branch, you have not pushed `main` yet: run `git push -u origin main` once and carry on.
+   If `git pull` complains that there is no remote tracking branch, you have not pushed `main` yet. Push it once and carry on:
+   ```bash
+   git push -u origin main
+   ```
+   To check which namespace you are in at any time:
+   ```bash
+   kubectl config view --minify | grep namespace
+   ```
 
 2. **Create something to point Services at.** Save this as `deploy.yaml` and apply it. It is three copies of a tiny test web server (`agnhost`) that answers `/hostname` with the pod's own name, which lets you see which pod served you:
    ```yaml deploy.yaml
@@ -133,7 +140,10 @@ Using a named port means you can change the container's port number later and on
    echo-6d8f9c7b5d-m8w7z   1/1     Running   0          20s   10.42.0.32   rocky1
    echo-6d8f9c7b5d-tq5nd   1/1     Running   0          20s   10.42.0.33   rocky1
    ```
-   If the image pull stalls (`ImagePullBackOff`), `kubectl describe pod` shows why. Usually it is a network problem on the host or a typo in the tag.
+   If the image pull stalls (`ImagePullBackOff`), describe a pod to see why. Usually it is a network problem on the host or a typo in the tag:
+   ```bash
+   kubectl describe pod -l app=echo
+   ```
 
 3. **Write three Services.** Put them in one `svc.yaml`, separated by a line containing only `---`. The first is shown above. Write the other two yourself: a NodePort called `echo-np` (port 80 to targetPort 8080, `nodePort: 30080`) and a headless Service called `echo-hl` (`clusterIP: None`, port 8080). The reference solution is at the end of the day, but try first. Apply and compare:
    ```bash
@@ -157,7 +167,14 @@ Using a named port means you can change the container's port number later and on
    kubectl run t --rm -it --image=busybox:stable --restart=Never -- sh -c \
      'for i in 1 2 3 4 5; do wget -qO- http://echo/hostname; echo; done; nslookup echo; nslookup echo-hl'
    ```
-   You should see five pod names, varying (the Service picks a pod each time), and then DNS answers. `nslookup echo` returns one address (the virtual IP). `nslookup echo-hl` returns three addresses, the pod IPs themselves. That is the whole difference with a headless Service. If `wget` hangs, run `kubectl get endpointslices` and look for an empty ENDPOINTS column. If you see `pod t already exists`, delete the leftover with `kubectl delete pod t`.
+   You should see five pod names, varying (the Service picks a pod each time), and then DNS answers. `nslookup echo` returns one address (the virtual IP). `nslookup echo-hl` returns three addresses, the pod IPs themselves. That is the whole difference with a headless Service. If `wget` hangs, look for an empty ENDPOINTS column:
+   ```bash
+   kubectl get endpointslices
+   ```
+   If you see `pod t already exists`, delete the leftover:
+   ```bash
+   kubectl delete pod t
+   ```
 
 5. **Reach the NodePort from the host.** This works because kube-proxy opened port 30080 on the node:
    ```bash
@@ -192,13 +209,20 @@ Using a named port means you can change the container's port number later and on
    kubectl get pods
    kubectl get endpointslices -l kubernetes.io/service-name=echo
    ```
-   You will see one new pod stuck at `0/1 Running`, while the old pods are still serving. That is the rolling update protecting you: it will not remove old pods until a new one is Ready. This teaches that a failing readiness probe keeps a pod out of the endpoints, even though the pod says `Running`. Undo it with `kubectl rollout undo deploy/echo` and wait until `kubectl get pods` shows all three `1/1`.
+   You will see one new pod stuck at `0/1 Running`, while the old pods are still serving. That is the rolling update protecting you: it will not remove old pods until a new one is Ready. This teaches that a failing readiness probe keeps a pod out of the endpoints, even though the pod says `Running`. Undo it, and wait until the pod list shows all three `1/1`:
+   ```bash
+   kubectl rollout undo deploy/echo
+   kubectl get pods
+   ```
 
 8. **Peek at what kube-proxy built.** You do not need to read the rules, only to know they exist on every node:
    ```bash
    sudo iptables-save | grep -c KUBE-SVC
    ```
-   You should see a number in the dozens. If `iptables-save` is not installed on the host, try `sudo nft list ruleset | grep -c KUBE-SVC` instead (the rule names are the same but K3s's firewall tooling varies by version, so treat this step as "look if it works").
+   You should see a number in the dozens. If `iptables-save` is not installed on the host, try this instead (the rule names are the same but K3s's firewall tooling varies by version, so treat this step as "look if it works"):
+   ```bash
+   sudo nft list ruleset | grep -c KUBE-SVC
+   ```
 
 9. **Commit.** Write two lines in `notes/week-05.md` on what each Service type gave you, then:
    ```bash
@@ -243,7 +267,12 @@ spec:
 
 ### Check yourself
 :::details A Service has an IP but no endpoints. Name two causes.
-The selector matches no pods (a label typo is the classic), or the matching pods are not Ready (a failing readiness probe, or the pods are still starting). Check with `kubectl get endpointslices -l kubernetes.io/service-name=<name>` and `kubectl get pods --show-labels`.
+The selector matches no pods (a label typo is the classic), or the matching pods are not Ready (a failing readiness probe, or the pods are still starting). Check with:
+
+```bash
+kubectl get endpointslices -l kubernetes.io/service-name=<name>
+kubectl get pods --show-labels
+```
 :::
 
 :::details What is the difference between `port`, `targetPort` and `nodePort`?
@@ -322,7 +351,11 @@ One more setting: a pod's `dnsPolicy`. The default is `ClusterFirst`, which mean
 | Corefile | CoreDNS's settings file, kept in a ConfigMap |
 
 ### Do
-This uses the `echo` Service from yesterday. If you deleted it, run `kubectl apply -f deploy.yaml -f svc.yaml` in `phase-02-cka-core/week-05/` first.
+This uses the `echo` Service from yesterday. If you deleted it, recreate it first, from `phase-02-cka-core/week-05/`:
+
+```bash
+kubectl apply -f deploy.yaml -f svc.yaml
+```
 
 1. **Look at DNS from inside a pod.** Start a long-lived busybox pod and run lookups in it:
    ```bash
@@ -370,7 +403,10 @@ This uses the `echo` Service from yesterday. If you deleted it, run `kubectl app
    kubectl -n kube-system rollout status deploy coredns
    kubectl exec dns -- nslookup cp.lab.test
    ```
-   You should see `Address: 192.168.122.10`. (`cp.lab.test` is only a practice name here. The real kubeadm endpoint name in later weeks is `cp.lab`, see the baseline page.) If you get `NXDOMAIN`, CoreDNS did not pick up the config: check `kubectl -n kube-system logs deploy/coredns` for a syntax error and re-check the indentation under `lab.server: |`.
+   You should see `Address: 192.168.122.10`. (`cp.lab.test` is only a practice name here. The real kubeadm endpoint name in later weeks is `cp.lab`, see the baseline page.) If you get `NXDOMAIN`, CoreDNS did not pick up the config. Look for a syntax error in its log, and re-check the indentation under `lab.server: |`:
+   ```bash
+   kubectl -n kube-system logs deploy/coredns
+   ```
 
 5. **Break it on purpose: kill DNS, keep routing.** Scale CoreDNS to zero and test both layers:
    ```bash
@@ -568,13 +604,21 @@ spec:
    kubectl scale deploy green --replicas=0
    curl -si -H "Host: green.lab.test" http://127.0.0.1/ | head -n 8
    ```
-   The first returns `HTTP/1.1 404 Not Found` with the body `404 page not found`: no rule matches the name `nope.lab.test`. The second returns `503 Service Unavailable` with `no available server`: the rule matched, the Service exists, but it has no endpoints. Confirm with `kubectl get endpointslices -l kubernetes.io/service-name=green` (empty). Restore it and re-seed, since new pods have a fresh filesystem:
+   The first returns `HTTP/1.1 404 Not Found` with the body `404 page not found`: no rule matches the name `nope.lab.test`. The second returns `503 Service Unavailable` with `no available server`: the rule matched, the Service exists, but it has no endpoints. Confirm that the endpoint list is empty:
+   ```bash
+   kubectl get endpointslices -l kubernetes.io/service-name=green
+   ```
+   Restore it and re-seed, since new pods have a fresh filesystem:
    ```bash
    kubectl scale deploy green --replicas=1 && kubectl rollout status deploy/green && bash seed.sh
    ```
    Write both symptoms and their causes in `notes/week-05.md`.
 
-5. **Use a browser.** On the computer where you run the browser, add the names to its hosts file, as you did in week 1 (Linux/Mac: `sudo nano /etc/hosts`; Windows: Notepad as administrator on `C:\Windows\System32\drivers\etc\hosts`), with your server's IP:
+5. **Use a browser.** On the computer where you run the browser, add the names to its hosts file, as you did in week 1. On Linux or Mac open it with `nano` as root; on Windows open Notepad as administrator on `C:\Windows\System32\drivers\etc\hosts`:
+   ```bash
+   sudo nano /etc/hosts
+   ```
+   Add one line with your server's IP:
    ```text hosts file line
    192.168.1.50   blue.lab.test green.lab.test shop.lab.test
    ```
@@ -591,7 +635,13 @@ No. Prefix matches whole path segments, split on `/`. `/api` matches `/api` and 
 :::
 
 :::details An Ingress returns 503. Which object do you check first?
-The Service it points to, and specifically its endpoints: `kubectl get endpointslices -l kubernetes.io/service-name=<name>`. A 503 means the rule matched but there is no ready pod behind the Service.
+The Service it points to, and specifically its endpoints:
+
+```bash
+kubectl get endpointslices -l kubernetes.io/service-name=<name>
+```
+
+A 503 means the rule matched but there is no ready pod behind the Service.
 :::
 
 :::details What has to be true of the TLS Secret for the Ingress to use it?
@@ -702,7 +752,7 @@ spec:
      -n envoy-gateway-system --create-namespace
    kubectl -n envoy-gateway-system wait deploy/envoy-gateway --for=condition=Available --timeout=5m
    ```
-   You should see no CRDs listed at first on a fresh K3s (K3s does not ship them), a Helm `STATUS: deployed` message, and then `deployment.apps/envoy-gateway condition met`. Afterwards `kubectl get crd | grep gateway.networking.k8s.io` lists objects such as `gateways`, `gatewayclasses` and `httproutes`. If Helm cannot pull the chart, check the host's internet access and the version string. If another set of CRDs was already installed, check Envoy Gateway's install notes for the Gateway API version it supports.
+   You should see no CRDs listed at first on a fresh K3s (K3s does not ship them), a Helm `STATUS: deployed` message, and then `deployment.apps/envoy-gateway condition met`. Afterwards the same `kubectl get crd` check lists objects such as `gateways`, `gatewayclasses` and `httproutes`. If Helm cannot pull the chart, check the host's internet access and the version string. If another set of CRDs was already installed, check Envoy Gateway's install notes for the Gateway API version it supports.
 
 2. **Make sure the colour apps are alive.** Day 3 created `blue` and `green` in `net`. Check them and re-seed their pages if pods were replaced:
    ```bash
@@ -723,7 +773,14 @@ spec:
    NAME                                   CLASS   ADDRESS        PROGRAMMED
    gateway.gateway.networking.k8s.io/lab-gw   eg      192.168.1.50   True
    ```
-   Envoy Gateway also created a proxy Deployment and a LoadBalancer Service for your Gateway in `envoy-gateway-system` (named something like `envoy-net-lab-gw-xxxxxxxx`) with port 8080. K3s's ServiceLB gives it the node's address. If PROGRAMMED stays `False` or `Unknown`, run `kubectl describe gateway lab-gw` and read the condition message. Open the port if you will test from another computer: `sudo firewall-cmd --add-port=8080/tcp` (temporary).
+   Envoy Gateway also created a proxy Deployment and a LoadBalancer Service for your Gateway in `envoy-gateway-system` (named something like `envoy-net-lab-gw-xxxxxxxx`) with port 8080. K3s's ServiceLB gives it the node's address. If PROGRAMMED stays `False` or `Unknown`, describe the Gateway and read the condition message:
+   ```bash
+   kubectl describe gateway lab-gw
+   ```
+   Open the port if you will test from another computer (temporary, gone after a reload):
+   ```bash
+   sudo firewall-cmd --add-port=8080/tcp
+   ```
 
 4. **Write the HTTPRoute.** Write `routes.yaml` yourself, using the annotated first rule as a model: host `gw.lab.test`; `/blue` goes to `blue`, `/green` goes to `green`, and everything else is split 80% blue and 20% green. The reference is at the end of the day. Apply and test (use your host's IP if `127.0.0.1` fails):
    ```bash
@@ -824,7 +881,13 @@ Through `parentRefs`, which names the Gateway. The Gateway's `allowedRoutes` mus
 :::
 
 :::details Where do you look when a route is accepted but traffic still fails?
-`kubectl describe httproute <name>` for the `ResolvedRefs` condition (are the backends found), then the Gateway's `Programmed` condition, then the endpoints of the Services, then the Envoy proxy pod in `envoy-gateway-system`.
+Describe the route and read the `ResolvedRefs` condition (are the backends found):
+
+```bash
+kubectl describe httproute <name>
+```
+
+Then check the Gateway's `Programmed` condition, then the endpoints of the Services, then the Envoy proxy pod in `envoy-gateway-system`.
 :::
 
 Docs: gw gwapi gwhttp envoygw
@@ -1140,14 +1203,24 @@ Timeouts are the signature of NetworkPolicy. "Connection refused" is quick and m
    kubectl -n chain get netpol
    kubectl -n chain describe ingress app
    ```
-   You should see: two app pods `1/1 Running`; a hostname from inside the pod; an EndpointSlice with two addresses on port 8080; one Traefik pod, `Running`; the policy `allow-traefik`; and an Ingress whose rules list `chain.lab.test` mapped to `app:80` with the two pod IPs as backends. If the Traefik label query returns nothing, run `kubectl -n kube-system get pods --show-labels | grep traefik` and use whichever label it really has (K3s may change it between versions).
+   You should see: two app pods `1/1 Running`; a hostname from inside the pod; an EndpointSlice with two addresses on port 8080; one Traefik pod, `Running`; the policy `allow-traefik`; and an Ingress whose rules list `chain.lab.test` mapped to `app:80` with the two pod IPs as backends. If the Traefik label query returns nothing, list the labels and use whichever one it really has (K3s may change it between versions):
+   ```bash
+   kubectl -n kube-system get pods --show-labels | grep traefik
+   ```
 
 3. **Break it, one thing at a time, and find it with the method.** Do each break, run the test from outside, work inside-out until you find the hop, fix it, then break the next. Write down the symptom, the hop, the command that proved it and how long it took:
    - change the Service `targetPort` to `9090`
    - change the Ingress host to `chian.lab.test`
-   - change the readiness probe port to `9999` (`kubectl -n chain edit deploy app`, then watch `get pods`)
+   - change the readiness probe port to `9999` (edit the Deployment, then watch the pods; commands below)
    - change the policy's namespace label from `kube-system` to `kube-sysem`
-   - change the pods' `app` label with `kubectl -n chain label pod <name> app=nope --overwrite` (the Deployment will quickly create a replacement, so the lesson is what the Service sees in between)
+   - change one pod's `app` label (commands below; the Deployment will quickly create a replacement, so the lesson is what the Service sees in between)
+
+   The commands for those two breaks:
+   ```bash
+   kubectl -n chain edit deploy app
+   kubectl -n chain get pods -w
+   kubectl -n chain label pod <name> app=nope --overwrite
+   ```
 
    You should see these symptoms (roughly): a `502` for the wrong `targetPort`; a `404 page not found` for the wrong host; a `503` for the failing probe (pods `0/1`, endpoints empty); a hang then a `504` for the policy; and one pod dropping out of the endpoints for the changed label. If your symptom differs, say why in your notes: that difference is the learning.
 
@@ -1169,7 +1242,15 @@ Timeouts are the signature of NetworkPolicy. "Connection refused" is quick and m
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
-   `gh` is GitHub's command-line tool. If it says "command not found" or asks you to log in, either install and log in (`sudo dnf install -y gh`, then `gh auth login`, following its prompts), or make the pull request in the GitHub website, merge it there, then run `git switch main && git pull`.
+   `gh` is GitHub's command-line tool. If it says "command not found" or asks you to log in, either install it and log in, following its prompts:
+   ```bash
+   sudo dnf install -y gh
+   gh auth login
+   ```
+   or make the pull request in the GitHub website, merge it there, then run:
+   ```bash
+   git switch main && git pull
+   ```
 
 :::details Reference chain.yaml (write yours first)
 ```yaml chain.yaml
@@ -1246,8 +1327,6 @@ The policy's port is 8080 because policies match the pod's own port, not the Ser
 # Task 1: NodePort on 30090 (create service nodeport has a --node-port flag)
 k create deploy api --image=nginx:stable
 k create service nodeport api --tcp=80:80 --node-port=30090
-# (works here because the Service is named api, so its selector app=api matches the Deployment;
-#  for another name use: k expose deploy api --name=X --type=NodePort --port=80 $do > np.yaml, add nodePort, apply)
 curl -s http://127.0.0.1:30090 | head -n 3        # verify
 
 # Task 2
@@ -1258,6 +1337,10 @@ curl -si -H 'Host: api.lab.test' http://127.0.0.1/v1/ | head -n 1
 # Task 5
 k run t --rm -it --image=busybox:stable --restart=Never -- nslookup api
 # Name: api.<namespace>.svc.cluster.local   Address: <the ClusterIP>
+```
+The `create service nodeport` shortcut works in task 1 because the Service is named `api`, so its selector `app=api` matches the Deployment. If the Service had to have another name, generate it from the Deployment instead, add the `nodePort` field, and apply it:
+```bash
+k expose deploy api --name=X --type=NodePort --port=80 $do > np.yaml
 ```
 ```yaml task 3 (gateway and route; the Gateway class eg exists from Day 4)
 apiVersion: gateway.networking.k8s.io/v1
@@ -1296,7 +1379,10 @@ spec:
     - ports:
         - {protocol: TCP, port: 80}     # no "from" means from anywhere
 ```
-In task 3 the Gateway lives in the same namespace as the route, so the default `allowedRoutes` (same namespace) is enough. A new Gateway on port 8082 (8081 is taken by the echo-lb Service from Day 1) gets its own proxy; allow a minute for it to be Programmed. In task 4, deny and allow are two policies: the first closes everything, the second reopens one thing. Remember the Gateway proxy needs `kubectl get gateway` to show PROGRAMMED `True` before you test.
+In task 3 the Gateway lives in the same namespace as the route, so the default `allowedRoutes` (same namespace) is enough. A new Gateway on port 8082 (8081 is taken by the echo-lb Service from Day 1) gets its own proxy; allow a minute for it to be Programmed. In task 4, deny and allow are two policies: the first closes everything, the second reopens one thing. Check the Gateway shows PROGRAMMED `True` before you test:
+```bash
+k get gateway
+```
 :::
 
 ### Check yourself

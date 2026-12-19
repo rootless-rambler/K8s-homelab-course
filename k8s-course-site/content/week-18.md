@@ -13,7 +13,7 @@ Week 16 built the mesh and week 17 decided who may talk to whom. This week decid
 
 All of this is L7 work (it needs to read the HTTP request), so in ambient mode it happens in the **waypoint** you created in week 16. Every lab assumes `default` is enrolled in ambient and uses `waypoint`.
 
-#### Two APIs for the same job
+### Two APIs for the same job
 You'll do most labs twice, because Istio has two ways to say "route this traffic":
 - **Gateway API** (`gateway.networking.k8s.io/v1`): `HTTPRoute`, the Kubernetes-wide standard you met in week 5. Istio recommends it for new work, and it's the API ambient was designed around.
 - **Istio's own API** (`networking.istio.io/v1`): `VirtualService` (routing rules) and `DestinationRule` (settings for the destination). Older, Istio-only, and still the only way to do a few things, such as fault injection.
@@ -109,7 +109,11 @@ Each weight change is one commit. Undoing a step is `git revert <commit>`, which
    ```
    You should see the `waypoint` listed, and four `reviews` Services (`reviews`, `reviews-v1`, `-v2`, `-v3`). Week 17's allow-list would block this week's test clients (`curl` calling `reviews` directly, and `fortio` on Day 4), so the policies come off; they're safe in git. Strict mTLS stays.
 
-   Week 16's header route is also in `apps/bookinfo/base/`. Remove it from there so the base can't bring it back and fight today's route: delete `reviews-route.yaml`, remove its line from `apps/bookinfo/base/kustomization.yaml`, and check `kubectl kustomize apps/bookinfo/base | grep -c HTTPRoute` prints `1` (only the ingress route).
+   Week 16's header route is also in `apps/bookinfo/base/`. Remove it from there so the base can't bring it back and fight today's route: delete `reviews-route.yaml`, remove its line from `apps/bookinfo/base/kustomization.yaml`, and check the base now contains only one HTTPRoute (the ingress route):
+   ```bash
+   kubectl kustomize apps/bookinfo/base | grep -c HTTPRoute
+   ```
+   It should print `1`.
 
 2. **Write the measuring script.** It calls `reviews` 100 times from the `curl` pod and counts which version answered (the reply includes the pod name):
    ```bash drills/istio/split.sh
@@ -128,7 +132,10 @@ Each weight change is one commit. Undoing a step is `git revert <commit>`, which
         31 reviews-v2
         35 reviews-v3
    ```
-   With no route, the `reviews` Service spreads requests over all three versions. If it prints nothing, run one request by hand (`kubectl exec deploy/curl -- curl -s http://reviews:9080/reviews/1`) and read the error.
+   With no route, the `reviews` Service spreads requests over all three versions. If it prints nothing, run one request by hand and read the error:
+   ```bash
+   kubectl exec deploy/curl -- curl -s http://reviews:9080/reviews/1
+   ```
 
 3. **Apply the 90/10 canary.** Type the annotated route into `apps/bookinfo/routing/reviews-canary.yaml`, apply and measure:
    ```bash
@@ -141,7 +148,10 @@ Each weight change is one commit. Undoing a step is `git revert <commit>`, which
         91 reviews-v1
          9 reviews-v3
    ```
-   No v2 at all, and roughly 10% v3. Commit this step: `git add apps drills && git commit -m "feat: reviews canary v3 at 10%"`.
+   No v2 at all, and roughly 10% v3. Commit this step:
+   ```bash
+   git add apps drills && git commit -m "feat: reviews canary v3 at 10%"
+   ```
 
 4. **Promote in steps: 50/50, then 0/100.** Edit the weights, apply, measure, commit, each time:
    ```bash
@@ -159,7 +169,11 @@ Each weight change is one commit. Undoing a step is `git revert <commit>`, which
    kubectl get httproute reviews -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'
    kubectl exec deploy/curl -- sh -c 'for i in $(seq 20); do curl -s -o /dev/null -w "%{http_code}\n" http://reviews:9080/reviews/1; done' | sort | uniq -c
    ```
-   You should see `ResolvedRefs=False BackendNotFound`, and about half `200` and half `500`. The share sent to the missing backend **fails**; it isn't quietly moved to the healthy one. That's the Gateway API's rule, and it's why you check route status after every change. Restore the file with `git checkout apps/bookinfo/routing/reviews-canary.yaml` and re-apply.
+   You should see `ResolvedRefs=False BackendNotFound`, and about half `200` and half `500`. The share sent to the missing backend **fails**; it isn't quietly moved to the healthy one. That's the Gateway API's rule, and it's why you check route status after every change. Restore the file and re-apply:
+   ```bash
+   git checkout apps/bookinfo/routing/reviews-canary.yaml
+   kubectl apply -f apps/bookinfo/routing/reviews-canary.yaml
+   ```
 
 6. **Roll back the git way.** Suppose v3 at 100% turned out badly. Undo the last step:
    ```bash
@@ -292,7 +306,10 @@ VirtualServices are applied by the waypoint, just like HTTPRoutes. Istio's ambie
    ```
    You should see four DestinationRules: `details`, `productpage`, `ratings`, `reviews`. Run `drills/istio/split.sh`: the split is back to roughly a third each. DestinationRules alone change nothing; they only name the subsets.
 
-   Copy the sample into your repo so it's not only in the download folder: `cp ~/istio-1.32.*/samples/bookinfo/networking/destination-rule-all.yaml apps/bookinfo/routing/`.
+   Copy the sample into your repo so it's not only in the download folder:
+   ```bash
+   cp ~/istio-1.32.*/samples/bookinfo/networking/destination-rule-all.yaml apps/bookinfo/routing/
+   ```
 
 2. **Write `reviews-vs.yaml`** from the annotated version above. Apply it and test both paths:
    ```bash
@@ -317,7 +334,10 @@ VirtualServices are applied by the waypoint, just like HTTPRoutes. Istio's ambie
    ```bash
    istioctl proxy-config routes deploy/waypoint | grep -i reviews
    ```
-   You should see a route entry for `reviews.default.svc.cluster.local:9080`. This is the Envoy configuration istiod generated from your VirtualService. Add `-o json` to see the full rules if you're curious. If the command complains, your release may need the pod name instead: `istioctl proxy-config routes $(kubectl get pod -l gateway.networking.k8s.io/gateway-name=waypoint -o name)`.
+   You should see a route entry for `reviews.default.svc.cluster.local:9080`. This is the Envoy configuration istiod generated from your VirtualService. Add `-o json` to see the full rules if you're curious. If the command complains, your release may need the pod name instead:
+   ```bash
+   istioctl proxy-config routes $(kubectl get pod -l gateway.networking.k8s.io/gateway-name=waypoint -o name)
+   ```
 
 6. **Start `notes/routing-apis.md`** with the first rows: how each API names versions, where weights live and what they mean, how header matches are written, and how rule order works. The table in Learn is a start; write it in your own words.
 
@@ -426,7 +446,13 @@ The `end-user` header reaches `ratings` because `productpage` adds it for a logg
         request: 1s             # whole request, as seen by the client
 ```
 
-HTTPRoute `timeouts` became part of the Gateway API standard channel in v1.2, so the week 16 install has it. (If `kubectl explain httproute.spec.rules.timeouts` says the field doesn't exist, your CRDs are older; note it and keep the timeout in a VirtualService.)
+HTTPRoute `timeouts` became part of the Gateway API standard channel in v1.2, so the week 16 install has it. To check your cluster knows the field:
+
+```bash
+kubectl explain httproute.spec.rules.timeouts
+```
+
+If it says the field doesn't exist, your CRDs are older; note it and keep the timeout in a VirtualService.
 
 #### Words you just met
 | Word | Plain meaning |
@@ -444,7 +470,10 @@ HTTPRoute `timeouts` became part of the Gateway API standard channel in v1.2, so
    kubectl get virtualservice,destinationrule
    kubectl get httproute
    ```
-   You should see a VirtualService `reviews` and four DestinationRules, and only the ingress HTTPRoute (`bookinfo`), not one called `reviews`. If a `reviews` HTTPRoute is back, delete it (`kubectl delete httproute reviews`) so only one API controls `reviews`.
+   You should see a VirtualService `reviews` and four DestinationRules, and only the ingress HTTPRoute (`bookinfo`), not one called `reviews`. If a `reviews` HTTPRoute is back, delete it so only one API controls `reviews`:
+   ```bash
+   kubectl delete httproute reviews
+   ```
 
 2. **Inject a 7-second delay for Jason.** Type the annotated fault into `apps/bookinfo/routing/ratings-fault.yaml` and apply it, then time a call to `reviews` as Jason, straight from the `curl` pod:
    ```bash
@@ -456,7 +485,11 @@ HTTPRoute `timeouts` became part of the Gateway API standard channel in v1.2, so
    ```text
    200 7.04
    ```
-   `reviews-v2` waited 7 seconds for `ratings` (it's willing to wait 10) and then answered normally. Slow, but successful. If you see `200 0.02`, the fault didn't apply: check `istioctl analyze -n default`, and that the `ratings` Service still goes through the waypoint (`istioctl ztunnel-config workloads | grep ratings` shows `waypoint` in the WAYPOINT column).
+   `reviews-v2` waited 7 seconds for `ratings` (it's willing to wait 10) and then answered normally. Slow, but successful. If you see `200 0.02`, the fault didn't apply. Check for mistakes, and check that the `ratings` Service still goes through the waypoint (it should show `waypoint` in the WAYPOINT column):
+   ```bash
+   istioctl analyze -n default
+   istioctl ztunnel-config workloads | grep ratings
+   ```
 
 3. **Now look at the page as Jason.** Open the product page (`http://$GWIP/productpage`), sign in as `jason` (any password) and refresh. The page takes about 6 seconds, then shows the reviews panel replaced by:
    ```text
@@ -666,7 +699,11 @@ Code 503 : 11 (36.7 %)
      "headers": {
        "Accept-Encoding": [
    ```
-   If `kubectl wait` times out, `kubectl get pods` and `kubectl describe pod -l app=fortio` show why (usually an image still pulling).
+   If `kubectl wait` times out, these show why (usually an image still pulling):
+   ```bash
+   kubectl get pods
+   kubectl describe pod -l app=fortio
+   ```
 
 2. **Measure with no breaker first**, so you have something to compare with:
    ```bash
@@ -686,7 +723,11 @@ Code 503 : 11 (36.7 %)
    Code 503 : 12 (40.0 %)
    Code 200 : 30 (100.0 %)
    ```
-   With three at once, one is being served, one waits, and the third is refused at once. With one at a time, nothing ever waits, so nothing is refused. The exact split varies run to run. If you get 100% 200 with three connections, the waypoint isn't applying the DestinationRule: run `istioctl analyze -n default` and check `httpbin` shows the waypoint in `istioctl ztunnel-config workloads | grep httpbin`.
+   With three at once, one is being served, one waits, and the third is refused at once. With one at a time, nothing ever waits, so nothing is refused. The exact split varies run to run. If you get 100% 200 with three connections, the waypoint isn't applying the DestinationRule. Check for mistakes, and check `httpbin` shows the waypoint in the WAYPOINT column:
+   ```bash
+   istioctl analyze -n default
+   istioctl ztunnel-config workloads | grep httpbin
+   ```
 
 4. **Read the breaker's counter.** Each refusal is counted in the waypoint's Envoy:
    ```bash
@@ -696,7 +737,10 @@ Code 503 : 11 (36.7 %)
    ```text
    cluster.inbound-vip|8000|http|httpbin.default.svc.cluster.local;.upstream_rq_pending_overflow: 12
    ```
-   The number matches the 503s so far (it adds up across runs). The exact cluster name differs between releases; `httpbin` and `pending_overflow` are what to look for. If `pilot-agent` isn't found, try `kubectl exec deploy/waypoint -c istio-proxy -- pilot-agent request GET stats`.
+   The number matches the 503s so far (it adds up across runs). The exact cluster name differs between releases; `httpbin` and `pending_overflow` are what to look for. If `pilot-agent` isn't found, name the container:
+   ```bash
+   kubectl exec deploy/waypoint -c istio-proxy -- pilot-agent request GET stats | grep httpbin | grep pending_overflow
+   ```
 
 5. **Add retries and count the attempts.** First see Istio's default behaviour. `httpbin` logs one line per request it receives:
    ```bash
@@ -710,7 +754,10 @@ Code 503 : 11 (36.7 %)
    kubectl exec deploy/curl -- curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://httpbin:8000/status/503
    kubectl logs deploy/httpbin --since=20s | grep -c 'status/503'
    ```
-   You should see `503` again (it fails every time, so retrying can't fix it) and a count of `4`: one try plus three retries. **One request from the client became four at httpbin.** That's the load multiplication from Learn, measured. If the counts are off by one or two, that's fine; what matters is that it went up. (If `grep -c` prints `0`, look at `kubectl logs deploy/httpbin --tail=5` to see how your httpbin version writes its log lines and adjust the pattern.)
+   You should see `503` again (it fails every time, so retrying can't fix it) and a count of `4`: one try plus three retries. **One request from the client became four at httpbin.** That's the load multiplication from Learn, measured. If the counts are off by one or two, that's fine; what matters is that it went up. If `grep -c` prints `0`, look at how your httpbin version writes its log lines and adjust the pattern:
+   ```bash
+   kubectl logs deploy/httpbin --tail=5
+   ```
 
 6. **Check whether the Gateway API can do retries on your cluster:**
    ```bash
@@ -730,7 +777,7 @@ Code 503 : 11 (36.7 %)
    no healthy upstream
    503
    ```
-   One 5xx was enough to eject the only pod for 3 minutes, and `maxEjectionPercent: 100` allowed ejecting all of them. httpbin itself is perfectly healthy (`kubectl get pods` shows it Running); the waypoint has simply stopped sending it anything. Lesson for real life: with few replicas, use a higher `consecutive5xxErrors` (5 is Istio's default) and a `maxEjectionPercent` below 100. Write that in `notes/mistakes.md`. Then remove the DestinationRule and confirm traffic flows at once:
+   One 5xx was enough to eject the only pod for 3 minutes, and `maxEjectionPercent: 100` allowed ejecting all of them. httpbin itself is perfectly healthy (its pod is `Running`); the waypoint has simply stopped sending it anything. Lesson for real life: with few replicas, use a higher `consecutive5xxErrors` (5 is Istio's default) and a `maxEjectionPercent` below 100. Write that in `notes/mistakes.md`. Then remove the DestinationRule and confirm traffic flows at once:
    ```bash
    kubectl delete destinationrule httpbin
    kubectl exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}\n' http://httpbin:8000/get
@@ -893,7 +940,16 @@ Before the Gateway API, Istio did ingress with its own `Gateway` (`networking.is
    ```bash
    kubectl get clusterissuer selfsigned
    ```
-   You should see `selfsigned   True`. If you get `NotFound`, recreate it with the ClusterIssuer part of week 11's `cert-demo.yaml` (four lines: `apiVersion: cert-manager.io/v1`, `kind: ClusterIssuer`, `name: selfsigned`, `spec: selfSigned: {}`). If the `clusterissuer` resource type itself is unknown, cert-manager isn't installed on this cluster: redo week 11 Day 4 step 3 first.
+   You should see `selfsigned   True`. If you get `NotFound`, recreate it with the ClusterIssuer part of week 11's `cert-demo.yaml`:
+   ```yaml
+   apiVersion: cert-manager.io/v1
+   kind: ClusterIssuer
+   metadata:
+     name: selfsigned
+   spec:
+     selfSigned: {}
+   ```
+   Save that to a file and apply it with `kubectl apply -f`. If the `clusterissuer` resource type itself is unknown, cert-manager isn't installed on this cluster: redo week 11 Day 4 step 3 first.
 
    Then write the Certificate into `apps/bookinfo/base/bookinfo-cert.yaml`:
    ```yaml apps/bookinfo/base/bookinfo-cert.yaml
@@ -912,7 +968,10 @@ Before the Gateway API, Istio did ingress with its own `Gateway` (`networking.is
    kubectl get certificate bookinfo
    kubectl get secret bookinfo-tls
    ```
-   You should see `READY True` and a Secret of type `kubernetes.io/tls` with `DATA 3`. If READY stays `False`, `kubectl describe certificate bookinfo` shows the events.
+   You should see `READY True` and a Secret of type `kubernetes.io/tls` with `DATA 3`. If READY stays `False`, the events say why:
+   ```bash
+   kubectl describe certificate bookinfo
+   ```
 
 2. **Add the HTTPS listener.** Open `apps/bookinfo/base/bookinfo-gateway.yaml` (your copy of the sample from week 16) and add the `https` listener from Learn under `listeners:`, leaving the `http` listener exactly as it is. Apply and read the listener status:
    ```bash
@@ -924,7 +983,11 @@ Before the Gateway API, Istio did ingress with its own `Gateway` (`networking.is
    http: Accepted=True Programmed=True ResolvedRefs=True
    https: Accepted=True Programmed=True ResolvedRefs=True
    ```
-   `ResolvedRefs=True` on `https` means the gateway found and could read `bookinfo-tls`. Also check `kubectl get svc bookinfo-gateway-istio`: PORT(S) now includes `443`. The address stays the same.
+   `ResolvedRefs=True` on `https` means the gateway found and could read `bookinfo-tls`. Also check the Service:
+   ```bash
+   kubectl get svc bookinfo-gateway-istio
+   ```
+   PORT(S) now includes `443`. The address stays the same.
 
 3. **Write the two new routes** into `apps/bookinfo/base/bookinfo-https-routes.yaml`. The second one also sends `/headers` to `httpbin` (deployed yesterday), because httpbin echoes back the headers it received, which lets you *see* the header the gateway adds:
    ```yaml apps/bookinfo/base/bookinfo-https-routes.yaml
@@ -987,7 +1050,11 @@ Before the Gateway API, Istio did ingress with its own `Gateway` (`networking.is
    kubectl apply -f apps/bookinfo/base/bookinfo-https-routes.yaml
    kubectl get httproute
    ```
-   You should see three routes: `bookinfo`, `bookinfo-redirect` and `bookinfo-https`. For each new one, check its status the same way as on Day 1: `kubectl get httproute bookinfo-https -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status}{"\n"}{end}'` should print `Accepted=True` and `ResolvedRefs=True` (repeat for `bookinfo-redirect`).
+   You should see three routes: `bookinfo`, `bookinfo-redirect` and `bookinfo-https`. For each new one, check its status the same way as on Day 1:
+   ```bash
+   kubectl get httproute bookinfo-https -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status}{"\n"}{end}'
+   ```
+   It should print `Accepted=True` and `ResolvedRefs=True`. Repeat for `bookinfo-redirect`.
 
 4. **Test all three paths from the host.** `--resolve` tells curl "for `bookinfo.lab.test` on port 443, connect to this IP", so you don't need DNS yet, and curl still sends the right hostname for SNI:
    ```bash
@@ -1035,7 +1102,11 @@ Before the Gateway API, Istio did ingress with its own `Gateway` (`networking.is
    istioctl analyze -n default
    curl -sk --resolve bookinfo.lab.test:443:$GWIP -o /dev/null -w '%{http_code}\n' https://bookinfo.lab.test/productpage
    ```
-   You should see the `https` listener with something like `ResolvedRefs=False(InvalidCertificateRef)` and `Programmed=False`, while `http` stays healthy. The HTTPS curl fails (`000`), but `http://$GWIP/productpage` still works: one bad listener doesn't take down the others. `istioctl analyze` may also point at the missing Secret. The lesson: after changing a Gateway, read the **listener** conditions, not just the top-level ones. Fix it with `git checkout apps/bookinfo/base/bookinfo-gateway.yaml` if you'd committed, or by editing the name back, then apply and re-check.
+   You should see the `https` listener with something like `ResolvedRefs=False(InvalidCertificateRef)` and `Programmed=False`, while `http` stays healthy. The HTTPS curl fails (`000`), but `http://$GWIP/productpage` still works: one bad listener doesn't take down the others. `istioctl analyze` may also point at the missing Secret. The lesson: after changing a Gateway, read the **listener** conditions, not just the top-level ones. Fix it by editing the name back (or, if the file was committed before your edit, by restoring it), then apply and re-check:
+   ```bash
+   git checkout apps/bookinfo/base/bookinfo-gateway.yaml
+   kubectl apply -f apps/bookinfo/base/bookinfo-gateway.yaml
+   ```
 
 8. **Record and commit.** First take the `/headers` test rule out of `bookinfo-https-routes.yaml` (delete the second `- matches:` block, the one with `httpbin`): `httpbin` isn't part of Bookinfo, and week 21 deploys this base into a new namespace where `httpbin` doesn't exist. Re-apply the file and check `bookinfo-https` still shows `ResolvedRefs=True`. Then add the new files to the base so a future `kubectl apply -k` includes them:
    ```bash
@@ -1270,12 +1341,18 @@ Unlike a VirtualService (Day 2), rule order doesn't matter here: the Gateway API
     gh pr create --fill --base main && gh pr merge --merge
     git switch main && git pull
     ```
-    You should see the PR URL printed by `gh pr create`, then the merge. `git log --oneline -15` on `main` now includes every canary step.
+    You should see the PR URL printed by `gh pr create`, then the merge. Check that `main` now includes every canary step:
+    ```bash
+    git log --oneline -15
+    ```
 
 **Break/fix.** Step 6 and 7 above: the delay at stage (c) followed by `git revert` of that stage. Before you run step 7, predict: what share of requests fails after the revert, and how long does each failure take?
 
 :::details Break/fix answer (try it first)
-About 10%, because the revert puts the weights back to step (b)'s 90/10, and only the v3 share calls the slow `ratings`. Each failure still takes about 2 seconds, because the 2-second route timeout is still there (it was added in step (b), which you didn't revert). If the cluster still shows 50/50 after the revert, the apply step was skipped or applied the wrong folder: run `kubectl apply -k apps/bookinfo/routing` and measure again.
+About 10%, because the revert puts the weights back to step (b)'s 90/10, and only the v3 share calls the slow `ratings`. Each failure still takes about 2 seconds, because the 2-second route timeout is still there (it was added in step (b), which you didn't revert). If the cluster still shows 50/50 after the revert, the apply step was skipped or applied the wrong folder. Apply again and measure again:
+```bash
+kubectl apply -k apps/bookinfo/routing
+```
 :::
 
 ### Check yourself

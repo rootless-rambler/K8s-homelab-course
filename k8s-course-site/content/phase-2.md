@@ -83,12 +83,15 @@ k create job once --image=busybox:1.36 -- date
 k create cronjob tick --image=busybox:1.36 --schedule="*/5 * * * *" -- date
 ```
 
-```bash Taints, tolerations and nodeSelector
+```bash Taints and node labels
 k label node worker1 disktype=ssd
 k taint nodes worker1 dedicated=db:NoSchedule
 k taint nodes worker1 dedicated=db:NoSchedule-   # trailing dash removes it
+```
 
-# in the Pod spec
+Then in the Pod spec:
+
+```yaml nodeSelector and toleration
 nodeSelector:
   disktype: ssd
 tolerations:
@@ -117,8 +120,11 @@ spec:
         - podSelector: {matchLabels: {app: web}}
       ports:
         - {protocol: TCP, port: 5432}
+```
 
-# test from throwaway pods
+Test from throwaway pods:
+
+```bash Test the policy
 k -n shop run t1 --rm -it --image=busybox:1.36 -l app=web -- nc -z -w 2 db 5432 && echo open
 k -n shop run t2 --rm -it --image=busybox:1.36 -- nc -z -w 2 db 5432 || echo blocked
 ```
@@ -146,7 +152,7 @@ spec:
       persistentVolumeClaim: {claimName: data}
 ```
 
-```bash A drill file for drills/
+```text A drill file for drills/
 # drills/networking/03-deny-all.md
 Task (6 min): In namespace shop, block all ingress to every pod,
 then allow only pods labelled app=web to reach app=db on TCP 5432.

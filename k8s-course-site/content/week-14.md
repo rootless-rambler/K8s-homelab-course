@@ -50,7 +50,11 @@ Where a pod lands is decided by the **scheduler**. You steer it with:
 Both nodeSelector and taints are checked **when a pod is being placed**. Changing a label afterwards does not move pods that already run, which matters for today's break-it.
 
 #### Static pods: pods without the cluster
-A **static pod** is a pod defined by a file on a node, not by the API. The kubelet on that node watches a folder (on kubeadm nodes, `/etc/kubernetes/manifests`), and starts a pod for every YAML file there. Delete the file and the pod goes. This is how the control plane itself runs on kubeadm. The API server shows a read-only "mirror" copy named `PODNAME-NODENAME`. You cannot delete it with `kubectl`; you remove the file. Do not assume the folder: read it from the kubelet's config with `grep staticPodPath /var/lib/kubelet/config.yaml`.
+A **static pod** is a pod defined by a file on a node, not by the API. The kubelet on that node watches a folder (on kubeadm nodes, `/etc/kubernetes/manifests`), and starts a pod for every YAML file there. Delete the file and the pod goes. This is how the control plane itself runs on kubeadm. The API server shows a read-only "mirror" copy named `PODNAME-NODENAME`. You cannot delete it with `kubectl`; you remove the file. Do not assume the folder: read it from the kubelet's config on that node.
+
+```bash
+sudo grep staticPodPath /var/lib/kubelet/config.yaml
+```
 
 #### Words you just met
 | Word | Plain meaning |
@@ -69,15 +73,29 @@ A **static pod** is a pod defined by a file on a node, not by the API. The kubel
    cd ~/k8s-lab && git switch main && git pull && git switch -c phase-04/week-14-simulation
    printf '| scenario | domain | budget | time | pass | lesson |\n|---|---|---|---|---|---|\n' > notes/scenarios.md
    ```
-2. Rebuild both clusters so you start clean: `infra/build-lab-kubeadm.sh` for lab-kubeadm (HA mode), and recreate lab-k3s from its scripts in the repo. Check with `infra/verify.sh` and `kubectl --context lab-k3s get nodes`. You should see all nodes `Ready`. If a rebuild fails, that is itself a useful drill: read the error and fix it, but budget your time, since the point of today is the tasks.
+2. Rebuild both clusters so you start clean: `infra/build-lab-kubeadm.sh` for lab-kubeadm (HA mode), and recreate lab-k3s from its scripts in the repo. Check both clusters:
+   ```bash
+   infra/verify.sh
+   kubectl --context lab-k3s get nodes
+   ```
+   You should see all nodes `Ready`. If a rebuild fails, that is itself a useful drill: read the error and fix it, but budget your time, since the point of today is the tasks.
 3. Pick six workload and scheduling tasks from your `drills/` bank (Deployments, rollouts, ConfigMaps, Secrets, resources, scheduling, taints, DaemonSets, static pods). Reword each in `drills/exam/week-14-workloads.md` using the recipe above, and give each a budget of about 6 minutes. Do them with the shell setup typed fresh each time (alias, completion, `$do`, `$now`, vimrc).
 4. Log each in `notes/scenarios.md`: budget, your time, pass or fail, and one lesson.
 5. Back on lab-kubeadm, do this short set from memory:
    - E1 (4 min) `use-context lab-kubeadm`. Create a static pod `audit-log` on `worker1` running `busybox:stable` with `sleep 3600`.
    - E2 (5 min) `use-context lab-kubeadm`. Make sure no new pods are scheduled on `worker2`, move its existing pods elsewhere, then let it accept pods again.
    - E3 (5 min) `use-context lab-kubeadm`. Create a Deployment `pinned` with 2 replicas that runs only on nodes labelled `disk=ssd` (label `worker1`), and show where the pods landed.
-6. Break it on purpose: after E3 is working, remove the label (`k label node worker1 disk-`) and scale `pinned` to 4. Run `k get pods -l app=pinned -o wide` and then `k describe pod` on a `Pending` one. The two original pods keep running (the selector is only checked at placement time) but the two new ones are `Pending`. Read the `FailedScheduling` event and say which part of the pod spec caused it (the `nodeSelector`).
-7. Save your solutions to `drills/solutions/exam/week-14-workloads.md` and commit: `git add notes drills && git commit -m "drill: week 14 scenario round, workloads and scheduling"`.
+6. Break it on purpose: after E3 is working, remove the label, scale `pinned` to 4, and look at the pods:
+   ```bash
+   k label node worker1 disk-
+   k scale deploy pinned --replicas=4
+   k get pods -l app=pinned -o wide
+   ```
+   Then run `k describe pod POD_NAME` on a `Pending` one. The two original pods keep running (the selector is only checked at placement time) but the two new ones are `Pending`. Read the `FailedScheduling` event and say which part of the pod spec caused it (the `nodeSelector`).
+7. Save your solutions to `drills/solutions/exam/week-14-workloads.md` and commit:
+   ```bash
+   git add notes drills && git commit -m "drill: week 14 scenario round, workloads and scheduling"
+   ```
 
 :::details Worked solutions, E1 to E3, and why each works
 **E1: static pod.**
@@ -124,7 +142,10 @@ In the file, `nodeSelector` sits at the same level as `containers:` (the pod spe
 Name the task and the cause: slow typing, unfamiliar field, or a rebuild leftover you suddenly missed. Put it in `notes/scenarios.md`.
 :::
 :::details Where does the kubelet's static pod folder come from, and how did you check it on `worker1`?
-From the `staticPodPath` setting in the kubelet's config file. Check with `sudo grep staticPodPath /var/lib/kubelet/config.yaml`; on kubeadm it is `/etc/kubernetes/manifests`.
+From the `staticPodPath` setting in the kubelet's config file. On `worker1` you check it with the command below; on kubeadm the answer is `/etc/kubernetes/manifests`.
+```bash
+sudo grep staticPodPath /var/lib/kubelet/config.yaml
+```
 :::
 :::details Did you verify every scenario's result before you marked it done?
 Verifying means a proof command (`-o wide`, `rollout status`, `can-i`), not "apply printed created". If you skipped it on any, that is a verification miss.
@@ -162,9 +183,20 @@ They answer, in order: is a node down, which pod is sick, and what did the clust
 
 #### Procedures worth knowing by heart
 These are the cluster architecture tasks that come as lists. Learn the *shape* of each:
-- **etcd restore.** Restoring puts a snapshot into a *new data directory*, then you point etcd at it. On the control-plane node: `sudo etcdutl snapshot restore /opt/etcd-backup.db --data-dir /var/lib/etcd-restore`, then edit `/etc/kubernetes/manifests/etcd.yaml` so the `hostPath` for the `etcd-data` volume is `/var/lib/etcd-restore`. The kubelet notices the changed file and restarts etcd. Wait, then `k get nodes`. (If your node only has the older `etcdctl`, its `snapshot restore` does the same job; check the etcd docs page.)
-- **Joining a node.** On the control plane, `sudo kubeadm token create --print-join-command` prints the exact join command. Run it with `sudo` on the new node.
-- **Upgrade.** Control plane: upgrade `kubeadm`, then `kubeadm upgrade apply vX`, then drain, upgrade `kubelet` and `kubectl`, restart kubelet, uncordon. Worker: upgrade `kubeadm`, `kubeadm upgrade node`, drain, upgrade `kubelet`, restart, uncordon. The official page lists the commands for your package manager.
+- **etcd restore.** Restoring puts a snapshot into a *new data directory*, then you point etcd at it. On the control-plane node:
+  ```bash
+  sudo etcdutl snapshot restore /opt/etcd-backup.db --data-dir /var/lib/etcd-restore
+  ```
+  Then edit `/etc/kubernetes/manifests/etcd.yaml` so the `hostPath` for the `etcd-data` volume is `/var/lib/etcd-restore`. The kubelet notices the changed file and restarts etcd. Wait a minute, then check:
+  ```bash
+  k get nodes
+  ```
+  (If your node only has the older `etcdctl`, its `snapshot restore` does the same job; check the etcd docs page.)
+- **Joining a node.** On the control plane, this prints the exact join command; run what it prints with `sudo` on the new node:
+  ```bash
+  sudo kubeadm token create --print-join-command
+  ```
+- **Upgrade.** Control plane: upgrade the `kubeadm` package, then run `sudo kubeadm upgrade apply vX` (your target version), then drain, upgrade `kubelet` and `kubectl`, restart kubelet, uncordon. Worker: upgrade the `kubeadm` package, run `sudo kubeadm upgrade node`, drain, upgrade `kubelet`, restart, uncordon. The official page lists the commands for your package manager.
 
 #### Leader election and Leases
 Some control-plane components run on several nodes but only one is "in charge" at a time. They elect a leader by writing their name into a small object called a **Lease** in `kube-system`. Reading the Lease tells you who currently leads. Its holder name looks like `cp2_3f7a...`: the node name, an underscore, and a random id. To get just the node name you cut at the underscore.
@@ -180,15 +212,27 @@ Some control-plane components run on several nodes but only one is "in charge" a
 
 ### Do
 1. Reword six cluster architecture and troubleshooting tasks from your `drills/` bank (etcd backup and restore, kubeadm upgrade steps, joining a node, RBAC, a CSR user, a node fault) into `drills/exam/week-14-cluster.md`, with budgets of 6 to 8 minutes. Do them and log each in `notes/scenarios.md`. Do the shell setup fresh each time.
-2. On lab-kubeadm, run `drills/breakfix/break.sh` once, without looking at which function ran, and fix the result within 10 minutes using the three first commands. Log what the fault was and which command revealed it.
+2. On lab-kubeadm, run the break script once, without looking at which function ran, and fix the result within 10 minutes using the three first commands from Learn. Log what the fault was and which command revealed it.
+   ```bash
+   drills/breakfix/break.sh
+   ```
 3. Short set:
    - E4 (6 min) `use-context lab-kubeadm`. The kubelet on `worker1` uses the wrong cluster DNS address (break it yourself first by editing `clusterDNS`). Fix it so new pods resolve names.
    - E5 (5 min) `use-context lab-kubeadm`. Find which node the `kube-scheduler` leader is running on and write the node name to `/tmp/leader.txt`.
 4. Break it on purpose: in E5, first write the file from the Lease holder **without** `cut`, and look at it. You should see something like `cp2_3f7a91c2-...`. A checker expecting the node name `cp2` would fail that. Then add the `cut` and note why.
-5. Save solutions to `drills/solutions/exam/week-14-cluster.md` and commit: `git add notes drills && git commit -m "drill: week 14 scenario round, cluster and troubleshooting"`.
+5. Save solutions to `drills/solutions/exam/week-14-cluster.md` and commit:
+   ```bash
+   git add notes drills && git commit -m "drill: week 14 scenario round, cluster and troubleshooting"
+   ```
 
 :::details Worked solutions, E4 and E5, and why each works
-**E4: wrong DNS address in the kubelet.** To break it first (on `worker1`, keep a copy): `sudo cp /var/lib/kubelet/config.yaml /root/kubelet.bak`, then change the address under `clusterDNS:` to `10.96.0.99`, and `sudo systemctl restart kubelet`. Symptom: a *new* pod on `worker1` cannot resolve names (`nslookup kubernetes.default` times out or says server failure), while pods on other nodes are fine, because each kubelet writes the DNS address into its own pods' `/etc/resolv.conf`.
+**E4: wrong DNS address in the kubelet.** To break it first, run this on `worker1` (it keeps a copy of the config):
+```bash
+sudo cp /var/lib/kubelet/config.yaml /root/kubelet.bak
+sudo sed -i 's/- 10.96.0.10/- 10.96.0.99/' /var/lib/kubelet/config.yaml
+sudo systemctl restart kubelet
+```
+Symptom: a *new* pod on `worker1` cannot resolve names (`nslookup kubernetes.default` times out or says server failure), while pods on other nodes are fine, because each kubelet writes the DNS address into its own pods' `/etc/resolv.conf`.
 
 The fix:
 ```bash
@@ -196,7 +240,11 @@ k -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}'      # the rea
 ssh lab@worker1 "sudo grep -A2 clusterDNS /var/lib/kubelet/config.yaml"
 ssh lab@worker1 "sudo sed -i 's/- 10.96.0.99/- 10.96.0.10/' /var/lib/kubelet/config.yaml && sudo systemctl restart kubelet"
 ```
-Then **create a new pod** on that node and test (pods that already existed keep their old `resolv.conf`, which is a classic trap): `k run t --rm -it --image=busybox:stable --restart=Never --overrides='{"spec":{"nodeName":"worker1"}}' -- nslookup kubernetes.default`. You should see an answer with the Service address. Why it works: the cluster DNS Service (`kube-dns`, served by CoreDNS) has a fixed IP, and the kubelet must be told it.
+Then **create a new pod** on that node and test (pods that already existed keep their old `resolv.conf`, which is a classic trap):
+```bash
+k run t --rm -it --image=busybox:stable --restart=Never --overrides='{"spec":{"nodeName":"worker1"}}' -- nslookup kubernetes.default
+```
+You should see an answer with the Service address. Why it works: the cluster DNS Service (`kube-dns`, served by CoreDNS) has a fixed IP, and the kubelet must be told it.
 
 **E5: scheduler leader.**
 ```bash
@@ -209,10 +257,10 @@ cat /tmp/leader.txt
 
 ### Check yourself
 :::details What did you have to look up because the task differed from your lab?
-Write each in `notes/scenarios.md`. If the list is long, drill reading the environment (`ps aux | grep kubelet`, `ls /etc/kubernetes/manifests`) until it is a reflex.
+Write each in `notes/scenarios.md`. If the list is long, drill reading the environment (the commands in the Learn section) until it is a reflex.
 :::
 :::details Which troubleshooting step do you now do first, every time?
-Your answer should be the same three commands: `k get nodes`, `k get pods -A | grep -v -E 'Running|Completed'`, and the recent events. If you say "describe" first, fine, as long as you always start somewhere fixed.
+Your answer should be the same three commands from Learn: nodes, unhealthy pods, and recent events. If you say "describe" first, fine, as long as you always start somewhere fixed.
 :::
 
 Docs: upg etcd dbgc
@@ -268,9 +316,16 @@ Most "my claim is Pending" answers are one of: no such class name, nothing match
 2. Short set:
    - E6 (5 min) `use-context lab-k3s`. Create a Gateway `web-gw` in namespace `gw` using GatewayClass `eg`, listening for HTTP on port 8080 for hostname `*.gw.lab.test`, and allow routes from all namespaces.
    - E7 (6 min) `use-context lab-kubeadm`. Create a StorageClass `slow` with provisioner `nfs.csi.k8s.io` (same parameters as `nfs-csi`), `reclaimPolicy: Retain`, and use it for a 1Gi claim `keep` in `apps`. Delete the claim and show the PV remains.
-3. Break it on purpose: in E6 set `allowedRoutes.namespaces.from: Same`, then attach an HTTPRoute from another namespace (the worked answer has one). Read the route's status conditions with `k -n other describe httproute probe` to see why it isn't accepted. You should see something like `Accepted: False` with a reason such as `NotAllowedByListeners`. Switch the Gateway back to `All` and the same route becomes `Accepted: True`.
+3. Break it on purpose: in E6 set `allowedRoutes.namespaces.from: Same`, then attach an HTTPRoute from another namespace (the worked answer has one). Read the route's status conditions to see why it isn't accepted:
+   ```bash
+   k -n other describe httproute probe
+   ```
+   You should see something like `Accepted: False` with a reason such as `NotAllowedByListeners`. Switch the Gateway back to `All` and the same route becomes `Accepted: True`.
 4. Go through `notes/scenarios.md` and list every scenario that failed or went over budget. That list is the input for Day 6.
-5. Save solutions to `drills/solutions/exam/week-14-network-storage.md` and commit: `git add notes drills && git commit -m "drill: week 14 scenario round, networking and storage"`.
+5. Save solutions to `drills/solutions/exam/week-14-network-storage.md` and commit:
+   ```bash
+   git add notes drills && git commit -m "drill: week 14 scenario round, networking and storage"
+   ```
 
 :::details Worked solutions, E6 and E7, and why each works
 **E6: the Gateway.**
@@ -292,7 +347,11 @@ spec:
 k create ns gw && k apply -f e6.yaml
 k -n gw get gateway web-gw
 ```
-You should see `PROGRAMMED True` once Envoy Gateway has set it up (it may take a few seconds). If it stays `Unknown`/`False`, `k -n gw describe gateway web-gw` and read the conditions; a wrong `gatewayClassName` is the usual cause (check `k get gatewayclass`).
+You should see `PROGRAMMED True` once Envoy Gateway has set it up (it may take a few seconds). If it stays `Unknown` or `False`, read the conditions; a wrong `gatewayClassName` is the usual cause:
+```bash
+k -n gw describe gateway web-gw
+k get gatewayclass
+```
 
 For the break-it, a route from another namespace (`other`), pointing at any Service called `probe`:
 ```yaml probe-route.yaml
@@ -304,7 +363,7 @@ spec:
   hostnames: ["probe.gw.lab.test"]
   rules: [{backendRefs: [{name: probe, port: 80}]}]
 ```
-With `from: Same` the route's status shows it was not accepted; with `from: All` it is accepted. (Condition and reason names come from the Gateway API spec; I have not run this exact flow on your Envoy Gateway version, so read what your status actually says.)
+With `from: Same` the route's status shows it was not accepted; with `from: All` it is accepted. (Condition and reason names come from the Gateway API spec and may differ slightly in your Envoy Gateway version, so read what your status actually says.)
 
 **E7: Retain and a released PV.**
 ```yaml E7
@@ -329,7 +388,11 @@ k apply -f e7.yaml && k -n apps get pvc keep          # Bound
 k -n apps delete pvc keep
 k get pv                                                # the PV is still there, STATUS Released
 ```
-The server address and share come from the baseline page (the host's address on the `default` network, and the kubeadm export). To reuse a released volume, clear its memory of the old claim: `k patch pv PVNAME -p '{"spec":{"claimRef":null}}'`, after which it shows `Available` and a new matching claim can bind. Why: `Retain` protects data from accidental deletion, so a human must say "yes, reuse".
+The server address and share come from the baseline page (the host's address on the `default` network, and the kubeadm export). To reuse a released volume, clear its memory of the old claim (use the PV's real name from `k get pv`):
+```bash
+k patch pv PVNAME -p '{"spec":{"claimRef":null}}'
+```
+After that it shows `Available` and a new matching claim can bind. Why: `Retain` protects data from accidental deletion, so a human must say "yes, reuse".
 :::
 
 ### Check yourself
@@ -337,7 +400,7 @@ The server address and share come from the baseline page (the host's address on 
 "Only from" (selects who may connect; mind AND versus OR), "in namespace" (a namespaceSelector), the port, and the direction (ingress or egress). Missing any one gives valid YAML that does the wrong thing.
 :::
 :::details What happens to a `Retain` PV after its claim is deleted, and how would you reuse it?
-It stays with its data, status `Released`. Reuse: clear `spec.claimRef` (`k patch pv NAME -p '{"spec":{"claimRef":null}}'`) so it becomes `Available`, or create a new PV and copy the data.
+It stays with its data, status `Released`. Reuse: clear `spec.claimRef` so it becomes `Available` (the patch command is in the worked answer), or create a new PV and copy the data.
 :::
 
 Docs: gw np sc
@@ -390,10 +453,13 @@ A low first score is normal and useful. It is not a verdict. Its value is the li
 | Flag | Write a task number down and leave it, to come back later |
 
 ### Do
-1. Read the two pages above and write the rules that affect you into `notes/exam-rules.md`, answering each question from "How to read a rules page" in your own words. Where a page does not answer, write "unclear, ask support or re-read". Do **not** copy my reference below blindly; it is a prompt, and you are checking it against the pages.
+1. Read the two pages above and write the rules that affect you into `notes/exam-rules.md`, answering each question from "How to read a rules page" in your own words. Where a page does not answer, write "unclear, ask support or re-read". Do **not** copy the reference below blindly; it is a prompt, and you are checking it against the pages.
 2. Do a 30-minute warm-up of six quick tasks (tasks F1 to F6 below, or six from your drill bank), with the full shell setup typed at the start, so the routine is fresh. Time yourself.
 3. Plan tomorrow: a quiet two-and-a-half-hour slot, the docs bookmarks you're allowed, water, nothing else open, and a phone out of reach.
-4. Commit: `git add notes && git commit -m "notes: exam rules and simulator plan"`.
+4. Commit:
+   ```bash
+   git add notes && git commit -m "notes: exam rules and simulator plan"
+   ```
 
 Warm-up tasks (about 4 to 5 minutes each):
 - F1 `use-context lab-k3s`. Create namespace `warm` and a pod `w1` in it (`nginx:stable`) with label `tier=front` and environment variable `MODE=test`.
@@ -453,7 +519,7 @@ Docs: tips hand cka
 Goal: Take your first killer.sh session under exam conditions: one sitting, no notes, docs only. Allow about 2.5 hours.
 
 :::note
-**Outside reading needed today: yes, on killer.sh.** The simulator lives on the killer.sh website (https://killer.sh/), reached from your Linux Foundation exam account, and it shows its own instructions when you start. Read those instructions before you press go, because they describe the simulator's environment, how the clock works and how scoring and solutions are shown, and I will not guess at those details. Remember that an exam registration is described as including two simulator attempts, each open for 36 hours from activation. **Check the current Linux Foundation pages and your own account**, and do not activate a session until you have a clear 2.5-hour block, because activation starts the 36-hour clock.
+**Outside reading needed today: yes, on killer.sh.** The simulator lives on the killer.sh website (https://killer.sh/), reached from your Linux Foundation exam account, and it shows its own instructions when you start. Read those instructions before you press go, because they describe the simulator's environment, how the clock works and how scoring and solutions are shown, and this page does not guess at those details. Remember that an exam registration is described as including two simulator attempts, each open for 36 hours from activation. **Check the current Linux Foundation pages and your own account**, and do not activate a session until you have a clear 2.5-hour block, because activation starts the 36-hour clock.
 :::
 
 ### Learn (15 min)
@@ -494,7 +560,10 @@ If a task leaves something half-created or broken (a pod stuck, a manifest appli
 3. Work through the tasks in your order: certain ones first, flag the long ones, troubleshooting before the final 30 minutes. For each: run the context line, read all of it, do it, verify.
 4. When time is up, stop, even mid-task. Note your score as shown and which tasks you did not reach.
 5. Write a raw dump into `notes/killer-1.md` straight away: every task you missed, skipped or ran slowly, while you still remember why. Do not analyse yet; analysis is tomorrow.
-6. Commit: `git add notes && git commit -m "drill: killer.sh session 1 raw notes"`.
+6. Commit:
+   ```bash
+   git add notes && git commit -m "drill: killer.sh session 1 raw notes"
+   ```
 
 :::details Reference first-ten-minutes routine
 ```text
@@ -588,7 +657,11 @@ After classifying, rank by **exam weight**, not by embarrassment. The exam's rou
 Order the week 15 plan by weight, troubleshooting first, then cluster architecture.
 :::
 :::details Worked example: turning one miss into a fix and a drill
-Miss: "task 15, I created the Deployment, saw `Running`, moved on, and the image tag was wrong." Category: verification. One-line fix: after any Deployment task, run `k get deploy NAME -o jsonpath='{.spec.template.spec.containers[*].image}'` and compare with the task text. Drill `d-14`: create five Deployments from reworded tasks, each time finishing with that proof command, until it is automatic. Notice that nothing here needed new Kubernetes knowledge.
+Miss: "task 15, I created the Deployment, saw `Running`, moved on, and the image tag was wrong." Category: verification. One-line fix: after any Deployment task, print its images and compare with the task text:
+```bash
+k get deploy NAME -o jsonpath='{.spec.template.spec.containers[*].image}'
+```
+Drill `d-14`: create five Deployments from reworded tasks, each time finishing with that proof command, until it is automatic. Notice that nothing here needed new Kubernetes knowledge.
 :::
 
 ### Check yourself

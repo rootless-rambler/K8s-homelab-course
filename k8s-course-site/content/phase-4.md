@@ -46,8 +46,20 @@ Docs: killer tips
 
 ## Commands: Commands and manifests
 
+Every task begins with the context line printed in the task text. It looks like this (the name changes per task):
+
+```bash First line of every task
+kubectl config use-context NAME
+```
+
+On exam hosts the `k` alias is usually already set; check before you type it:
+
+```bash Is the alias already there?
+type k
+```
+
 ```bash Exam shell setup (first two minutes)
-alias k=kubectl                       # pre-configured on exam hosts; check with: type k
+alias k=kubectl
 source <(kubectl completion bash)
 complete -o default -F __start_kubectl k
 export do="--dry-run=client -o yaml"

@@ -79,7 +79,11 @@ Both objects come in two flavours, exactly like Role and ClusterRole:
 Recent KubeVirt releases can also install a ready-made set of cluster-wide sizes (the `u1` series, such as `u1.small` and `u1.medium`) and preferences named after operating systems. You'll check whether your cluster has them. You write your own namespaced ones today so you see every field.
 
 #### The API version: ask the cluster
-At the time of writing these objects live in the API group `instancetype.kubevirt.io` at version `v1beta1`. KubeVirt has been moving them towards a stable `v1`, so your release may serve `v1` as well, or instead. Don't guess: `kubectl api-resources --api-group=instancetype.kubevirt.io` prints the version your cluster serves, and that is the one to write.
+At the time of writing these objects live in the API group `instancetype.kubevirt.io` at version `v1beta1`. KubeVirt has been moving them towards a stable `v1`, so your release may serve `v1` as well, or instead. Don't guess. This prints the version your cluster serves, and that is the one to write:
+
+```bash
+kubectl api-resources --api-group=instancetype.kubevirt.io
+```
 
 #### The manifests, annotated
 ```yaml apps/vms/sizing/sizing.yaml, annotated (part)
@@ -286,7 +290,11 @@ The ControllerRevision: a frozen copy of the instance type taken when the VM fir
 :::
 
 :::details How do you find out which API version to write for instance types?
-`kubectl api-resources --api-group=instancetype.kubevirt.io` and read the `APIVERSION` column.
+Run this and read the `APIVERSION` column:
+
+```bash
+kubectl api-resources --api-group=instancetype.kubevirt.io
+```
 :::
 
 Docs: kvit kvlife
@@ -327,7 +335,7 @@ For a VM with `LiveMigrate`, KubeVirt does two things:
 On lab-k3s there's one node, so the migration has no target and stays pending. The drain retries until its timeout. That is today's main lesson.
 
 #### Two conditions to read
-`kubectl get vmi rocky1 -o jsonpath=...conditions` shows a `LiveMigratable` condition. It is `True` when nothing in the VM itself prevents migration (for example all disks are ReadWriteMany, which rocky1's `nfs-csi` disks are). It is about the VM, not the cluster, so on a single node it can say `True` even though a migration can never succeed.
+The conditions of the running VM (you will print them in step 1) include a `LiveMigratable` condition. It is `True` when nothing in the VM itself prevents migration (for example all disks are ReadWriteMany, which rocky1's `nfs-csi` disks are). It is about the VM, not the cluster, so on a single node it can say `True` even though a migration can never succeed.
 
 #### Where the strategy is set
 - Per VM: `spec.template.spec.evictionStrategy` in the VirtualMachine.
@@ -367,7 +375,10 @@ spec:
    ```text Expected output, roughly
    Ready=True LiveMigratable=True AgentConnected=True ...
    ```
-   How to read it: `LiveMigratable=True` because rocky1's disks are ReadWriteMany NFS and it uses masquerade networking. Write in `notes/week-26.md` why that does **not** mean it can actually move on lab-k3s (one node). If it's `False`, read the reason with `kubectl -n vms get vmi rocky1 -o jsonpath='{.status.conditions[?(@.type=="LiveMigratable")].message}'` and note it.
+   How to read it: `LiveMigratable=True` because rocky1's disks are ReadWriteMany NFS and it uses masquerade networking. Write in `notes/week-26.md` why that does **not** mean it can actually move on lab-k3s (one node). If it's `False`, read the reason and note it:
+   ```bash
+   kubectl -n vms get vmi rocky1 -o jsonpath='{.status.conditions[?(@.type=="LiveMigratable")].message}'
+   ```
 
 2. **`None`: the power-off.** Set `evictionStrategy: None` in `apps/vms/rocky1/vm.yaml` (annotated above), apply, then drain only VM pods:
    ```bash
@@ -387,7 +398,11 @@ spec:
    NAME                             READY   STATUS    RESTARTS   AGE
    virt-launcher-rocky1-7hq2m       0/2     Pending   0          10s
    ```
-   How to read it: the old VM was switched off; `runStrategy: Always` made KubeVirt create a new VMI at once, but its launcher pod is `Pending` because the only node is cordoned. `kubectl -n vms describe pod virt-launcher-rocky1-7hq2m` shows an event like `0/1 nodes are available: 1 node(s) were unschedulable`. Now let it back:
+   How to read it: the old VM was switched off; `runStrategy: Always` made KubeVirt create a new VMI at once, but its launcher pod is `Pending` because the only node is cordoned. Describing the pod shows an event like `0/1 nodes are available: 1 node(s) were unschedulable` (use your own pod name from the listing):
+   ```bash
+   kubectl -n vms describe pod virt-launcher-rocky1-7hq2m
+   ```
+   Now let it back:
    ```bash
    kubectl uncordon $NODE
    kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=5m
@@ -525,31 +540,47 @@ You pinned KubeVirt and CDI in git in weeks 22 and 24 (`clusters/lab-k3s/kubevir
    You should see `Y` (or `1`), then the six VMs `running`. If you see `N` or `0`, nesting is off. Turn it on (Intel shown; use `kvm_amd` on AMD):
    ```bash
    echo 'options kvm_intel nested=1' | sudo tee /etc/modprobe.d/kvm-nested.conf
+   ```
+   Stop rocky1 on lab-k3s too, so nothing is using `/dev/kvm`, then shut down the lab-kubeadm VMs and reload the module:
+   ```bash
+   virtctl --context lab-k3s -n vms stop rocky1
    for vm in worker2 worker1 cp3 cp2 cp1 lb1; do sudo virsh shutdown $vm; done
-   # stop rocky1 on lab-k3s too, so nothing uses /dev/kvm:  virtctl --context lab-k3s -n vms stop rocky1
    sudo modprobe -r kvm_intel && sudo modprobe kvm_intel
    cat /sys/module/kvm_intel/parameters/nested
    ```
-   If `modprobe -r` says the module is in use, reboot the host instead. Then start the VMs again. They need a **cold start** (shut down, then start), not a reboot from inside, to see the new CPU flags.
+   If `modprobe -r` says the module is in use, reboot the host instead. Then start everything again. The workers need a **cold start** (shut down, then start), not a reboot from inside, to see the new CPU flags:
+   ```bash
+   for vm in lb1 cp1 cp2 cp3 worker1 worker2; do sudo virsh start $vm; done
+   virtctl --context lab-k3s -n vms start rocky1
+   ```
 
    Wait a minute or two, then check the cluster:
    ```bash
    kubectl config use-context lab-kubeadm
    kubectl get nodes -o wide
    ```
-   You should see `cp1`, `cp2`, `cp3`, `worker1` and `worker2` all `Ready`. If some say `NotReady`, give them another minute; after weeks switched off, the kubelets need to renew their connection. If a node stays `NotReady`, `ssh` to it and run `sudo journalctl -u kubelet -n 30`; an expired certificate shows up there (week 10 covered renewal).
+   You should see `cp1`, `cp2`, `cp3`, `worker1` and `worker2` all `Ready`. If some say `NotReady`, give them another minute; after weeks switched off, the kubelets need to renew their connection. If a node stays `NotReady`, `ssh` to it and read the kubelet log; an expired certificate shows up there (week 10 covered renewal):
+   ```bash
+   sudo journalctl -u kubelet -n 30
+   ```
 
 2. **On each worker, check KVM is available inside the guest.**
    ```bash
    for w in worker1 worker2; do echo "== $w"; ssh $w 'grep -Ec "(vmx|svm)" /proc/cpuinfo; ls -l /dev/kvm'; done
    ```
-   You should see a number above zero (one per vCPU) and a line like `crw-rw-rw-. 1 root kvm 10, 232 ... /dev/kvm` for each worker. `0` and `No such file or directory` mean nesting isn't reaching the guest: go back to step 1, and check the worker's CPU mode with `sudo virsh dumpxml worker1 | grep -i 'cpu mode'` (it should say `host-passthrough`).
+   You should see a number above zero (one per vCPU) and a line like `crw-rw-rw-. 1 root kvm 10, 232 ... /dev/kvm` for each worker. `0` and `No such file or directory` mean nesting isn't reaching the guest: go back to step 1, and check the worker's CPU mode on the host (it should say `host-passthrough`):
+   ```bash
+   sudo virsh dumpxml worker1 | grep -i 'cpu mode'
+   ```
 
    For a fuller check, `virt-host-validate` (from the libvirt client tools) is handy:
    ```bash
    ssh worker1 'sudo dnf install -y -q libvirt-client && sudo virt-host-validate qemu | grep -E "hardware|/dev/kvm"'
    ```
-   You should see `PASS` on both lines. If `virt-host-validate` isn't found, run `ssh worker1 dnf provides '*/virt-host-validate'` to see which package has it on your Rocky release.
+   You should see `PASS` on both lines. If `virt-host-validate` isn't found, ask dnf which package has it on your Rocky release:
+   ```bash
+   ssh worker1 dnf provides '*/virt-host-validate'
+   ```
 
 3. **Install KubeVirt and CDI from the pinned files.**
    ```bash
@@ -575,9 +606,15 @@ You pinned KubeVirt and CDI in git in weeks 22 and 24 (`clusters/lab-k3s/kubevir
    virt-operator-5f4c...             1/1     Running   worker1
    virt-operator-5f4c...             1/1     Running   worker2
    ```
-   How to read it: `virt-handler` is a DaemonSet, one per node that can run VMs. Both workers must have one. The control planes keep their `NoSchedule` taint, so nothing (including VMs) runs there. If the `kubectl wait` for KubeVirt times out, `kubectl -n kubevirt get kubevirt kubevirt -o yaml | grep -A5 conditions` usually names the component that isn't ready.
+   How to read it: `virt-handler` is a DaemonSet, one per node that can run VMs. Both workers must have one. The control planes keep their `NoSchedule` taint, so nothing (including VMs) runs there. If the `kubectl wait` for KubeVirt times out, this usually names the component that isn't ready:
+   ```bash
+   kubectl -n kubevirt get kubevirt kubevirt -o yaml | grep -A5 conditions
+   ```
 
-   Check the Kubernetes version too: `kubectl version` should print a server version your KubeVirt release supports (the release notes for your pinned version name the range). Note it in `notes/week-26.md`.
+   Check the Kubernetes version too. The server version should be one your KubeVirt release supports (the release notes for your pinned version name the range). Note it in `notes/week-26.md`:
+   ```bash
+   kubectl version
+   ```
 
 4. **Check node resources and storage.**
    ```bash
@@ -727,14 +764,20 @@ The cloud-init part installs nginx and the guest agent, as you did for rocky1 in
    kubectl -n vms wait vmi mig1 --for condition=Ready --timeout=20m
    kubectl -n vms get vmi mig1 -o jsonpath='{.status.nodeName}{" "}{range .status.conditions[*]}{.type}={.status} {end}{"\n"}'
    ```
-   You should see something like `worker1 Ready=True LiveMigratable=True AgentConnected=True ...`. If `wait` says `not found`, the VMI hasn't been created yet (the VM waits for its disk); run it again. If the DataVolume stays `Pending`, `kubectl -n vms describe pvc mig1-root` shows why; the usual cause is the NFS export or firewall from week 11.
+   You should see something like `worker1 Ready=True LiveMigratable=True AgentConnected=True ...`. If `wait` says `not found`, the VMI hasn't been created yet (the VM waits for its disk); run it again. If the DataVolume stays `Pending`, describe the PVC to see why; the usual cause is the NFS export or firewall from week 11:
+   ```bash
+   kubectl -n vms describe pvc mig1-root
+   ```
 
 2. **Start continuous traffic and leave it running.** In a second terminal:
    ```bash
    kubectl -n vms run watcher --image=busybox --restart=Never -- sh -c 'while true; do wget -qO- -T 1 http://mig1-web >/dev/null && echo "$(date +%T) ok" || echo "$(date +%T) FAIL"; sleep 0.5; done'
    kubectl -n vms logs -f watcher
    ```
-   You should see a steady stream of `ok` lines. If every line says `FAIL`, nginx isn't up yet in the guest (cloud-init takes a minute or two after boot) or the Service selector doesn't match: `kubectl -n vms get endpoints mig1-web` should list one address.
+   You should see a steady stream of `ok` lines. If every line says `FAIL`, nginx isn't up yet in the guest (cloud-init takes a minute or two after boot) or the Service selector doesn't match. This should list one address:
+   ```bash
+   kubectl -n vms get endpoints mig1-web
+   ```
 
 3. **Migrate with virtctl.** Back in the first terminal:
    ```bash
@@ -756,7 +799,10 @@ The cloud-init part installs nginx and the guest agent, as you did for rocky1 in
      "completed": true
    }
    ```
-   Now look at the watcher's terminal: count the `FAIL` lines around that time. Zero to two is normal. If the VMIM ends `Failed`, `kubectl -n vms describe vmim <name>` and the events of the *target* launcher pod usually say why (for example the target couldn't mount the disk).
+   Now look at the watcher's terminal: count the `FAIL` lines around that time. Zero to two is normal. If the VMIM ends `Failed`, describe it (put your VMIM's name in place of `<name>`); that and the events of the *target* launcher pod usually say why (for example the target couldn't mount the disk):
+   ```bash
+   kubectl -n vms describe vmim <name>
+   ```
 
 4. **Migrate back with a VMIM object, then with a drain.**
    ```bash
@@ -777,7 +823,10 @@ The cloud-init part installs nginx and the guest agent, as you did for rocky1 in
    kubectl -n vms get vmi mig1 -o jsonpath='{.status.nodeName}{"\n"}'
    kubectl uncordon $NODE
    ```
-   You should see the drain print `error when evicting ... will retry` a few times for the launcher pod (that's KubeVirt refusing while it migrates), then `evicted` and `node/worker1 drained`. The VMI is now on the other worker. Compare with Day 2: same strategy, same drain, but this time there was somewhere to go. Count the `FAIL` lines for each migration and write them in `notes/week-26.md`. Other pods on the drained node were evicted too; check `kubectl get pods -A -o wide | grep -v Running` shows nothing stuck after the uncordon.
+   You should see the drain print `error when evicting ... will retry` a few times for the launcher pod (that's KubeVirt refusing while it migrates), then `evicted` and `node/worker1 drained`. The VMI is now on the other worker. Compare with Day 2: same strategy, same drain, but this time there was somewhere to go. Count the `FAIL` lines for each migration and write them in `notes/week-26.md`. Other pods on the drained node were evicted too; after the uncordon, check that nothing is stuck (this should print only the header line):
+   ```bash
+   kubectl get pods -A -o wide | grep -v Running
+   ```
 
 5. **Break it on purpose: a disk that can't move.** Create a small VM `nomig` with a ReadWriteOnce data disk:
    ```bash
@@ -814,10 +863,14 @@ The cloud-init part installs nginx and the guest agent, as you did for rocky1 in
    kubectl -n vms get vmi nomig -o jsonpath='{.status.conditions[?(@.type=="LiveMigratable")]}' | jq
    virtctl -n vms migrate nomig
    ```
-   You should see the condition `"status": "False"`, `"reason": "DisksNotLiveMigratable"` and a message like `cannot migrate VMI: PVC nomig-data is not shared, live migration requires that all PVCs must be shared (using ReadWriteMany access mode)`. `virtctl migrate` is refused with an error repeating that reason. What it teaches: the storage *server* (NFS) could be shared, but the PVC's access mode is the promise Kubernetes and KubeVirt go by. If your release migrates `nomig` anyway, it copied the disk (see Learn); note how long it took. Clean up: `kubectl -n vms delete vm nomig`.
-
-6. **Commit and write up.** Stop the watcher (`Ctrl+C` in its terminal, then `kubectl -n vms delete pod watcher`), write the timings and failure counts in `notes/week-26.md`, and commit:
+   You should see the condition `"status": "False"`, `"reason": "DisksNotLiveMigratable"` and a message like `cannot migrate VMI: PVC nomig-data is not shared, live migration requires that all PVCs must be shared (using ReadWriteMany access mode)`. `virtctl migrate` is refused with an error repeating that reason. What it teaches: the storage *server* (NFS) could be shared, but the PVC's access mode is the promise Kubernetes and KubeVirt go by. If your release migrates `nomig` anyway, it copied the disk (see Learn); note how long it took. Clean up:
    ```bash
+   kubectl -n vms delete vm nomig
+   ```
+
+6. **Commit and write up.** Stop the watcher (`Ctrl+C` in its terminal, then delete its pod), write the timings and failure counts in `notes/week-26.md`, and commit:
+   ```bash
+   kubectl -n vms delete pod watcher
    git add clusters/lab-kubeadm notes && git commit -m "feat: live migration on lab-kubeadm"
    ```
 
@@ -996,7 +1049,10 @@ If the database ever moved into a pod, you'd point the Service at the new pod (o
    ```bash
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo ss -ltnp | grep 5432; ls -Zd /data/pgsql'
    ```
-   You should see `LISTEN 0 ... 0.0.0.0:5432` and `system_u:object_r:postgresql_db_t:s0 /data/pgsql`. If `systemctl` reported PostgreSQL failed, run `sudo journalctl -u postgresql -n 20` in the guest; `Permission denied` on `/data/pgsql` means the SELinux step didn't apply.
+   You should see `LISTEN 0 ... 0.0.0.0:5432` and `system_u:object_r:postgresql_db_t:s0 /data/pgsql`. If `systemctl` reported PostgreSQL failed, read its log inside the guest; `Permission denied` on `/data/pgsql` means the SELinux step didn't apply:
+   ```bash
+   sudo journalctl -u postgresql -n 20
+   ```
 
 2. **Add the Service and the two NetworkPolicies.** In `apps/vms/rocky1/`, add `db-svc.yaml`: Service `rocky1-db`, selector `app: rocky1`, port 5432. In `apps/vms/netpol/policies.yaml`, add `rocky1-db` (ingress to `app: rocky1` on TCP 5432 from pods labelled `app: notes`) and `notes-egress` (egress from `app: notes` to `app: rocky1` on TCP 5432). Add the new files to their `kustomization.yaml`, then:
    ```bash
@@ -1015,7 +1071,11 @@ If the database ever moved into a pod, you'd point the Service at the new pod (o
    ```
    You should see `CREATE TABLE` once, then a growing number every 5 seconds: `1`, `2`, `3`... `Ctrl+C` to stop following. If you see `db unreachable` with `could not translate host name "rocky1-db"`, DNS is blocked: check `allow-dns` from week 25 covers this pod. `Connection timed out` means a NetworkPolicy is missing (step 2). `password authentication failed` means the Secret doesn't match the password you passed to the script.
 
-4. **Prove the connection survives VM operations.** Watch the log in one terminal (`kubectl -n vms logs -f deploy/notes`), and in another restart the VM:
+4. **Prove the connection survives VM operations.** Watch the log in one terminal:
+   ```bash
+   kubectl -n vms logs -f deploy/notes
+   ```
+   In another terminal, restart the VM:
    ```bash
    virtctl -n vms restart rocky1
    ```
@@ -1196,7 +1256,13 @@ Break it into pieces and you can name the file behind each one:
 The VM object coming back is the easy part. Recoverable means the **data** comes back too. That's why week 24 made the root and data disks standalone DataVolumes, not `dataVolumeTemplates` owned by the VM: deleting the VM doesn't delete them. Today you delete everything *except* the disks and rebuild. (Deleting the disks too would be a different test, "rebuild from nothing", which re-imports the image and needs a backup of `/data`. That's for phase 8.)
 
 #### `kubectl diff`: is the cluster the same as git?
-`kubectl diff -k apps/vms` renders your kustomization and asks the API server "what would change if I applied this?". No output means the cluster already matches git. Any output is drift: either something changed in the cluster by hand (put it in git or undo it), or something in git was never applied. Run it before the gate so the rebuild tests what's in git, not what's in your memory.
+This command renders your kustomization and asks the API server "what would change if I applied this?":
+
+```bash
+kubectl diff -k apps/vms
+```
+
+No output means the cluster already matches git. Any output is drift: either something changed in the cluster by hand (put it in git or undo it), or something in git was never applied. Run it before the gate so the rebuild tests what's in git, not what's in your memory.
 
 #### Leaving clusters in a known state
 Next week starts GitOps. Both clusters should be in a state you can describe in one sentence: lab-k3s runs rocky1 and the notes app from `apps/vms`; lab-kubeadm runs KubeVirt with `mig1` stopped, its manifest in `clusters/lab-kubeadm/vms/`.
@@ -1219,7 +1285,10 @@ Next week starts GitOps. Both clusters should be in a state you can describe in 
    ```
    You should see counts like `2 DataVolume`, `1 Deployment`, `1 Ingress`, several `NetworkPolicy`, `3 Service` (or however many you made), `2 VirtualMachineInstancetype`, `1 VirtualMachinePreference`, `1 VirtualMachine`. If the `Deployment` (notes) or `VirtualMachineInstancetype` lines are missing, a `kustomization.yaml` doesn't list that folder yet. Then `kubectl diff` should print nothing. If it prints a diff, read the `-` lines (cluster) and `+` lines (git): decide which is right, fix git or re-apply, and run it again until it's silent.
 
-   `pg-setup.sh` isn't a Kubernetes object, so it won't appear; check it's committed with `git ls-files apps/vms/rocky1/`.
+   `pg-setup.sh` isn't a Kubernetes object, so it won't appear; check it's committed:
+   ```bash
+   git ls-files apps/vms/rocky1/
+   ```
 
 2. **Delete and rebuild, keeping the disks.** Note the current row count first, then delete by name (not with `delete -k`, which would delete the DataVolumes too):
    ```bash
@@ -1262,7 +1331,10 @@ Next week starts GitOps. Both clusters should be in a state you can describe in 
    git tag -a phase-06-complete -m "Phase 6: VM beside a pod gate passed" && git push origin phase-06-complete
    git ls-remote --tags origin | grep phase-06
    ```
-   You should see the pull request URL, then the merge, then your tag listed on `origin`. If `git push origin phase-06-complete` says the tag already exists, you tagged before; check with `git show phase-06-complete` that it points at the merged commit.
+   You should see the pull request URL, then the merge, then your tag listed on `origin`. If pushing the tag says it already exists, you tagged before; check that it points at the merged commit:
+   ```bash
+   git show phase-06-complete
+   ```
 
 **Break/fix.** Delete rocky1's VM, Services and Ingress and re-apply; compare with the gate list.
 
@@ -1277,7 +1349,7 @@ Yes: the VM, Services, Ingress, policies and sizing come from `kubectl apply -k 
 :::
 
 :::details What's still manual in your VM setup, and where will GitOps help?
-Applying the manifests (`kubectl apply -k`), creating the Secrets, and running `pg-setup.sh` on a fresh disk. GitOps (weeks 27 and 28) takes over the applying; week 29 takes over the Secrets. The in-guest script stays a deliberate manual step (or moves into cloud-init).
+Applying the manifests (`kubectl apply -k`, which you will not type by hand much longer), creating the Secrets, and running `pg-setup.sh` on a fresh disk. GitOps (weeks 27 and 28) takes over the applying; week 29 takes over the Secrets. The in-guest script stays a deliberate manual step (or moves into cloud-init).
 :::
 
 :::details Why must you not use `kubectl delete -k apps/vms` for the rebuild test?
@@ -1285,7 +1357,17 @@ It deletes everything the kustomization lists, including the standalone DataVolu
 :::
 
 :::details Is `phase-06-complete` on `origin`?
-Check with `git ls-remote --tags origin | grep phase-06`. If it isn't listed, `git push origin phase-06-complete`.
+Check with this:
+
+```bash
+git ls-remote --tags origin | grep phase-06
+```
+
+If it isn't listed, push it:
+
+```bash
+git push origin phase-06-complete
+```
 :::
 
 Docs: kvdisks kvsvc lm

@@ -22,7 +22,13 @@ What you need from earlier weeks: week 16's mesh (ambient install, Bookinfo enro
 - `curl` in namespace `outside` (not enrolled).
 - The ingress gateway, ServiceAccount `bookinfo-gateway-istio`.
 
-If you rebuilt in week 16 and the `curl` clients are missing, re-create them: `kubectl apply -f ~/istio-1.32.*/samples/curl/curl.yaml` in `default`, and the same with `-n outside` after `kubectl create ns outside`.
+If you rebuilt in week 16 and the `curl` clients are missing, re-create them:
+
+```bash
+kubectl apply -f ~/istio-1.32.*/samples/curl/curl.yaml
+kubectl create ns outside
+kubectl -n outside apply -f ~/istio-1.32.*/samples/curl/curl.yaml
+```
 
 ### This week's git habit
 - Work on the branch `phase-05/week-17-security`, created on Day 1.
@@ -133,7 +139,10 @@ The ingress gateway is an Envoy proxy that speaks HBONE with its own Istio certi
    command terminated with exit code 56
    200
    ```
-   The outside client was refused at the door: no HTTP status, `000`, exit code 56. The enrolled client still gets `200`. If the outside call still returns `200`, give it a few seconds for the policy to reach the ztunnels, then check `kubectl get peerauthentication -A` shows your object in `istio-system`.
+   The outside client was refused at the door: no HTTP status, `000`, exit code 56. The enrolled client still gets `200`. If the outside call still returns `200`, give it a few seconds for the policy to reach the ztunnels, then check your object exists in `istio-system`:
+   ```bash
+   kubectl get peerauthentication -A
+   ```
 
 5. **Check the front door still works** (the gateway has a badge):
    ```bash
@@ -291,7 +300,10 @@ To see pure L4 behaviour first, you take `default` off its waypoint for today (t
    curl -> ratings DELETE       404
    outside -> productpage       000
    ```
-   `outside` is `000` because of yesterday's STRICT. `ratings` has no DELETE handler, so the app itself answers with a 4xx (404 or 405, depending on the Bookinfo version). That's still an *answer from the app*, which is what this line checks. Save this output as your baseline: `drills/istio/matrix.sh > drills/istio/matrix-baseline.txt`.
+   `outside` is `000` because of yesterday's STRICT. `ratings` has no DELETE handler, so the app itself answers with a 4xx (404 or 405, depending on the Bookinfo version). That's still an *answer from the app*, which is what this line checks. Save this output as your baseline:
+   ```bash
+   drills/istio/matrix.sh > drills/istio/matrix-baseline.txt
+   ```
 
 3. **Allow only the gateway to reach productpage.** Type the annotated `productpage-l4.yaml` above, apply it, and run the matrix:
    ```bash
@@ -330,11 +342,21 @@ To see pure L4 behaviour first, you take `default` off its waypoint for today (t
            - source:
                principals: ["cluster.local/ns/default/sa/curl"]
    ```
-   Apply it and run the matrix: `curl -> ratings` (and its DELETE) become `000`; everything else is unchanged, and the product page still shows stars because `reviews` isn't denied. A DENY list blocks named callers and lets everyone else in, which isn't least privilege. Replace it with an ALLOW list:
+   Apply it and run the matrix:
+   ```bash
+   kubectl apply -f apps/bookinfo/policies/ratings-deny-curl.yaml
+   drills/istio/matrix.sh
+   ```
+   `curl -> ratings` (and its DELETE) become `000`; everything else is unchanged, and the product page still shows stars because `reviews` isn't denied. A DENY list blocks named callers and lets everyone else in, which isn't least privilege. Replace it with an ALLOW list:
    ```bash
    kubectl delete -f apps/bookinfo/policies/ratings-deny-curl.yaml && rm apps/bookinfo/policies/ratings-deny-curl.yaml
    ```
-   Now write `apps/bookinfo/policies/ratings-l4.yaml` yourself: an ALLOW policy selecting `app: ratings` that admits only `cluster.local/ns/default/sa/bookinfo-reviews`. Apply it, run the matrix and reload the product page a few times. Explain every line in `notes/week-17.md`. (Answer below.)
+   Now write `apps/bookinfo/policies/ratings-l4.yaml` yourself: an ALLOW policy selecting `app: ratings` that admits only `cluster.local/ns/default/sa/bookinfo-reviews`. Then apply it, run the matrix and reload the product page a few times:
+   ```bash
+   kubectl apply -f apps/bookinfo/policies/ratings-l4.yaml
+   drills/istio/matrix.sh
+   ```
+   Explain every line of your policy in `notes/week-17.md`. (Answer below.)
 
    Why not "DENY namespace `outside`"? Because `namespaces` and `principals` come from the mTLS certificate. A plain-text client has no certificate, so such a rule can never match it. STRICT mTLS is what keeps non-mesh clients out.
 
@@ -496,9 +518,19 @@ Learn this table; it makes Day 5's debugging quick.
    ```yaml
                - cluster.local/ns/default/sa/waypoint
    ```
-   Apply both, reload Jason's page (black stars back) and run the matrix: `curl -> productpage` is `200` again.
+   Apply both, reload Jason's page (black stars back) and run the matrix:
+   ```bash
+   kubectl apply -f apps/bookinfo/policies/productpage-l4.yaml -f apps/bookinfo/policies/ratings-l4.yaml
+   drills/istio/matrix.sh
+   ```
+   `curl -> productpage` is `200` again.
 
-   Notice what you just did to `ratings`: at L4 it now admits *anything* that came through the waypoint. The "only reviews may call ratings" check has to move to L7. Write `apps/bookinfo/policies/ratings-l7.yaml` yourself: `targetRefs` to Service `ratings`, ALLOW principal `cluster.local/ns/default/sa/bookinfo-reviews`. Apply it, run the matrix: `curl -> ratings` should be **403**, and Jason still sees stars. (Answer below.)
+   Notice what you just did to `ratings`: at L4 it now admits *anything* that came through the waypoint. The "only reviews may call ratings" check has to move to L7. Write `apps/bookinfo/policies/ratings-l7.yaml` yourself: `targetRefs` to Service `ratings`, ALLOW principal `cluster.local/ns/default/sa/bookinfo-reviews`. Apply it and run the matrix:
+   ```bash
+   kubectl apply -f apps/bookinfo/policies/ratings-l7.yaml
+   drills/istio/matrix.sh
+   ```
+   `curl -> ratings` should now be **403**, and Jason still sees stars. (Answer below.)
 
 3. **Restrict productpage by method.** Type the annotated `productpage-l7.yaml` above, but for now without the `paths:` line. Apply and test:
    ```bash
@@ -507,7 +539,10 @@ Learn this table; it makes Day 5's debugging quick.
    kubectl exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://productpage:9080/productpage
    kubectl exec deploy/curl -- curl -s -X DELETE http://productpage:9080/productpage; echo
    ```
-   You should see `200`, then `403`, then the body `RBAC: access denied`. A real HTTP answer: the waypoint read the method and said no. Add a `curl -> productpage DELETE` line to `matrix.sh` so the matrix tests it from now on.
+   You should see `200`, then `403`, then the body `RBAC: access denied`. A real HTTP answer: the waypoint read the method and said no. Add this line to `matrix.sh` so the matrix tests it from now on:
+   ```bash
+   t "curl -> productpage DELETE" "kubectl exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}' -m 5 -X DELETE http://productpage:9080/productpage"
+   ```
 
 4. **Restrict by path too.** Add the `paths:` line, apply, and show that a GET on another path is now denied:
    ```bash
@@ -711,11 +746,18 @@ Istio's repository has a test issuer, its key set and a ready-made token (`demo.
            - source:
                principals: ["cluster.local/ns/default/sa/waypoint"]
    ```
-   Apply it and reload the page. Depending on your release, details and reviews either come back already, or still fail because the waypoint also applies the namespace-wide `allow-nothing`. Either way, finish the L7 column so the rules say exactly what you mean: write `details-l7.yaml` and `reviews-l7.yaml`, each with `targetRefs` to its Service and an ALLOW for `cluster.local/ns/default/sa/bookinfo-productpage`. (Answer below.) After each one, reload the page and run the matrix. Keep going until:
+   Apply it and reload the page:
+   ```bash
+   kubectl apply -f apps/bookinfo/policies/allow-waypoint-l4.yaml
+   ```
+   Depending on your release, details and reviews either come back already, or still fail because the waypoint also applies the namespace-wide `allow-nothing`. Either way, finish the L7 column so the rules say exactly what you mean: write `details-l7.yaml` and `reviews-l7.yaml`, each with `targetRefs` to its Service and an ALLOW for `cluster.local/ns/default/sa/bookinfo-productpage`. (Answer below.) After each one, reload the page and run the matrix. Keep going until:
    - the page renders fully, including Jason's black stars when logged in;
    - `curl -> details` and `curl -> reviews` are `403` (refused at L7, because `curl` isn't on their lists).
 
-   If the page renders but a panel is missing, you've missed an arrow. The waypoint log (`kubectl logs deploy/waypoint --tail=20 | grep -E ' 403 | 503 '`) shows which Service got the refusal.
+   If the page renders but a panel is missing, you've missed an arrow. The waypoint log shows which Service got the refusal:
+   ```bash
+   kubectl logs deploy/waypoint --tail=20 | grep -E ' 403 | 503 '
+   ```
 
 4. **Add JWT validation on productpage.** Type the annotated `productpage-jwt.yaml`, apply it, and fetch the demo token onto the host:
    ```bash
@@ -729,7 +771,10 @@ Istio's repository has a test issuer, its key set and a ready-made token (`demo.
    kubectl exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" http://productpage:9080/productpage
    kubectl exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}\n' http://productpage:9080/productpage
    ```
-   You should see `401` (a bad token is rejected), `200` (a valid one passes) and `200` (no token at all still passes). That third line is the classic surprise: RequestAuthentication alone never *requires* a token. If the second line is also `401`, istiod probably couldn't download the JWKS: check `kubectl -n istio-system logs deploy/istiod | grep -i jwks`.
+   You should see `401` (a bad token is rejected), `200` (a valid one passes) and `200` (no token at all still passes). That third line is the classic surprise: RequestAuthentication alone never *requires* a token. If the second line is also `401`, istiod probably couldn't download the JWKS. Check its log:
+   ```bash
+   kubectl -n istio-system logs deploy/istiod | grep -i jwks
+   ```
 
 5. **Require a token for `/api/*`.** Add a second rule to `productpage-l7.yaml` (under `rules:`, after the first one):
    ```yaml
@@ -776,7 +821,11 @@ spec:
 `reviews-l7.yaml` is identical with `reviews` in place of `details` (name `reviews-waypoint`, Service `reviews`). Note that `targetRefs` to the `reviews` Service covers traffic to `reviews`; if you also route to `reviews-v1`/`-v2`/`-v3` Services directly (week 18), each of those Services needs its own policy or the namespace waypoint as the target.
 :::
 
-**Break/fix.** Delete `allow-waypoint-l4.yaml` from the cluster (`kubectl delete -f ...`) and reload the page. What do you see, and why?
+**Break/fix.** Delete `allow-waypoint-l4.yaml` from the cluster and reload the page. What do you see, and why?
+
+```bash
+kubectl delete -f apps/bookinfo/policies/allow-waypoint-l4.yaml
+```
 
 :::details Break/fix answer (try it first)
 Details and reviews disappear from the page again, and `curl -> details`/`reviews` turn from `403` to `503`. Without the namespace-wide L4 allow, every pod's ztunnel refuses connections from the waypoint, so the L7 policies never get to decide. (productpage and ratings still work, because their own L4 policies list the waypoint.) Re-apply the file.
@@ -843,7 +892,62 @@ Debugging policy is deduction, not guessing:
 | `istioctl x authz check` | Lists the authorisation policies an Envoy proxy has loaded |
 
 ### Do
-1. **Make the matrix check itself.** Change `drills/istio/matrix.sh` so each line has an expected code, prints it next to the actual one, and marks mismatches. Try it yourself first; a worked version is below. Then run it: with all of Day 4's policies in place, every line should say `ok`.
+1. **Make the matrix check itself.** Change `drills/istio/matrix.sh` so each line has an expected code, prints it next to the actual one, and marks mismatches. Try it yourself first. A worked version follows step 5. Then run it: with all of Day 4's policies in place, every line should say `ok`.
+
+2. **For each denial, find the line in the right log.** Run the matrix, then:
+   ```bash
+   kubectl -n istio-system logs -l app=ztunnel --since=2m --prefix | grep -i -E 'deny|denied|policy' | tail -5
+   kubectl logs deploy/waypoint --since=2m | grep -E '" (403|503) ' | tail -5
+   ```
+   The `outside` denial won't appear in either as a policy denial; it was a STRICT mTLS refusal (Day 1). The `403`s appear in the waypoint log with `rbac_access_denied_matched_policy[none]`. Match each matrix denial to its log line in `notes/week-17.md`.
+
+3. **Look at what each component holds:**
+   ```bash
+   istioctl ztunnel-config --help | grep -i polic
+   istioctl ztunnel-config policy 2>/dev/null | head -20
+   WP=$(kubectl get pod -l gateway.networking.k8s.io/gateway-name=waypoint -o jsonpath='{.items[0].metadata.name}')
+   istioctl x authz check $WP
+   istioctl analyze -n default
+   ```
+   You should see ztunnel's L4 policies listed by name (`default/productpage-ztunnel`, `default/allow-from-waypoint`, ...), and from `authz check` a table of the waypoint's loaded policies: action, name and rule count, something like `ALLOW  productpage-waypoint.default  2`. Commands and output formats move between releases: if one isn't there in yours, `--help` shows what is. `istioctl analyze` should say `✔ No validation issues found` right now.
+
+4. **Break it three ways, one at a time.** For each: make the change, run the matrix and Jason's page, find the cause using only the symptom table and logs, then undo it by restoring the file from git and re-applying (or re-apply your saved copy):
+   ```bash
+   git checkout apps/bookinfo/policies/
+   kubectl apply -f apps/bookinfo/policies/
+   ```
+
+   a. **A typo in a principal.** In `ratings-l7.yaml`, change `bookinfo-reviews` to `bookinfo-reveiws` and apply.
+
+   b. **A DENY that's too broad.** Apply a DENY policy on `details` for the whole `default` namespace:
+      ```yaml
+      apiVersion: security.istio.io/v1
+      kind: AuthorizationPolicy
+      metadata:
+        name: details-deny-default
+        namespace: default
+      spec:
+        selector:
+          matchLabels: {app: details}
+        action: DENY
+        rules:
+          - from:
+              - source:
+                  namespaces: ["default"]
+      ```
+
+   c. **A policy aimed at nothing.** In `productpage-l7.yaml`, change the `targetRefs` name to `product-page` (a Service that doesn't exist) and apply. Also look for a `status:` section on the policy:
+      ```bash
+      kubectl get authorizationpolicy productpage-waypoint -o yaml
+      ```
+
+   Answers are in the Break/fix box below; try each one first.
+
+5. **Write each as a scenario** in `drills/istio/breakfix/` (one short markdown file each: the change, the symptom, the cause, the fix), and commit:
+   ```bash
+   mkdir -p drills/istio/breakfix
+   git add drills apps && git commit -m "drill: authorisation break/fix scenarios"
+   ```
 
 :::details Worked answer: matrix.sh with expected results
 ```bash drills/istio/matrix.sh
@@ -870,54 +974,6 @@ exit $fail
 ```
 Two changes from Day 2: the command is passed as separate words instead of a string for `eval`, which is easier to read, and the script exits non-zero if anything mismatched, so you could run it from CI later.
 :::
-
-2. **For each denial, find the line in the right log.** Run the matrix, then:
-   ```bash
-   kubectl -n istio-system logs -l app=ztunnel --since=2m --prefix | grep -i -E 'deny|denied|policy' | tail -5
-   kubectl logs deploy/waypoint --since=2m | grep -E '" (403|503) ' | tail -5
-   ```
-   The `outside` denial won't appear in either as a policy denial; it was a STRICT mTLS refusal (Day 1). The `403`s appear in the waypoint log with `rbac_access_denied_matched_policy[none]`. Match each matrix denial to its log line in `notes/week-17.md`.
-
-3. **Look at what each component holds:**
-   ```bash
-   istioctl ztunnel-config --help | grep -i polic
-   istioctl ztunnel-config policy 2>/dev/null | head -20
-   WP=$(kubectl get pod -l gateway.networking.k8s.io/gateway-name=waypoint -o jsonpath='{.items[0].metadata.name}')
-   istioctl x authz check $WP
-   istioctl analyze -n default
-   ```
-   You should see ztunnel's L4 policies listed by name (`default/productpage-ztunnel`, `default/allow-from-waypoint`, ...), and from `authz check` a table of the waypoint's loaded policies: action, name and rule count, something like `ALLOW  productpage-waypoint.default  2`. Commands and output formats move between releases: if one isn't there in yours, `--help` shows what is. `istioctl analyze` should say `✔ No validation issues found` right now.
-
-4. **Break it three ways, one at a time.** For each: make the change, run the matrix and Jason's page, find the cause using only the symptom table and logs, then undo it (`git checkout apps/bookinfo/policies/` and re-apply, or re-apply your saved file).
-
-   a. **A typo in a principal.** In `ratings-l7.yaml`, change `bookinfo-reviews` to `bookinfo-reveiws` and apply.
-
-   b. **A DENY that's too broad.** Apply a DENY policy on `details` for the whole `default` namespace:
-      ```yaml
-      apiVersion: security.istio.io/v1
-      kind: AuthorizationPolicy
-      metadata:
-        name: details-deny-default
-        namespace: default
-      spec:
-        selector:
-          matchLabels: {app: details}
-        action: DENY
-        rules:
-          - from:
-              - source:
-                  namespaces: ["default"]
-      ```
-
-   c. **A policy aimed at nothing.** In `productpage-l7.yaml`, change the `targetRefs` name to `product-page` (a Service that doesn't exist) and apply. Also run `kubectl get authorizationpolicy productpage-waypoint -o yaml` and look for a `status:` section.
-
-   Answers are in the Break/fix box below; try each one first.
-
-5. **Write each as a scenario** in `drills/istio/breakfix/` (one short markdown file each: the change, the symptom, the cause, the fix), and commit:
-   ```bash
-   mkdir -p drills/istio/breakfix
-   git add drills apps && git commit -m "drill: authorisation break/fix scenarios"
-   ```
 
 **Break/fix.** Steps 4a to 4c above: three deliberate faults, found from the matrix and logs alone.
 
@@ -1003,7 +1059,14 @@ Use this to check your self-test in step 3.
      - ../../base
      - ../../policies
    ```
-   Check it builds: `kubectl kustomize apps/bookinfo/overlays/lab-kubeadm | grep -c 'kind: AuthorizationPolicy'` should print `8`. If kustomize complains that a file is missing, the list and the folder disagree; `ls apps/bookinfo/policies` and compare.
+   Check it builds:
+   ```bash
+   kubectl kustomize apps/bookinfo/overlays/lab-kubeadm | grep -c 'kind: AuthorizationPolicy'
+   ```
+   It should print `8`. If kustomize complains that a file is missing, the list and the folder disagree; compare the list with the folder:
+   ```bash
+   ls apps/bookinfo/policies
+   ```
 
 2. **Delete every policy, then rebuild from git only:**
    ```bash
@@ -1030,7 +1093,11 @@ Use this to check your self-test in step 3.
 **Break/fix.** Rebuild from git, then compare the matrix with the earlier one; investigate every difference.
 
 :::details Break/fix answer (try it first)
-A difference means the cluster had something git doesn't: usually a policy you created or edited by hand while debugging and never saved, or a file missing from the kustomization's `resources:` list. Find it with `kubectl get authorizationpolicy -n default -o name` compared with your file list, commit the missing piece, and rebuild again. If the matrix shows a short burst of failures right after applying and then settles, that's the few seconds it takes istiod to push the new configuration; wait and re-run before chasing it.
+A difference means the cluster had something git doesn't: usually a policy you created or edited by hand while debugging and never saved, or a file missing from the kustomization's `resources:` list. Compare what the cluster holds with your file list:
+```bash
+kubectl get authorizationpolicy -n default -o name
+```
+Commit the missing piece and rebuild again. If the matrix shows a short burst of failures right after applying and then settles, that's the few seconds it takes istiod to push the new configuration; wait and re-run before chasing it.
 :::
 
 ### Check yourself

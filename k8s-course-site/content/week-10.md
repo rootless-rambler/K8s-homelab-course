@@ -131,7 +131,10 @@ Run these from the Rocky host unless a step says `ssh`.
    worker1   v1.36.4   containerd://2.x.x
    worker2   v1.36.4   containerd://2.x.x
    ```
-   How to read it: "Server Version" is the API server. Every kubelet matches it today. Write these numbers into `notes/week-10.md` under "before". If the backup listing shows no new file, run `ssh lab@cp1 'systemctl status etcd-backup.service --no-pager'` and fix that before going on.
+   How to read it: "Server Version" is the API server. Every kubelet matches it today. Write these numbers into `notes/week-10.md` under "before". If the backup listing shows no new file, check the service and fix that before going on:
+   ```bash
+   ssh lab@cp1 'systemctl status etcd-backup.service --no-pager'
+   ```
 
 2. **Deploy a workload that must stay up, with a PDB.**
    ```bash
@@ -180,7 +183,19 @@ Run these from the Rocky host unless a step says `ssh`.
    ```bash
    kubectl get pdb -A
    ```
-   Any row with **ALLOWED DISRUPTIONS 0** is your suspect. Fix it one of two ways: lower the budget (`kubectl patch pdb keepup -p '{"spec":{"minAvailable":3}}'`) or add a pod (`kubectl scale deploy keepup --replicas=5`). Then re-run the drain and it completes. Finally `kubectl uncordon worker2`, because Ctrl+C left it cordoned. What this teaches: a hanging drain is almost always a PDB, and `kubectl get pdb -A` finds it in one command.
+   Any row with **ALLOWED DISRUPTIONS 0** is your suspect. Fix it one of two ways. Either lower the budget:
+   ```bash
+   kubectl patch pdb keepup -p '{"spec":{"minAvailable":3}}'
+   ```
+   or add a pod:
+   ```bash
+   kubectl scale deploy keepup --replicas=5
+   ```
+   Then re-run the drain and it completes. Finally put the node back, because Ctrl+C left it cordoned:
+   ```bash
+   kubectl uncordon worker2
+   ```
+   What this teaches: a hanging drain is almost always a PDB, and `kubectl get pdb -A` finds it in one command.
 
 5. **Break it: a bare pod.**
    ```bash
@@ -188,13 +203,18 @@ Run these from the Rocky host unless a step says `ssh`.
    kubectl get pod lonely -o wide             # note which worker it landed on
    kubectl drain <that-worker> --ignore-daemonsets --delete-emptydir-data
    ```
-   You should see an error like `cannot delete Pods that declare no controller (use --force to override): default/lonely`, and the drain stops (the node is still cordoned). Nothing would ever recreate `lonely`, so drain makes you choose. Run the same drain with `--force` added, then `kubectl get pod lonely`: `NotFound`. It is gone for good. Uncordon the node afterwards. The lesson: in real clusters, bare pods are a maintenance trap; run things under a Deployment.
+   You should see an error like `cannot delete Pods that declare no controller (use --force to override): default/lonely`, and the drain stops (the node is still cordoned). Nothing would ever recreate `lonely`, so drain makes you choose. Run the same drain with `--force` added, then look for the pod:
+   ```bash
+   kubectl drain <that-worker> --ignore-daemonsets --delete-emptydir-data --force
+   kubectl get pod lonely
+   ```
+   You get `NotFound`: it is gone for good. Uncordon the node afterwards with `kubectl uncordon <that-worker>`. The lesson: in real clusters, bare pods are a maintenance trap; run things under a Deployment.
 
 6. **Write the drill and commit.** Write `drills/maintenance/01-drain-blocked.md` with four headings: *Setup* (the commands from step 4 that create the problem), *Task* ("drain worker2 without deleting the PDB"), *Check* (`kubectl get nodes` shows worker2 drained, `keepup` still has 3 or more Ready) and *Budget* (5 minutes). Put the fix in `drills/solutions/maintenance/01-drain-blocked.md`. Then:
    ```bash
    git add drills && git commit -m "drill: drain blocked by a PDB"
    ```
-   Leave `keepup` and its PDB running (set it back to `minAvailable: 3`, 4 replicas): Days 2 and 3 use them.
+   Leave `keepup` and its PDB running (with `minAvailable: 3` and 4 replicas, as at the start of step 4): Days 2 and 3 use them.
 
 :::details Stuck? Reference solution for the PDB as YAML
 ```yaml pdb.yaml
@@ -221,7 +241,12 @@ Because no component may be newer than the API server. If you upgraded a kubelet
 :::
 
 :::details A drain hangs. Name two causes and the command that shows each.
-A PodDisruptionBudget with zero allowed disruptions (`kubectl get pdb -A`), or a pod whose replacement can't become Ready anywhere, so the budget never frees up (`kubectl get pods -A -o wide` and `kubectl describe pod` on the Pending or unready replacement). A bare pod or emptyDir pod doesn't hang a drain; it makes drain stop with an error telling you which flag to add.
+A PodDisruptionBudget with zero allowed disruptions, or a pod whose replacement can't become Ready anywhere, so the budget never frees up. These commands show each:
+```bash
+kubectl get pdb -A
+kubectl get pods -A -o wide
+```
+For the second, run `kubectl describe pod` on the Pending or unready replacement. A bare pod or emptyDir pod doesn't hang a drain; it makes drain stop with an error telling you which flag to add.
 :::
 
 :::details What is the difference between cordon and drain?
@@ -358,7 +383,10 @@ Keep two terminals open: **Terminal A** on the Rocky host, **Terminal B** logged
    kubectl uncordon cp1
    kubectl get nodes
    ```
-   You should see `cp1` with VERSION `v1.37.1` and the others still on `v1.36.4`. That mixed state is legal: every kubelet is the same or older than the API servers. The drain may evict a CoreDNS pod if one ran on `cp1`; that is normal. If `cp1` shows `NotReady` for more than a minute after the restart, run `sudo journalctl -u kubelet -n 30 --no-pager` and read the last error.
+   You should see `cp1` with VERSION `v1.37.1` and the others still on `v1.36.4`. That mixed state is legal: every kubelet is the same or older than the API servers. The drain may evict a CoreDNS pod if one ran on `cp1`; that is normal. If `cp1` shows `NotReady` for more than a minute after the restart, read the kubelet's last error:
+   ```bash
+   sudo journalctl -u kubelet -n 30 --no-pager
+   ```
 
 7. **Look at what changed.**
    ```bash
@@ -496,7 +524,11 @@ Run everything from the Rocky host, in `~/k8s-lab`. Keep the `watch kubectl get 
    kubectl -n kube-system get ds kube-proxy -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
    kubectl -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
    ```
-   You should now see kube-proxy on the v1.37 image: with every control plane upgraded, kubeadm upgraded the add-ons during `cp3`'s `upgrade node`. If kube-proxy is *still* old, look back through `cp3`'s output for an `[upgrade/addon]` line or an error, and note it; you can re-run `ssh lab@cp3 'sudo kubeadm upgrade node'` safely. (If yours already changed on Day 2, your kubeadm version upgrades add-ons during `apply`; that's fine too.)
+   You should now see kube-proxy on the v1.37 image: with every control plane upgraded, kubeadm upgraded the add-ons during `cp3`'s `upgrade node`. If kube-proxy is *still* old, look back through `cp3`'s output for an `[upgrade/addon]` line or an error, and note it; you can safely re-run the node upgrade:
+   ```bash
+   ssh lab@cp3 'sudo kubeadm upgrade node'
+   ```
+   (If yours already changed on Day 2, your kubeadm version upgrades add-ons during `apply`; that's fine too.)
 
 4. **Upgrade the workers, one at a time.** Watch `keepup` in the other terminal while each runs:
    ```bash
@@ -513,7 +545,11 @@ Run everything from the Rocky host, in `~/k8s-lab`. Keep the `watch kubectl get 
    kubectl get pods -A | grep -v -E 'Running|Completed'
    infra/verify.sh
    ```
-   You should see all five nodes `Ready` on v1.37, and the `grep` showing only the header line (no pod stuck). `verify.sh` ends with a successful `nslookup`. If one pod is in `CrashLoopBackOff` after the upgrade, `kubectl -n <ns> logs <pod> --previous` shows why; calico pods sometimes restart once while nodes change and settle by themselves within a minute or two.
+   You should see all five nodes `Ready` on v1.37, and the `grep` showing only the header line (no pod stuck). `verify.sh` ends with a successful `nslookup`. If one pod is in `CrashLoopBackOff` after the upgrade, this shows why:
+   ```bash
+   kubectl -n <ns> logs <pod> --previous
+   ```
+   Calico pods sometimes restart once while nodes change and settle by themselves within a minute or two.
 
 6. **Make new nodes default to the new minor.** In `infra/node-prep.sh` change `K8S_MINOR=${K8S_MINOR:-v1.36}` to `v1.37`, and do the same in `infra/build-lab-kubeadm.sh`. Otherwise the next rebuild or replacement node would come up a minor behind. Record in `notes/week-10.md` how long each node took.
 
@@ -529,7 +565,10 @@ kubectl -n kube-system get pods -o custom-columns=NAME:.metadata.name,IMAGE:.spe
 kubectl get pods -A | grep -v -E 'Running|Completed'
 kubectl get pods -l app=keepup -o wide
 ```
-`kubeadm upgrade node` fails if kubeadm itself is still the old version, so check `ssh lab@NODE kubeadm version -o short` first.
+`kubeadm upgrade node` fails if kubeadm itself is still the old version, so check it first:
+```bash
+ssh lab@NODE kubeadm version -o short
+```
 :::
 
 ### Check yourself
@@ -664,7 +703,10 @@ Each kubelet has a client certificate (its passport to the API server) in `/var/
    sleep 60; sudo crictl ps | grep -E 'kube-|etcd'
    sudo kubeadm certs check-expiration | head -4
    ```
-   You should see `control plane stopped` (only `kube-proxy` may still be listed, since it isn't a static pod; if apiserver lines remain, wait another 20 seconds and check again), then the four components back with a new `CREATED` time, and dates a few minutes later than before. If a component doesn't come back after two minutes, `sudo journalctl -u kubelet -n 30 --no-pager` usually names the file with a problem.
+   You should see `control plane stopped` (only `kube-proxy` may still be listed, since it isn't a static pod; if apiserver lines remain, wait another 20 seconds and check again), then the four components back with a new `CREATED` time, and dates a few minutes later than before. If a component doesn't come back after two minutes, the kubelet's log usually names the file with a problem:
+   ```bash
+   sudo journalctl -u kubelet -n 30 --no-pager
+   ```
 
 3. **Refresh your copies of the admin kubeconfig.** Still on `cp1`:
    ```bash
@@ -708,7 +750,12 @@ Each kubelet has a client certificate (its passport to the API server) in `/var/
    sudo systemctl restart kubelet
    sleep 30; sudo crictl ps --name kube-apiserver
    ```
-   You should see `[certs] Generating "apiserver" certificate and key` with the names and IPs it is valid for, including `cp3`, `cp.lab`, `kubernetes.default.svc`, `10.96.0.1` and `192.168.122.13`. The `openssl` line shows the same list. This works because control plane nodes hold a copy of `ca.key`, so they can sign a new passport. Restarting the kubelet makes it retry straight away instead of waiting out its back-off; then the API server is `Running`. Clean up: `sudo rm /root/apiserver.crt /root/apiserver.key /tmp/cc.yaml`, `exit`, and `rm ~/cc.yaml` on the host.
+   You should see `[certs] Generating "apiserver" certificate and key` with the names and IPs it is valid for, including `cp3`, `cp.lab`, `kubernetes.default.svc`, `10.96.0.1` and `192.168.122.13`. The `openssl` line shows the same list. This works because control plane nodes hold a copy of `ca.key`, so they can sign a new passport. Restarting the kubelet makes it retry straight away instead of waiting out its back-off; then the API server is `Running`. Clean up on `cp3`, leave it, and remove the exported file on the host:
+   ```bash
+   sudo rm /root/apiserver.crt /root/apiserver.key /tmp/cc.yaml
+   exit
+   rm ~/cc.yaml
+   ```
 
 5. **Write the runbook and commit.** `infra/upgrade/certificates.md`: how to check, renew, restart the static pods, refresh the kubeconfig copies, and regenerate one certificate. Then:
    ```bash
@@ -818,7 +865,11 @@ A brand new VM with the old name joins exactly like the first time: fresh token,
    ssh lab@worker2 'sudo rm -rf /etc/cni/net.d && sudo reboot'
    sleep 60; kubectl get nodes
    ```
-   You should see four nodes: `worker2` is gone from the API, while the VM itself is still there (`sudo virsh list` shows it running).
+   You should see four nodes: `worker2` is gone from the API, while the VM itself is still there. Confirm it:
+   ```bash
+   sudo virsh list
+   ```
+   `worker2` should show as `running`.
 
 2. **Rejoin it** with a fresh token:
    ```bash
@@ -827,7 +878,10 @@ A brand new VM with the old name joins exactly like the first time: fresh token,
    ssh lab@worker2 "sudo $JOIN"
    kubectl get nodes -w
    ```
-   The `echo` shows a line like `kubeadm join cp.lab:6443 --token abcdef.0123456789abcdef --discovery-token-ca-cert-hash sha256:...`. The join ends with `This node has joined the cluster`. In the watch, `worker2` appears `NotReady`, then turns `Ready` within a minute or so as Calico starts on it. Stop the watch with `Ctrl+C`. If it stays `NotReady`, `kubectl -n calico-system get pods -o wide | grep worker2` shows whether Calico's pod is starting.
+   The `echo` shows a line like `kubeadm join cp.lab:6443 --token abcdef.0123456789abcdef --discovery-token-ca-cert-hash sha256:...`. The join ends with `This node has joined the cluster`. In the watch, `worker2` appears `NotReady`, then turns `Ready` within a minute or so as Calico starts on it. Stop the watch with `Ctrl+C`. If it stays `NotReady`, check whether Calico's pod is starting on it:
+   ```bash
+   kubectl -n calico-system get pods -o wide | grep worker2
+   ```
 
 3. **Simulate a hardware failure** and time it. Start a stopwatch (or note `date`) and pull the virtual plug on `worker1`:
    ```bash
@@ -954,7 +1008,10 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
    kubectl config delete-cluster kubernetes
    sudo virsh list --all
    ```
-   You should see none of those six VMs listed. Why delete the user and cluster entries too: the new cluster gets a brand new CA and admin certificate under the *same* names, and when you merge kubeconfig files the entry already in `~/.kube/config` wins. Leave the old ones and `kubectl` would present the old certificate to the new cluster and fail with `x509: certificate signed by unknown authority`. Then check `cp.lab` points at `cp1` (see Learn): `grep cp.lab infra/hosts /etc/hosts`.
+   You should see none of those six VMs listed. Why delete the user and cluster entries too: the new cluster gets a brand new CA and admin certificate under the *same* names, and when you merge kubeconfig files the entry already in `~/.kube/config` wins. Leave the old ones and `kubectl` would present the old certificate to the new cluster and fail with `x509: certificate signed by unknown authority`. Then check that `cp.lab` points at `cp1` (see Learn):
+   ```bash
+   grep cp.lab infra/hosts /etc/hosts
+   ```
 
 2. **Stage 1: build at the old minor** (start the timer):
    ```bash
@@ -968,7 +1025,7 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
    ssh lab@cp1 'sudo mkdir -p /var/backups/etcd; sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save /var/backups/etcd/gate.db && sudo etcdutl snapshot status /var/backups/etcd/gate.db -w table'
    kubectl create deploy gate-after --image=nginx:stable
    ```
-   (`~/etcd.env` won't exist on a fresh VM, so this types the four flags out in full, exactly as an exam would make you.) You should see `Snapshot saved at /var/backups/etcd/gate.db` and a status table with a hash, revision and key count. Now restore it from your week 9 runbook, without looking at this page. Prove it:
+   (`~/etcd.env` won't exist on a fresh VM, so this types the four flags out in full, exactly as an exam would make you. A fresh `cp1` also has no `etcdctl` or `etcdutl` yet, so install them first as in week 9 Day 1 step 2. Better still, add that step to `infra/build-lab-kubeadm.sh` so the next rebuild has them.) You should see `Snapshot saved at /var/backups/etcd/gate.db` and a status table with a hash, revision and key count. Now restore it from your week 9 runbook, without looking at this page. Prove it:
    ```bash
    kubectl get deploy
    ```
@@ -998,7 +1055,10 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
-   You should see a pull request URL from `gh pr create`, then a merge message. `git log --oneline -5` on `main` shows this week's commits.
+   You should see a pull request URL from `gh pr create`, then a merge message. On `main`, this shows this week's commits:
+   ```bash
+   git log --oneline -5
+   ```
 
 :::details Worked answer: the single-member restore (stage 2)
 ```bash
