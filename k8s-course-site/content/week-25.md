@@ -176,7 +176,7 @@ There is another binding, `bridge`, which hands the guest the pod IP itself (no 
    ```
 
 :::details Break/fix answer (try it first)
-`nslookup` fails with `NXDOMAIN` (`can't find rocky1-web...`): a Service's DNS name exists only while the Service exists. Traefik answers with an error rather than the page, usually `404` (it drops a route whose Service is missing) or `503`, depending on the Traefik version. Meanwhile the VM is perfectly healthy: `virtctl ssh` still works. A missing Service is a **naming** failure, not a VM failure. `kubectl apply -k apps/vms` brings it back, because it's in git.
+Port 22 answers (`open`) because it is on the `ports` list. Port 8000 times out or is refused even though the guest is listening on it: the list is a filter at the pod's front door, and 8000 was never forwarded in. With no `ports` list, every port is forwarded. Removing the list and restarting puts it back.
 :::
 
 ### Check yourself
@@ -403,7 +403,7 @@ Goal: Install a web server inside rocky1 with cloud-init, and publish it through
 #### The problem: hand-installed software is invisible to git
 If you SSH into rocky1 and type `dnf install nginx`, it works, but the repo knows nothing about it. Rebuild rocky1 from its image and nginx is gone, and nobody can tell from the manifest that it was ever there. The whole course is built on "the file in git is the truth", so the software inside the VM has to be described in a file too.
 
-For a VM, that file is the **cloud-init** user data in `vm.yaml`. You met cloud-init in week 23: a program in the cloud image that reads a "cloud-config" at boot and acts on it. Three of its sections do most of the work:
+For a VM, that file is the **cloud-init** user data, which since week 24 lives in `~/rocky1-userdata.yaml` (kept out of git) and reaches the VM through the `rocky1-userdata` Secret. You met cloud-init in week 23: a program in the cloud image that reads a "cloud-config" at boot and acts on it. Three of its sections do most of the work:
 - `packages`: install these with `dnf`.
 - `write_files`: create these files with this content.
 - `runcmd`: run these commands.
@@ -462,13 +462,13 @@ Keep everything that's already in rocky1's cloud-config (hostname, the `lab` use
 | 502 / 503 | 502: the backend was reached but failed. 503: there was no healthy backend to try |
 
 ### Do
-1. **Add nginx to rocky1's cloud-config.** Edit `apps/vms/rocky1/vm.yaml` and add the lines from the annotated example to the existing `userData`. Apply, then restart so the VM gets a fresh cloud-init disk with the new user data:
+1. **Add nginx to rocky1's cloud-config.** Edit `~/rocky1-userdata.yaml` (not `vm.yaml`) and add the lines from the annotated example to it. Then run the script from week 24 Day 6, which re-creates the `rocky1-userdata` Secret from that file and applies the kustomization, and restart so the VM gets a fresh cloud-init disk with the new user data:
    ```bash
-   kubectl apply -f apps/vms/rocky1/vm.yaml
+   apps/vms/rocky1/apply.sh
    virtctl -n vms restart rocky1
    kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=5m
    ```
-   You should see `virtualmachine.kubevirt.io/rocky1 configured`, `VM rocky1 was scheduled to restart`, then `condition met`.
+   You should see `secret/rocky1-userdata configured`, `VM rocky1 was scheduled to restart`, then `condition met`.
 
 2. **Make cloud-init run again.** The restart gave the guest the new user data, but cloud-init remembers it already set rocky1 up. Clear its memory and reboot:
    ```bash
@@ -559,11 +559,11 @@ spec:
 ### Check yourself
 
 :::details Why install nginx with cloud-init rather than by hand?
-So the VM's manifest in git describes the whole server. A VM rebuilt from the image and the manifest comes back with nginx and the page; one set up by hand comes back without them.
+So the VM's definition plus its user data describe the whole server. A VM rebuilt from the image, the manifest and the user data file comes back with nginx and the page; one set up by hand comes back without them.
 :::
 
 :::details You changed the user data and rebooted, but nginx wasn't installed. Why?
-Cloud-init runs `packages`, `write_files` and `runcmd` only on an instance's first boot. You need a fresh instance or `cloud-init clean` before the next boot. Also, the VM must be restarted (not just the guest rebooted) to get the new user data at all.
+Cloud-init runs `packages`, `write_files` and `runcmd` only on an instance's first boot. You need a fresh instance or `cloud-init clean` before the next boot. Also, the Secret must be updated and the VM restarted (not just the guest rebooted) to get the new user data at all.
 :::
 
 :::details With nginx stopped, why did the Service keep its endpoint until you added a readiness probe?
@@ -580,7 +580,7 @@ Docs: ing kvsvc kvprobes
 Goal: Attach rocky1 to the libvirt network on the host as a second interface, using Multus and the bridge CNI plugin, so lab machines can reach it directly.
 
 :::note
-**Outside reading needed today (only if you do this optional day):** the K3s documentation page **"Multus and IPAM plugins"** (Docs link `k3smultus` at the bottom of this day). Read the section that installs Multus with a K3s `HelmChart`, and copy its manifest. Why you must read it: Multus has to be told where K3s keeps its CNI configuration and plugin binaries, those paths are K3s-specific and have changed between K3s releases, and I can't promise the values I'd give here match your K3s version. Read it before step 1. About 10 minutes.
+**Outside reading needed today (only if you do this optional day):** the K3s documentation page **"Multus and IPAM plugins"** (Docs link `k3smultus` at the bottom of this day). Read the section that installs Multus with a K3s `HelmChart`, and copy its manifest. Why you must read it: Multus has to be told where K3s keeps its CNI configuration and plugin binaries. Those paths are K3s-specific and have changed between K3s releases, so this page can't promise values that match your version. Read it before step 1. About 10 minutes.
 
 This day is optional. If you're short of time, skip to Day 5; nothing later depends on it, and the gate doesn't use it.
 :::
@@ -796,7 +796,7 @@ from:
 A `podSelector` on its own always means "pods in the policy's own namespace". Leaving out the `namespaceSelector` therefore looks for Traefik in `vms`, finds nothing, and blocks the Ingress. That is today's break-it. `kubernetes.io/metadata.name` is a label Kubernetes puts on every namespace automatically, holding its name.
 
 #### Don't forget DNS
-Default-deny on egress blocks DNS lookups too, and almost everything starts with a DNS lookup. So the second policy you always write is "allow egress to CoreDNS on port 53, UDP and TCP". On K3s, CoreDNS pods are in `kube-system` with the label `k8s-app: kube-dns`.
+Once an Egress policy selects a pod, its outbound traffic is limited to what the policies list, and that includes DNS lookups, which almost everything starts with. So an egress policy always needs "allow CoreDNS on port 53, UDP and TCP". On K3s, CoreDNS pods are in `kube-system` with the label `k8s-app: kube-dns`. Today only rocky1 gets an egress policy: restricting every pod's egress would also stop your own test pods from reaching rocky1.
 
 #### One policy, annotated
 ```yaml rocky1-ssh, annotated
@@ -831,8 +831,8 @@ spec:
 
 ### Do
 1. **Write four policies** in `apps/vms/netpol/policies.yaml`, all in namespace `vms`:
-   - `default-deny`: `podSelector: {}`, `policyTypes: [Ingress, Egress]`, no rules.
-   - `allow-dns`: all pods may send to CoreDNS (`k8s-app: kube-dns` in `kube-system`) on 53 UDP and TCP.
+   - `default-deny`: `podSelector: {}`, `policyTypes: [Ingress]`, no rules.
+   - `allow-dns`: selects `app: rocky1`, `policyTypes: [Egress]`, and allows only CoreDNS (`k8s-app: kube-dns` in `kube-system`) on 53 UDP and TCP. It is rocky1's only egress rule.
    - `rocky1-ssh`: the annotated example above.
    - `rocky1-web`: ingress to `app: rocky1` on TCP 80 from pods labelled `app.kubernetes.io/name: traefik` in `kube-system` (one `from` entry with both selectors).
 
@@ -854,13 +854,13 @@ spec:
    kubectl -n vms run other --rm -it --restart=Never --image=busybox -- nc -zv -w 3 rocky1-ssh 22
    curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
    ```
-   You should see four policies listed, then `rocky1-ssh (10.43.88.12:22) open` from `admin`, `nc: rocky1-ssh (10.43.88.12:22): Connection timed out` from `other`, and `200` from curl. Read it: `admin` matched the guest list; `other` resolved the name fine (DNS is allowed) but its packets were silently dropped, which looks like a **timeout**, not a refusal. A `bad address 'rocky1-ssh'` error from either pod means DNS is blocked: check `allow-dns`. Also check `kubectl -n vms get vmi rocky1` still shows `READY True`. If the readiness probe from Day 3 started failing, your NetworkPolicy controller is blocking the kubelet's probe from the node, and you'd need a rule allowing the node's IP; K3s's controller normally lets node traffic through.
+   You should see four policies listed, then `rocky1-ssh (10.43.88.12:22) open` from `admin`, `nc: rocky1-ssh (10.43.88.12:22): Connection timed out` from `other`, and `200` from curl. Read it: `admin` matched the guest list; `other` resolved the name fine but its packets were silently dropped, which looks like a **timeout**, not a refusal. Also check `kubectl -n vms get vmi rocky1` still shows `READY True`. If the readiness probe from Day 3 started failing, your NetworkPolicy controller is blocking the kubelet's probe from the node, and you'd need a rule allowing the node's IP; K3s's controller normally lets node traffic through.
 
 3. **Test the VM's outbound traffic.**
    ```bash
-   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'getent hosts kubernetes.default.svc.cluster.local; curl -sI -m 5 https://dl.rockylinux.org | head -1 || echo blocked'
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'getent hosts kubernetes.default.svc.cluster.local; curl -sI -m 5 https://dl.rockylinux.org >/dev/null && echo reachable || echo blocked'
    ```
-   You should see the API server's address, then `blocked` (curl gives up after 5 seconds). DNS is on the list; the internet isn't. If you want rocky1 to reach the internet for `dnf update`, you'd add an egress policy for `app: rocky1` to `0.0.0.0/0` on port 443 (and 80). Decide whether that belongs in git and write your decision in `notes/week-25.md`.
+   You should see the API server's address, then `blocked` (curl gives up after 5 seconds). DNS is on rocky1's egress list; the internet isn't. If you want rocky1 to reach the internet for `dnf update`, you'd add an egress policy for `app: rocky1` to `0.0.0.0/0` on port 443 (and 80). Decide whether that belongs in git and write your decision in `notes/week-25.md`.
 
 4. **Notice that `virtctl ssh` still worked** in step 3, even though no pod has `role: admin` here. `virtctl ssh` and `virtctl console` don't enter through the pod network's front door: they go from your kubectl through the API server and KubeVirt's per-node agent into the VM. Write down why that matters: NetworkPolicy protects the VM from other *workloads*, but anyone with RBAC permission to use `virtctl` on `vms` can still get in, so RBAC is part of the VM's security too. (If `virtctl ssh` is blocked on your release, note that instead.)
 
@@ -885,7 +885,7 @@ metadata:
   namespace: vms
 spec:
   podSelector: {}
-  policyTypes: [Ingress, Egress]
+  policyTypes: [Ingress]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -893,7 +893,9 @@ metadata:
   name: allow-dns
   namespace: vms
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels:
+      app: rocky1
   policyTypes: [Egress]
   egress:
     - to:
@@ -1004,7 +1006,7 @@ apps/vms/
 The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it contains a private key. A rebuild needs it re-created by hand. Write it in the procedure as a manual step; week 29 shows how to keep secrets in git safely.
 
 ### Do
-1. **Write the kustomizations** as in the tree above (add `nad-libvirt.yaml` to `rocky1/` if you kept Day 4). Check they render before applying anything:
+1. **Write the kustomizations** as in the tree above. `rocky1/kustomization.yaml` already exists from week 24 Day 6: add `svc.yaml` and `ingress.yaml` to it (and `nad-libvirt.yaml` if you kept Day 4). Check they render before applying anything:
    ```bash
    kubectl kustomize apps/vms | grep -E '^kind:' | sort | uniq -c
    ```
@@ -1024,7 +1026,7 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    kubectl delete -f apps/vms/netpol/policies.yaml
    kubectl -n vms get vm,vmi,svc,ingress,netpol,dv
    ```
-   You should see only the two DataVolumes left (`rocky1-root` and `rocky1-data`, both `Succeeded`). If the data DataVolume disappeared with the VM, it was still a template inside `vm.yaml`: go back to week 24 Day 6.
+   You should see only the two DataVolumes left (`rocky1-os` and `rocky1-files`, both `Succeeded`). If the data DataVolume disappeared with the VM, it was still a template inside `vm.yaml`: go back to week 24 Day 6 and check `ownerReferences`.
 
 4. **Rebuild from the repo and time it.**
    ```bash
@@ -1040,7 +1042,7 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    curl -s -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'ls -l /data; systemctl is-active nginx'
    ```
-   Expected: `open` for SSH; the second command **times out**, because it runs in `kube-system` but isn't Traefik, so the `rocky1-web` policy rejects it. Good: the policies came back too. The curl through Traefik prints the `<h1>` page, and `/data` still holds your files from week 24. If `nginx` isn't active, check that the cloud-init change from Day 3 is in the `vm.yaml` in git.
+   Expected: `open` for SSH; the second command **times out**, because it runs in `kube-system` but isn't Traefik, so the `rocky1-web` policy rejects it. Good: the policies came back too. The curl through Traefik prints the `<h1>` page, and `/data` still holds your files from week 24. If `nginx` isn't active, check that the Day 3 additions are in `~/rocky1-userdata.yaml` and that the `rocky1-userdata` Secret was recreated from it (`apps/vms/rocky1/apply.sh` does both steps).
 
 6. **Break/fix: remove a Service and see how it presents.**
    ```bash
@@ -1049,7 +1051,7 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
    kubectl apply -k apps/vms
    ```
-   Predict the answers before you open the box below.
+   Predict the answers before you open the box after step 8.
 
 7. **Write it down.** In `notes/week-25.md`: the rebuild steps, how long step 4 took, and the manual Secret. In `notes/phase-06.md`: a first draft of your gate procedure (delete, apply, test by name, check `/data`).
 
@@ -1060,6 +1062,10 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    git switch main && git pull
    ```
    You should see the PR URL printed, then a merge message, and `main` fast-forwarded with this week's files.
+
+:::details Break/fix answer (try it first)
+`nslookup` fails with `NXDOMAIN` (`can't find rocky1-web...`): a Service's DNS name exists only while the Service exists. Traefik answers with an error rather than the page, usually `404` (it drops a route whose Service is missing) or `503`, depending on the Traefik version. Meanwhile the VM is perfectly healthy: `virtctl ssh` still works. A missing Service is a **naming** failure, not a VM failure. `kubectl apply -k apps/vms` brings it back, because it's in git.
+:::
 
 ### Check yourself
 
@@ -1072,7 +1078,7 @@ The Service (`rocky1-ssh`), or tighten the NetworkPolicy. `virtctl ssh` goes thr
 :::
 
 :::details Is there anything in the running cluster that isn't in `apps/vms`?
-The TLS Secret `rocky1-tls`, created by hand on purpose. `kubectl diff -k apps/vms` won't show it because diff only compares what's in the repo. If you kept Multus, its HelmChart is in `clusters/lab-k3s/multus/`, not `apps/vms`.
+The TLS Secret `rocky1-tls` and the user data Secret `rocky1-userdata` (made from `~/rocky1-userdata.yaml`), both created by hand on purpose. `kubectl diff -k apps/vms` won't show it because diff only compares what's in the repo. If you kept Multus, its HelmChart is in `clusters/lab-k3s/multus/`, not `apps/vms`.
 :::
 
 :::details Why do you delete objects by name instead of running `kubectl delete -k apps/vms`?

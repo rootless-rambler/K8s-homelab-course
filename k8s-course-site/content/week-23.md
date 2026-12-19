@@ -337,7 +337,7 @@ Think of a night-shift caretaker who checks a machine's power light:
 - With `Manual`, start and stop just start and stop without changing the strategy, because "humans decide" is the whole point.
 - `restart` deletes the VMI and lets the strategy create a new one.
 
-That's why yesterday's `start` changed your live VM to `Always`. If your git file says something different, the next `kubectl apply` wins. You'll check these rules yourself in step 5; behaviour has shifted a little between versions, so trust what your cluster does.
+That's why yesterday's `start` changed your live VM to `Always`. If your git file says something different, the next `kubectl apply` wins. You'll check these rules yourself in step 6; behaviour has shifted a little between versions, so trust what your cluster does.
 
 #### Restart versus reboot
 - `virtctl restart` **kills the VMI** and creates a new one: new QEMU process, new launcher pod. For a container disk VM, that means a **fresh disk**.

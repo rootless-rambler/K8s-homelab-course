@@ -505,7 +505,7 @@ spec:
    kubectl get $POD -o jsonpath='{.spec.containers[*].name}{"\n"}'
    kubectl logs $POD -c guest-console-log | tail -5
    ```
-   You should see the container names (something like `compute volumeroot guest-console-log`) and, at the end of the log, the CirrOS login prompt, roughly `cirros login:`. To time it properly from a fresh start, you'll measure in step 3.
+   You should see the container names (something like `compute volumeroot guest-console-log`) and, at the end of the log, the CirrOS login prompt, roughly `cirros login:`. You'll time it properly in steps 3 and 4.
 
 2. **Prove it's using KVM.** On the host, find the QEMU process and look at its accelerator argument:
    ```bash
@@ -925,7 +925,7 @@ Break it into pieces and you can see the plan:
 | Reachable by name through a Service | A Service in front of the VM, used from a pod | 25 |
 
 #### The whole path, one more time
-Practise saying this without notes, because you will write it down in step 4: you `kubectl apply` a VirtualMachine; virt-api validates it; the VM controller creates a VMI; virt-controller creates a virt-launcher pod for it, requesting `devices.kubevirt.io/kvm`; the scheduler puts the pod on a node; virt-handler on that node tells the launcher to start; the launcher starts libvirt, which starts QEMU with `-accel kvm`; the guest boots.
+Practise saying this without notes, because you will write it down in step 4: you `kubectl apply` a VirtualMachine; virt-api validates it; virt-controller creates a VMI from it, then a virt-launcher pod for that VMI, requesting `devices.kubevirt.io/kvm`; the scheduler puts the pod on a node; virt-handler on that node tells the launcher to start; the launcher starts libvirt, which starts QEMU with `-accel kvm`; the guest boots.
 
 ### Do
 1. **Rebuild from a clean clone.** Push your branch first so the clone has it:

@@ -365,7 +365,7 @@ Docs: ambdebug wpdebug analyze
 Goal: Understand revisions and tags, run the precheck, and install a new istiod revision beside the current one.
 
 :::note
-**Outside reading needed today:** the Istio page **"Upgrade with Helm"** for ambient mode (istio.io → Docs → Ambient mode → Upgrade → Upgrade with Helm; it's the `ambupg` link at the bottom of this day), plus the **upgrade notes** for the version you're upgrading to (istio.io → News → Release announcements → your version → "Upgrade notes"). Read them before step 3, for one reason: upgrade procedures and chart details change between releases, and this page was written for 1.32. You're checking three things: the order of steps, the exact Helm commands and values (especially `revision` on the `ztunnel` chart and the name of the revision-tag template), and any "before you upgrade" warnings. Everything else, including what the words mean, is taught below. Allow 20 minutes.
+**Outside reading needed today:** the Istio page **"Upgrade with Helm"** for ambient mode (istio.io → Docs → Ambient mode → Upgrade → Upgrade with Helm; it's the `ambupg` link at the bottom of this day), plus the **upgrade notes** for the version you're upgrading to (istio.io → News → Release announcements → your version → "Upgrade notes"). Read them at step 3, for one reason: upgrade procedures and chart details change between releases, and this page was written for 1.32. You're checking three things: the order of steps, the exact Helm commands and values (especially `revision` on the `ztunnel` chart and the name of the revision-tag template), and any "before you upgrade" warnings. Everything else, including what the words mean, is taught below. Allow 20 minutes.
 :::
 
 ### Learn (25 min)
@@ -567,7 +567,7 @@ Your first install had no revision name. Depending on the chart version, the `is
 | Maintenance window | The time you plan for a change that may disrupt traffic |
 
 ### Do
-1. **Start the traffic recorder** in a second terminal, and leave it running until step 6:
+1. **Start the traffic recorder** in a second terminal, and leave it running until step 5:
    ```bash
    GW=$(kubectl get gateway bookinfo-gateway -o jsonpath='{.status.addresses[0].value}')
    while true; do printf '%s %s\n' "$(date +%T)" "$(curl -s -o /dev/null -w '%{http_code}' -m 2 http://$GW/productpage)"; sleep 0.5; done | tee ~/upgrade.log
@@ -993,26 +993,25 @@ What each proves: the `PeerAuthentication` is the mesh-wide mTLS requirement; `z
 
 #### Task 2: a weighted canary, from commits (40 min)
 
-In `gate`, take `reviews` from 10% v3 to 50% to 100%, one commit per step, measuring after each.
+In `gate`, take `reviews` from 10% v3 (already committed on Day 5) to 50% to 100%, one commit per step, measuring after each.
 
-**Done when:** `git log --oneline apps/bookinfo/overlays/gate` shows three canary commits, and each measured split is within normal wobble of its weights.
+**Done when:** `git log --oneline apps/bookinfo/overlays/gate` shows a commit for each of the 50% and 100% steps (on top of Day 5's 10% one), and each measured split is within normal wobble of its weights.
 
 :::details Task 2 worked answer
-The knob is `apps/bookinfo/overlays/gate/reviews-weights.yaml` from Day 5. For each step, edit the two `weight:` values, then:
+The knob is `apps/bookinfo/overlays/gate/reviews-weights.yaml` from Day 5. The 10% step is already applied from Task 1, so just measure it with the last line below. For the 50% and 100% steps, edit the two `weight:` values, then:
 ```bash
-git add apps/bookinfo/overlays/gate && git commit -m "feat(gate canary): reviews-v3 at 10%"
+git add apps/bookinfo/overlays/gate && git commit -m "feat(gate canary): reviews-v3 at 50%"
 drills/istio/gate-apply.sh
 kubectl -n gate get httproute reviews -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status}{"\n"}{end}'
 NS=gate drills/istio/split-gw.sh 100
 ```
-Weights 90/10, then 50/50, then 0/100 (change the message each time). Expect roughly 10, 50 and 100 `v3 (red stars)` out of 100. Rollback, if a step looks wrong, is to revert the last commit and apply again:
+Weights 50/50, then 0/100 (change the message to 100% the second time). Expect roughly 10, 50 and 100 `v3 (red stars)` out of 100. Rollback, if a step looks wrong, is to revert the last commit and apply again. (`kubectl apply` never deletes anything, but nothing needs deleting here: each step only changes weights on the same route.)
 
 ```bash
 git revert --no-edit HEAD
 drills/istio/gate-apply.sh
 ```
 
- `kubectl apply` doesn't delete anything, but here nothing needs deleting: each step only changes weights on the same route.
 :::
 
 #### Task 3: find and fix a broken mesh (30 min)
