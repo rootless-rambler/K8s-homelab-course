@@ -259,7 +259,7 @@ One rule surprises everyone: **backend blocks can't use variables or locals.** E
 | `force-unlock` | A command that removes a stuck lock by hand |
 
 ### Do
-1. **Create the `tfstate` namespace from a committed file.** The annotation tells Argo CD never to prune or delete it, in case you later put this folder under your `lab-infra` Application. Losing this namespace loses every state.
+1. **Create the `tfstate` namespace from a committed file.** The annotation tells Argo CD never to prune or delete it, in case you later hand this folder to Argo CD (in the `lab-infra` project, for example). Losing this namespace loses every state.
    ```yaml clusters/lab-k3s/tfstate/namespace.yaml
    apiVersion: v1
    kind: Namespace
@@ -286,8 +286,8 @@ One rule surprises everyone: **backend blocks can't use variables or locals.** E
    Now look at both places:
    ```bash
    ls -l terraform.tfstate*
-   kubectl -n tfstate get secret
-   kubectl -n tfstate get secret tfstate-default-teams -o jsonpath='{.data.tfstate}' | base64 -d | gunzip | jq .serial
+   kubectl --context lab-k3s -n tfstate get secret
+   kubectl --context lab-k3s -n tfstate get secret tfstate-default-teams -o jsonpath='{.data.tfstate}' | base64 -d | gunzip | jq .serial
    terraform plan
    ```
    You should see a local `terraform.tfstate` that is now empty or nearly so (Terraform leaves the old file behind), the Secret `tfstate-default-teams` of type `Opaque`, the same serial as Day 1 or one higher, and `No changes.` from the plan. The middle command is the "read the library book by hand" route: base64-decode, unzip, then JSON. Once the plan is clean, delete the leftovers so nobody uses them by mistake:
@@ -301,8 +301,8 @@ One rule surprises everyone: **backend blocks can't use variables or locals.** E
    ```
    Leave it waiting at `Enter a value:`. It holds the lock while it waits. In terminal 2:
    ```bash
-   kubectl -n tfstate get lease
-   kubectl -n tfstate get lease lock-tfstate-default-teams -o yaml | grep -iE 'holderIdentity|lock'
+   kubectl --context lab-k3s -n tfstate get lease
+   kubectl --context lab-k3s -n tfstate get lease lock-tfstate-default-teams -o yaml | grep -iE 'holderIdentity|lock'
    cd ~/k8s-lab/iac/learn/04-teams && terraform plan
    ```
    You should see the Lease, with a holder recorded, and the plan fails:
@@ -324,13 +324,14 @@ One rule surprises everyone: **backend blocks can't use variables or locals.** E
 4. **Back up the state.** It contains secrets, so it goes with your other recovery data from week 30, never into git:
    ```bash
    mkdir -p ~/dr-backup
-   kubectl -n tfstate get secret -o yaml > ~/dr-backup/tfstate-$(date +%F).yaml
+   kubectl --context lab-k3s -n tfstate get secret -o yaml > ~/dr-backup/tfstate-$(date +%F).yaml
    ls -l ~/dr-backup/
    ```
    To restore one, you would apply that file into a fresh `tfstate` namespace (don't run this now):
    ```bash
    kubectl --context lab-k3s apply -f ~/dr-backup/tfstate-YYYY-MM-DD.yaml
    ```
+   If that apply complains about `resourceVersion`, delete the `resourceVersion:` and `uid:` lines from a copy of the file and apply the copy.
 
 5. **Break it: crash while holding the lock.** In terminal 1 start an apply and leave it at the prompt:
    ```bash
@@ -917,7 +918,7 @@ terraform {
   required_providers {
     kubernetes = {
       source  = "hashicorp/kubernetes"
-      version = ">= 3.0"
+      version = ">= 3.0" # ">= 2.N" if you pinned 2.x on week 31, Day 4
     }
   }
 }
@@ -1142,7 +1143,7 @@ caller B (dev-like)   ── ref=app-namespace-v0.2.0 ──▶  LimitRange avai
    ```bash
    gh pr merge --merge
    ```
-    A merge commit (not squash) keeps the tagged commits on `main`, so the tags stay reachable from it.
+   A merge commit (not squash) keeps the tagged commits on `main`, so the tags stay reachable from it.
 
 :::details Stuck? Reference solution for the limits input (write yours first)
 ```hcl iac/modules/app-namespace/limits.tf

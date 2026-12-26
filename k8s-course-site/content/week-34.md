@@ -53,7 +53,7 @@ A `libvirt_volume` can be created by downloading a URL into a **storage pool** (
 #### Why both units read one `nodes` map
 Fixed addresses come from **DHCP reservations** in the network: "the machine with MAC `52:54:00:1a:c0:11` always gets `192.168.150.11`". The network unit writes those reservations. The VMs unit (tomorrow) gives each VM its MAC. If the two disagree, a VM gets a random address. So both units read the same `nodes` map from `lab-iac/env.hcl`: one source of truth, two readers.
 
-lab-iac gets its own network, `192.168.150.0/24`, so it can never collide with lab-kubeadm on `default` (`192.168.122.0/24`). The addresses and MACs below come from the Homelab baseline page.
+lab-iac gets its own network, `192.168.150.0/24`, so it can never collide with lab-kubeadm on `default` (`192.168.122.0/24`). The addresses and MACs below come from the [Homelab baseline](#baseline) page.
 
 #### The network resource, annotated
 This is the heart of the reference solution. Check each name against your provider version's docs.
@@ -436,7 +436,7 @@ The K3s token and the kubeconfig both end up in state. That's acceptable for a d
    ```bash
    virsh -c qemu:///system net-dhcp-leases lab-iac
    ```
-   The agent has an address from the `.100`-`.199` range instead of `.21`, because the network unit, which you didn't apply, still reserves `.21` for the old MAC. K3s on it was also told `--node-ip 192.168.150.21`, which the VM doesn't have, so it won't join properly. What it teaches: two units sharing data must be applied together. Put the MAC back and apply both units together, so both see the change:
+   The agent has an address from the `.100`-`.199` range instead of `.21`, because the network unit, which you didn't apply, still reserves `.21` for the old MAC. K3s on it was also told `--node-ip 192.168.150.21`, which the VM doesn't have, so it won't join properly. What it teaches: two units sharing data must be applied together. Put the MAC back and apply the whole stack, which is how any change to `env.hcl` should be applied:
    ```bash
    cd ~/k8s-lab/iac/live/lab-iac && terragrunt run --all -- apply
    ```
@@ -730,9 +730,10 @@ Copy this table into the README in step 6.
    ```
    Terraform updates the Application's values (one `~ update in-place` on `helm_release.root_apps`), and Argo CD rolls out the new version.
 
-5. **Break it: try `kubernetes_manifest` on a fresh cluster.** Destroy the add-ons first so the CRD is gone:
+5. **Break it: try `kubernetes_manifest` on a fresh cluster.** Destroy the add-ons, then delete the Argo CD CRDs, which the chart deliberately leaves behind on uninstall:
    ```bash
    terragrunt destroy
+   kubectl --kubeconfig ~/.kube/lab-iac.yaml delete crd applications.argoproj.io applicationsets.argoproj.io appprojects.argoproj.io
    ```
    Then add the `hashicorp/kubernetes` provider to the module (configured from the same kubeconfig) and replace the `root_apps` release with a `kubernetes_manifest` describing the same Application (`apiVersion: argoproj.io/v1alpha1`, `kind: Application`). Plan:
    ```bash
@@ -847,7 +848,7 @@ inputs = {
   podinfo_chart_version     = "6.17.0"
 }
 ```
-The chart versions above are examples; use the ones `helm search repo` showed you. On a fresh lab-iac, a `run --all -- plan` may fail in the add-ons unit, because its provider has only the mock path and no cluster to talk to yet. That's normal for a unit whose provider depends on something an earlier unit creates; `run --all -- apply` applies the units in order, so the cluster exists by the time add-ons runs. For a private repo like k8s-lab, the root Application would also need the repository credential from week 30, delivered as a SealedSecret or a SOPS-encrypted Secret, never as a Terraform variable in git.
+The chart versions above are examples; use the ones `helm search repo` showed you. On a fresh lab-iac, a `run --all -- plan` may fail in the add-ons unit, because its provider has only the mock path and no cluster to talk to yet. That's normal for a unit whose provider depends on something an earlier unit creates; `run --all -- apply` applies the units in order, so the cluster exists by the time add-ons runs. For a private repo like k8s-lab, the root Application would also need the repository credential from weeks 27 and 29, delivered as a SealedSecret or a SOPS-encrypted Secret, never as a Terraform variable in git.
 :::
 
 ### Check yourself
@@ -1268,7 +1269,7 @@ One `terragrunt run --all -- apply` from the clone, then a `run --all -- plan` w
    kubectl --kubeconfig ~/.kube/lab-iac.yaml get nodes
    kubectl --kubeconfig ~/.kube/lab-iac.yaml -n argocd get applications
    ```
-   You should see the three units apply in order, `No changes` three times, `iac-cp1` and `iac-w1` `Ready`, and podinfo `Synced` and `Healthy`. Write down the `real` time. The clone uses the *same* state Secrets on lab-k3s as your working copy: state is shared, which is the whole point of Week 32 Day 2. If something fails, see "Common reasons" below, fix it in `~/k8s-lab`, push, pull in the clone and try again.
+   You should see the three units apply in order, `No changes` three times, `iac-cp1` and `iac-w1` `Ready`, and podinfo `Synced` and `Healthy`. Write down the `real` time. The clone uses the *same* state Secrets on lab-k3s as your working copy: state is shared, which is the whole point of week 32, Day 2. If something fails, see "Common reasons" below, fix it in `~/k8s-lab`, push, pull in the clone and try again.
 
 4. **Show the lock working on the real stack.** In terminal 1:
    ```bash
@@ -1325,5 +1326,8 @@ That's the test of the README. If any step needed something you know but didn't 
 :::details Why did the clone's apply find the right state without any copying?
 Every unit's state lives in a Secret on lab-k3s, named from the unit's path by `root.hcl`. The clone has the same paths, so it reads and locks the same Secrets.
 :::
+
+### That's the course
+This was the last gate. Look at what you now have: the CKA (phases 1 to 4), Istio and KubeVirt running on your own clusters (phases 5 and 6), lab-k3s and lab-kubeadm rebuilt from git (phase 7), a third cluster you can create and destroy from code (this phase), and one repo whose README tells someone else how to do all of it. Update the README's "what's next" section from week 30 with where you want to go from here, then keep the habits: one owner per object, every change through git, and a rebuild now and then to prove the code still tells the truth.
 
 Docs: gtag tgrun tfstatelock boot
