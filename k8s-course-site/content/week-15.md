@@ -53,7 +53,7 @@ A fitness comparison: a runner with one weak knee does not run more miles, they 
 "Cold" means shell reset, docs only, no copy from your last attempt.
 
 #### Order by weight
-Spend your time where the marks are: troubleshooting first, then cluster architecture, then networking, workloads, storage (the weights from your Day 6 plan). If two weak spots cost you the same, pick the one that appears in more task types (for example NetworkPolicy shows up in networking *and* troubleshooting).
+Spend your time where the marks are: troubleshooting first, then cluster architecture, then networking, workloads, storage (the order of your Week 14 Day 6 plan). If two weak spots cost you the same, pick the one that appears in more task types (for example NetworkPolicy shows up in networking *and* troubleshooting).
 
 #### Your lab versus the exam's version
 Kubernetes releases a new minor version every few months, and the exam environment follows with a delay. If your lab runs a different minor from the exam, almost everything is the same, but a few things can differ: an API version, a changed default, a flag that was renamed or removed. You do not need to master two versions; you need to **know the gap exists** and to know how to check a single field quickly. `kubectl explain` reads the schema from the cluster you are connected to, so it always matches that cluster.
@@ -72,7 +72,7 @@ Kubernetes releases a new minor version every few months, and the exam environme
    cd ~/k8s-lab && git switch main && git pull && git switch -c phase-04/week-15-exam
    cat notes/week-15-plan.md
    ```
-   You should see your ten ranked weaknesses from last Saturday. If the file is missing, you skipped the review; rebuild it from `notes/killer-1.md` first.
+   You should see the ten ranked weaknesses you wrote on Week 14 Day 6. If the file is missing, you skipped the review; rebuild it from `notes/killer-1.md` first.
 2. Check your practice cluster matches the exam's Kubernetes version (from the Linux Foundation page you just read). Run the commands in the reference box below. If your minor differs, note the differences that could matter, such as a newer `kubectl` output format, a removed flag or an API version change. Read the release notes for any minor between yours and the exam's, looking for "removed" and "deprecated".
 3. For weak spots 1 to 5, run the closing loop: drill, verify, repeat. Stop each at two clean runs inside budget.
 4. Run one random break from `drills/breakfix/break.sh` and fix it inside 8 minutes, using the funnel (nodes, pods not Running, describe and events, logs, node-level checks).
@@ -164,14 +164,18 @@ A **ResourceQuota** caps what a namespace may use: number of pods, total memory 
    - S7 Cordon `worker2`, show it, and uncordon it.
    - S8 Find the pod using the most memory in all namespaces.
 3. Open the worked solutions and compare.
-4. Break it on purpose: create S3 with `--target-port=8080` (delete it first), then find why it fails. This shows the endpoint on port 8080:
+4. Break it on purpose: delete the S3 Service and create it again with `--target-port=8080`, then find why it fails. This shows the endpoint on port 8080:
    ```bash
+   k -n final delete svc probe
+   k -n final expose pod probe --port=8080 --target-port=8080
    k -n final get endpointslice -l kubernetes.io/service-name=probe
    ```
-   From a test pod (as in week 12), the pod IP on port 80 works while the Service name on 8080 times out. That proves the Service points at the wrong port:
+   Then test from a throwaway pod, as in Week 13 Day 3. Run it in `default`, not `final`: S4's quota would reject a pod with no memory request. Use `k -n final get pod probe -o wide` for `POD_IP`. The pod IP on port 80 answers while the Service name on 8080 fails, which proves the Service points at the wrong port:
    ```bash
+   k -n default run t --rm -it --image=busybox:stable --restart=Never -- sh
    wget -qO- -T2 http://POD_IP:80
    wget -qO- -T2 http://probe.final:8080
+   exit
    ```
 5. Commit:
    ```bash
@@ -181,6 +185,7 @@ A **ResourceQuota** caps what a namespace may use: number of pods, total memory 
 :::details Worked solutions, speed set, and why each works
 ```bash
 # S1
+k config use-context lab-kubeadm
 k create ns final; k config set-context --current --namespace=final
 k run probe --image=nginx:stable $do > probe.yaml
 vi probe.yaml        # under the container add:  readinessProbe: {httpGet: {path: /, port: 80}, periodSeconds: 5}
@@ -204,11 +209,11 @@ k cordon worker2; k get node worker2; k uncordon worker2
 # S8
 k top pod -A --sort-by=memory | head -2
 ```
-Notes. S1: the probe is the only field with no generator flag, so you generate, then add it; `readinessProbe` sits inside the container entry, at the same level as `image`. The first command sets this namespace as your default; reset it afterwards, or you will be in the wrong namespace next task:
+Notes. S1: the probe is the only field with no generator flag, so you generate, then add it; `readinessProbe` sits inside the container entry, at the same level as `image`. The `set-context` line makes `final` your default namespace; reset it afterwards, or you will be in the wrong namespace next task:
 ```bash
 k config set-context --current --namespace=default
 ```
- S3: `--target-port` is the pod's port. S4: describing the quota shows Used versus Hard; try creating a pod with no memory request afterwards and read the rejection. S6: the nested `range` is the whole trick: the outer loop is over pods, the inner over each pod's containers. S7: after `cordon`, STATUS reads `Ready,SchedulingDisabled`. S8: `top` needs metrics-server; `head -2` shows the header and the top row; if `top` says "Metrics API not available", that is a lab gap (the exam clusters have what the task needs).
+S3: `--target-port` is the pod's port. S4: describing the quota shows Used versus Hard; try creating a pod with no memory request afterwards and read the rejection. S6: the nested `range` is the whole trick: the outer loop is over pods, the inner over each pod's containers. S7: after `cordon`, STATUS reads `Ready,SchedulingDisabled`. S8: `top` needs metrics-server; `head -2` shows the header and the top row; if `top` says "Metrics API not available", metrics-server is missing on your lab: install it as in Week 13 Day 1 (the exam clusters have what the task needs).
 :::
 
 ### Check yourself
@@ -481,7 +486,7 @@ Those minute marks are a guide, not a rule; adjust to the number and weights of 
 
 ### Do
 1. Check in early, as the handbook describes, with your ID ready and the room prepared. Do not study in the last hour; walk or have water.
-2. Sit the exam with your routine: shell setup, scan the tasks, certain ones first, flag and return. Run the context line for every task, and verify every result.
+2. Sit the exam with your routine: shell setup, scan the tasks, certain ones first, flag and return. Run the context line for every task, verify every result, and repair or delete anything a task leaves broken before you move on.
 3. Afterwards, while it's fresh, write `notes/cka-exam.md`: which areas the tasks covered (no task text; respect the exam's confidentiality rules), what felt hard, what your preparation got right, and what you'd change.
 4. When the result arrives (the Linux Foundation tells you how and when) and you've passed, merge the week and tag the repo:
    ```bash
@@ -493,8 +498,7 @@ Those minute marks are a guide, not a rule; adjust to the number and weights of 
    git push origin cka-passed
    ```
    `git tag -a` makes an annotated tag (a labelled bookmark on the current commit), and `git push origin cka-passed` sends it to GitHub, which does not push tags automatically.
-5. Fix-it habit during the exam: when a task leaves a resource broken, repair or delete it and verify before you move on.
-6. If you didn't pass, use the retake your registration includes (check it): classify the misses from memory as knowledge, speed, reading or verification, put two more weeks of targeted drills in front of a new date, and rebook. Tag only when you pass. A fail is information, not a verdict.
+5. If you didn't pass, use the retake your registration includes (check it): classify the misses from memory as knowledge, speed, reading or verification, put two more weeks of targeted drills in front of a new date, and rebook. Merge the week as in step 4 but skip the two tag lines: tag only when you pass. A fail is information, not a verdict.
 
 :::details Reference outline for notes/cka-exam.md
 ```text

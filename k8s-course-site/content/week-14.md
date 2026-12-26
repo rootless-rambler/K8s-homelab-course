@@ -73,12 +73,17 @@ sudo grep staticPodPath /var/lib/kubelet/config.yaml
    cd ~/k8s-lab && git switch main && git pull && git switch -c phase-04/week-14-simulation
    printf '| scenario | domain | budget | time | pass | lesson |\n|---|---|---|---|---|---|\n' > notes/scenarios.md
    ```
-2. Rebuild both clusters so you start clean: `infra/build-lab-kubeadm.sh` for lab-kubeadm (HA mode), and recreate lab-k3s from its scripts in the repo. Check both clusters:
+2. Rebuild so you start clean.
+   - **lab-kubeadm:** rebuild it as in week 12 Day 6: destroy the VMs with the loop from step 1, then follow step 4 (`cp.lab` pointing at `lb1`, old kubeconfig entries cleared, the `HA=1 infra/build-lab-kubeadm.sh` command, the new kubeconfig merged). Then put back what the build script does not install: the NFS CSI driver and `nfs-csi` StorageClass (week 11 Day 5), `etcdctl` and `etcdutl` on `cp1` (week 9 Day 1) and metrics-server (week 13 Day 1).
+   - **lab-k3s:** the quick way is to delete every namespace your drills created (keep the system ones, `envoy-gateway-system`, and `net`, where `lab-gw` lives). For a full reinstall, follow week 2's gate, but **do not** copy `k3s.yaml` over `~/.kube/config`, which now also holds lab-kubeadm: merge it in as in week 8 Day 3 step 5 and rename its context to `lab-k3s`. Then reinstall Envoy Gateway and `lab-gw` from week 5 Day 4, which Day 3 needs.
+
+   Check both clusters:
    ```bash
    infra/verify.sh
    kubectl --context lab-k3s get nodes
+   kubectl --context lab-k3s get ns
    ```
-   You should see all nodes `Ready`. If a rebuild fails, that is itself a useful drill: read the error and fix it, but budget your time, since the point of today is the tasks.
+   You should see all nodes `Ready` and only the namespaces you meant to keep. If a rebuild fails, that is itself a useful drill: read the error and fix it, but budget your time, since the point of today is the tasks.
 3. Pick six workload and scheduling tasks from your `drills/` bank (Deployments, rollouts, ConfigMaps, Secrets, resources, scheduling, taints, DaemonSets, static pods). Reword each in `drills/exam/week-14-workloads.md` using the recipe above, and give each a budget of about 6 minutes. Do them with the shell setup typed fresh each time (alias, completion, `$do`, `$now`, vimrc).
 4. Log each in `notes/scenarios.md`: budget, your time, pass or fail, and one lesson.
 5. Back on lab-kubeadm, do this short set from memory:
@@ -100,6 +105,7 @@ sudo grep staticPodPath /var/lib/kubelet/config.yaml
 :::details Worked solutions, E1 to E3, and why each works
 **E1: static pod.**
 ```bash
+k config use-context lab-kubeadm
 ssh lab@worker1
 sudo grep staticPodPath /var/lib/kubelet/config.yaml      # staticPodPath: /etc/kubernetes/manifests
 sudo tee /etc/kubernetes/manifests/audit-log.yaml >/dev/null <<'YAML'
@@ -288,7 +294,7 @@ It is like checking a recipe: "only if the oven is hot" is one small word that r
 #### The Gateway API in layers
 Three objects, three owners:
 - **GatewayClass**: which implementation runs gateways (here `eg`, Envoy Gateway). Like a brand of router.
-- **Gateway**: a listener. "Listen for HTTP on port 8080 for host names matching `*.gw.lab.test`." It also decides **who may attach**: `allowedRoutes`.
+- **Gateway**: a listener. "Listen for HTTP on port 8081 for host names matching `*.gw.lab.test`." It also decides **who may attach**: `allowedRoutes`.
 - **HTTPRoute**: the rules ("requests for host X, path Y, go to Service Z"), which must *attach* to a Gateway with `parentRefs`.
 
 The `allowedRoutes.namespaces.from` field has three values: `Same` (only routes in the Gateway's own namespace, the default), `All`, or `Selector`. A route from another namespace that is not allowed does not error loudly: it sits there, ignored, and its **status conditions** say why. Learning to read those conditions is the skill.
@@ -314,9 +320,9 @@ Most "my claim is Pending" answers are one of: no such class name, nothing match
 ### Do
 1. Reword six tasks from your `drills/` bank for Services, DNS, Ingress, Gateway API, NetworkPolicy, PVs, PVCs and StorageClasses into `drills/exam/week-14-network-storage.md`. Underline the small words in each. Do them across lab-k3s and lab-kubeadm and log each in `notes/scenarios.md`.
 2. Short set:
-   - E6 (5 min) `use-context lab-k3s`. Create a Gateway `web-gw` in namespace `gw` using GatewayClass `eg`, listening for HTTP on port 8080 for hostname `*.gw.lab.test`, and allow routes from all namespaces.
-   - E7 (6 min) `use-context lab-kubeadm`. Create a StorageClass `slow` with provisioner `nfs.csi.k8s.io` (same parameters as `nfs-csi`), `reclaimPolicy: Retain`, and use it for a 1Gi claim `keep` in `apps`. Delete the claim and show the PV remains.
-3. Break it on purpose: in E6 set `allowedRoutes.namespaces.from: Same`, then attach an HTTPRoute from another namespace (the worked answer has one). Read the route's status conditions to see why it isn't accepted:
+   - E6 (5 min) `use-context lab-k3s`. Create a Gateway `web-gw` in namespace `gw` using GatewayClass `eg`, listening for HTTP on port 8081 for hostname `*.gw.lab.test`, and allow routes from all namespaces. (Not 8080: week 5's `lab-gw` already holds that port on the host.)
+   - E7 (6 min) `use-context lab-kubeadm`. Create a StorageClass `slow` with provisioner `nfs.csi.k8s.io` (same parameters as `nfs-csi`; `k get sc nfs-csi -o yaml` shows them), `reclaimPolicy: Retain`, and use it for a 1Gi claim `keep` in `apps`. Delete the claim and show the PV remains.
+3. Break it on purpose: in E6 set `allowedRoutes.namespaces.from: Same` and re-apply, then create namespace `other` and apply the HTTPRoute `probe-route.yaml` from the worked answer there. Read the route's status conditions to see why it isn't accepted:
    ```bash
    k -n other describe httproute probe
    ```
@@ -329,7 +335,7 @@ Most "my claim is Pending" answers are one of: no such class name, nothing match
 
 :::details Worked solutions, E6 and E7, and why each works
 **E6: the Gateway.**
-```yaml E6
+```yaml e6.yaml
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: {name: web-gw, namespace: gw}
@@ -338,12 +344,13 @@ spec:
   listeners:
     - name: http
       protocol: HTTP
-      port: 8080
+      port: 8081
       hostname: "*.gw.lab.test"     # matches anything.gw.lab.test
       allowedRoutes:
         namespaces: {from: All}     # routes from any namespace may attach
 ```
 ```bash
+k config use-context lab-k3s
 k create ns gw && k apply -f e6.yaml
 k -n gw get gateway web-gw
 ```
@@ -353,7 +360,7 @@ k -n gw describe gateway web-gw
 k get gatewayclass
 ```
 
-For the break-it, a route from another namespace (`other`), pointing at any Service called `probe`:
+For the break-it, a route from another namespace (`other`) pointing at a Service called `probe` (it need not exist: a missing backend shows in the `ResolvedRefs` condition, not in `Accepted`). Apply it with `k create ns other && k apply -f probe-route.yaml`:
 ```yaml probe-route.yaml
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -366,7 +373,7 @@ spec:
 With `from: Same` the route's status shows it was not accepted; with `from: All` it is accepted. (Condition and reason names come from the Gateway API spec and may differ slightly in your Envoy Gateway version, so read what your status actually says.)
 
 **E7: Retain and a released PV.**
-```yaml E7
+```yaml e7.yaml
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata: {name: slow}
@@ -384,11 +391,13 @@ spec:
   resources: {requests: {storage: 1Gi}}
 ```
 ```bash
+k config use-context lab-kubeadm
+k create ns apps                                        # skip if it exists
 k apply -f e7.yaml && k -n apps get pvc keep          # Bound
 k -n apps delete pvc keep
 k get pv                                                # the PV is still there, STATUS Released
 ```
-The server address and share come from the baseline page (the host's address on the `default` network, and the kubeadm export). To reuse a released volume, clear its memory of the old claim (use the PV's real name from `k get pv`):
+The server address and share are the ones in `nfs-csi` (from the baseline page: the host's address on the `default` network, and the kubeadm export). To reuse a released volume, clear its memory of the old claim (use the PV's real name from `k get pv`):
 ```bash
 k patch pv PVNAME -p '{"spec":{"claimRef":null}}'
 ```
@@ -466,12 +475,13 @@ Warm-up tasks (about 4 to 5 minutes each):
 - F2 Expose `w1` as a ClusterIP Service `w1` on port 8080, forwarding to port 80.
 - F3 Create a Deployment `d1` (`nginx:1.27`, 3 replicas) in `warm`, update it to a non-existent image `nginx:nope`, see it stall, then undo it.
 - F4 Create a ConfigMap `cfg1` with key `level=debug` in `warm` and inject it into Deployment `d1` as environment variables.
-- F5 Label node `worker1` `zone=a`, and list only nodes with that label (use `lab-kubeadm`).
-- F6 Create a CronJob `tick` in `warm` that runs `date` every 5 minutes with `busybox:stable`.
+- F5 `use-context lab-kubeadm`. Label node `worker1` `zone=a`, and list only nodes with that label.
+- F6 `use-context lab-k3s`. Create a CronJob `tick` in `warm` that runs `date` every 5 minutes with `busybox:stable`.
 
 :::details Worked solutions for the warm-up, and why each works
 ```bash
 # F1
+k config use-context lab-k3s
 k create ns warm
 k -n warm run w1 --image=nginx:stable --labels=tier=front --env=MODE=test
 # F2
@@ -489,6 +499,7 @@ k -n warm set env deploy/d1 --from=configmap/cfg1
 k config use-context lab-kubeadm
 k label node worker1 zone=a && k get nodes -l zone=a
 # F6
+k config use-context lab-k3s
 k -n warm create cronjob tick --image=busybox:stable --schedule="*/5 * * * *" -- date
 ```
 Why they work: every one is a generator or a one-liner, so no YAML editing. F3 shows the rolling update safety: the bad pod never becomes ready, so the old pods stay, and `rollout undo` returns to the last good revision. F4's `set env --from=configmap/NAME` is the quick way to inject a whole ConfigMap. F2's `endpoints` check is your proof that the Service found the pod.
@@ -571,7 +582,7 @@ If a task leaves something half-created or broken (a pod stuck, a manifest appli
 2. Skim every task title and weight; mark quick wins and the long ones
 3. Task 1: run its use-context line, read all of it, do it, verify
 4. Flag anything that passes its budget; write the number on the scratch list
-5. Fix-it habit: when a task overruns its budget, practise the flag-and-leave move. Write its number on your scratch list, leave it in whatever state it is in, and return only in the last 30 minutes.
+5. Fix-it habit: if a task leaves something half-created or broken, clean it up or fix it before you move on
 6. Troubleshooting before the final 30 minutes; leave 10 minutes to revisit flags
 ```
 Reasoning: banking the certain points first means a hard task can only cost you its own marks, never the quick ones you could have had.
