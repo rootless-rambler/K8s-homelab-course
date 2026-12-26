@@ -154,11 +154,52 @@ versions, event wording) as unverified.
 - Weeks 17, 20: exact `istioctl` ambient subcommand names, for example
   `ztunnel-config policy` versus `policies`.
 - Week 26 day 6: the gate assumes Services named `rocky1-ssh` and `rocky1-web`.
-- Week 29 day 2: sealing `rocky1-tls` assumes the certificate files are still
-  in `/tmp`. Week 30 day 4: `<lab-k3s host IP>` is a placeholder to fill in.
-- Phase 5 canary-upgrade snippet uses `istioctl tag set default --revision canary
-  --overwrite`; week 21 moves the tag with Helm, so confirm which is right.
+- Week 30 day 4: `<lab-k3s host IP>` is a placeholder to fill in.
 - Week 34 and week 31: libvirt provider v0.9 and Helm 3.x schemas, pinned GitHub
   Action versions, Terragrunt `--filter` and `render` flags.
 - `git rebase -i` and `git worktree` are mentioned on the git page but not
   practised in any week.
+
+## Added by the content review (December 2026)
+
+A full read-through fixed steps that would break when followed. These points
+could not be settled without running them.
+
+- Weeks 1, 5: a Service with no endpoints is said to give Traefik's
+  `503 no available server`. That needs `allowEmptyServices`; without it the
+  answer is 404. Check what K3s's bundled Traefik does.
+- Week 2 day 5: whether `--set replicaCount=abc` fails at install or at rollout
+  (the `helm rollback` target depends on it). Day 6: whether Kustomize errors on
+  a JSON patch whose target matches nothing.
+- Phase 2, week 5: busybox `nc -z` support, and `wget` in the agnhost image.
+- Week 6 day 4: shrink-rejection wording with RecoverVolumeExpansionFailure.
+- Week 9 day 4: `dnf install kubeadm-1.36.x` to match a lower patch may need
+  `dnf downgrade`.
+- Week 10 day 4: `kubeadm init phase certs apiserver --config` with only a
+  ClusterConfiguration must pick cp3's address (192.168.122.13).
+- Week 13 B7, week 21 day 5: whether Kustomize's `namespace:` renames a
+  Namespace object from the base.
+- Week 14 E6: a second LoadBalancer on host port 8080 never gets an address
+  under ServiceLB (the drill now uses 8081).
+- Week 17 day 4: whether a waypoint enforces a namespace-wide `allow-nothing`.
+  Week 18 day 4: default retry count. Week 19 day 3: `NC` versus `NR` flags.
+  Week 19 day 4: whether VirtualService is still Alpha in ambient on 1.32.
+- Week 20: the waypoint `reporter` label and Kiali's waypoint display.
+- Week 22 day 4: `kubectl auth can-i get virtualmachineinstances
+  --subresource=console` probably needs the `subresources.kubevirt.io` group
+  to return `yes`.
+- Week 23 day 3: `vm/<name>/<namespace>` versus `vm/<name>.<namespace>` target
+  form for `virtctl port-forward` and `ssh` on v1.10.
+- Week 24 day 5: whether a halted VM's template DataVolume exists before start.
+  Day 6: whether a restore leaves DataVolumes behind.
+- Week 25 day 5: whether K3s's NetworkPolicy controller lets the kubelet's
+  readiness probe through to rocky1.
+- Week 27 day 3, week 28 day 4: Argo CD and `istioctl analyze` output wording.
+- Week 30 day 2: on a fresh rocky1, cloud-init's `dnf install nginx` may hit the
+  `allow-dns` egress block; also confirm the `/data` fstab step.
+- Week 31 day 5: whether helm provider 3.x reports a missing chart version at
+  plan or at apply. Week 32 day 2, week 34 day 4: restoring Secrets from
+  `kubectl get -o yaml` may need `resourceVersion` and `uid` removed.
+- Week 33 day 5: whether Terragrunt merges `after_hook`s by name when the unit
+  has its own `terraform` block.
+- Weeks 1, 34: K3s node roles may no longer include `master`.
