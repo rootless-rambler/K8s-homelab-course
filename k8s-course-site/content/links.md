@@ -65,7 +65,7 @@ Every documentation link the site uses, by key. Pages refer to these keys with a
 - cni: [Network plugins](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/)
 - dbgc: [Troubleshoot clusters](https://kubernetes.io/docs/tasks/debug/debug-cluster/)
 - crictl: [crictl](https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/)
-- cka: [CKA exam page](https://www.cncf.io/training/certification/cka/)
+- cka: [CKA exam page (Linux Foundation)](https://training.linuxfoundation.org/certification/certified-kubernetes-administrator-cka/)
 - cur: [CNCF curriculum](https://github.com/cncf/curriculum)
 - tips: [CKA/CKAD exam tips](https://docs.linuxfoundation.org/tc-docs/certification/tips-cka-and-ckad)
 - hand: [Candidate handbook](https://docs.linuxfoundation.org/tc-docs/certification/lf-handbook2)
