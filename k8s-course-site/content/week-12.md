@@ -259,7 +259,11 @@ Before each scenario, make a backup so you can compare (not to restore: fix by e
    sudo sed -i 's/--secure-port=6443/--secure-prot=6443/' /etc/kubernetes/manifests/kube-apiserver.yaml
    sleep 30
    ```
-   From the host (a second terminal, or after `exit`), the test is `kubectl --server=https://cp1:6443 get nodes`. You should see `The connection to the server cp1:6443 was refused - did you specify the right host or port?` (Plain `kubectl get nodes` would still work through HAProxy; that's the HA hiding from Learn.) Now the node-level tools:
+   In a second terminal on the host, ask `cp1`'s API server directly; keep this terminal for the host-side checks today:
+   ```bash
+   kubectl --server=https://cp1:6443 get nodes
+   ```
+   You should see `The connection to the server cp1:6443 was refused - did you specify the right host or port?` (Plain `kubectl get nodes` would still work through HAProxy; that's the HA hiding from Learn.) Back in the `cp1` shell, the node-level tools:
    ```bash
    sudo crictl ps -a --name kube-apiserver
    sudo crictl logs $(sudo crictl ps -a --name kube-apiserver -q | head -1) 2>&1 | tail -5
@@ -292,7 +296,7 @@ Before each scenario, make a backup so you can compare (not to restore: fix by e
    ```
    You should see repeated connection errors that mention `127.0.0.1:2380` (the exact text varies: transport errors, handshake failures, or a final `context deadline exceeded`). The API server waits for etcd for a while before giving up, so this one is slower to show. Fix the port back to 2379 and check the container stays `Running`.
 
-4. **Scenario: a broken scheduler, on all three control planes.** From the host, so leader election can't hide it:
+4. **Scenario: a broken scheduler, on all three control planes.** From the host terminal, breaking all three so leader election can't hide it:
    ```bash
    for h in cp1 cp2 cp3; do ssh lab@$h "sudo sed -i 's#--kubeconfig=/etc/kubernetes/scheduler.conf#--kubeconfig=/etc/kubernetes/nope.conf#' /etc/kubernetes/manifests/kube-scheduler.yaml"; done
    sleep 60
@@ -488,7 +492,7 @@ Leave a terminal ready to run the test pod; you'll use it after every break.
    kubectl patch svc shop -p '{"spec":{"selector":{"app":"shopp"}}}'
    kubectl run t --rm -it --image=busybox:stable --restart=Never -- wget -qO- -T 3 http://shop
    ```
-   You should see `wget: can't connect to remote host (10.x.y.z): Connection refused` (or a timeout). The name resolved (an IP appears in the error), so DNS is fine: move along the chain. Follow the chain:
+   You should see `wget: can't connect to remote host (10.x.y.z): Connection refused` (or a timeout). The name resolved (an IP appears in the error), so DNS is fine; move along the chain:
    ```bash
    kubectl get endpointslices -l kubernetes.io/service-name=shop
    kubectl get pods --show-labels
@@ -660,7 +664,12 @@ You can't edit a Pending pod's `nodeSelector` or resource requests; most of a po
    kubectl -n shop logs -f frontend
    ```
 
-2. **Scenario: a policy that blocks too much.** Type and apply `default-deny.yaml` from Learn (in `drills/breakfix/shop/`). The log turns to `FAIL`. Diagnose as if you hadn't done it:
+2. **Scenario: a policy that blocks too much.** Type `default-deny.yaml` from Learn into `drills/breakfix/shop/` (create the folder) and apply it:
+   ```bash
+   mkdir -p drills/breakfix/shop
+   kubectl apply -f drills/breakfix/shop/default-deny.yaml
+   ```
+   The log turns to `FAIL`. Diagnose as if you hadn't done it:
    ```bash
    kubectl -n shop exec frontend -- wget -qO- -T 2 http://backend
    kubectl get networkpolicy -A
@@ -1019,9 +1028,10 @@ Set a timer for each part and write the time down. Every time you reach for some
 
 1. **Build fresh at the old minor.** Destroy lab-kubeadm, clear its kubeconfig entries, point `cp.lab` at `cp1`, and build with one control plane, as in week 10 Day 6:
    ```bash
+   cd ~/k8s-lab
    for v in lb1:10 cp1:11 cp2:12 cp3:13 worker1:21 worker2:22; do infra/destroy-vm.sh ${v%%:*} ${v##*:}; done
    kubectl config delete-context lab-kubeadm; kubectl config delete-user kubernetes-admin; kubectl config delete-cluster kubernetes
-   K8S_MINOR=v1.36 CALICO=<your-calico-version> HA=0 infra/build-lab-kubeadm.sh
+   K8S_MINOR=v1.36 HA=0 infra/build-lab-kubeadm.sh
    ```
    Merge the kubeconfig and run `infra/verify.sh`. You should see three nodes `Ready` on v1.36.
 
@@ -1035,7 +1045,7 @@ Set a timer for each part and write the time down. Every time you reach for some
 
 4. **Rebuild the normal cluster**: HA at the new minor, with the `nfs-csi` default StorageClass from week 11 Day 5, ready for Istio in phase 5. The build command is:
    ```bash
-   K8S_MINOR=v1.37 CALICO=<your-calico-version> HA=1 infra/build-lab-kubeadm.sh
+   K8S_MINOR=v1.37 HA=1 infra/build-lab-kubeadm.sh
    ```
    Point `cp.lab` back at `lb1` first, clear the old kubeconfig entries again, merge the new one, run `infra/verify.sh`, reinstall the NFS CSI driver and `clusters/lab-kubeadm/storageclass-nfs.yaml`, and reinstall the etcd backup timer on `cp1`.
 

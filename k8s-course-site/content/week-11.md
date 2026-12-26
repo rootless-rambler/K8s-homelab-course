@@ -626,7 +626,7 @@ Work in `~/k8s-lab/phase-03-cluster-admin/week-11`.
    ```
    You should see `ls: /var/run/secrets/kubernetes.io/: No such file or directory`, and kubectl reports the command exited with code 1. No token file, nothing to steal.
 
-7. **Break it: a typo in the ServiceAccount name.** Create a Deployment whose pods use `serviceAccountName: reportr`:
+7. **Break it: a typo in the ServiceAccount name.** Create a Deployment whose pods use `serviceAccountName: reportr` (`$do` is the shortcut from Day 1 step 1; set it again if this is a new shell):
    ```bash
    kubectl -n ops create deploy typo --image=nginx:stable $do > typo.yaml
    ```
@@ -1220,7 +1220,7 @@ Resources in a named API group are written `resource.group` in `--resource`, for
 :::details Worked answer: task 1 (ServiceAccount, one namespace)
 Scope words: "in `ci` only", so Role plus RoleBinding. Include `get` and `list` too: most tools read before they write.
 ```bash
-kubectl create ns ci; kubectl -n ci create sa deployer
+kubectl -n ci create sa deployer
 kubectl -n ci create role deployer --verb=create,update,delete,get,list --resource=deployments.apps
 kubectl -n ci create rolebinding deployer --role=deployer --serviceaccount=ci:deployer
 kubectl auth can-i create deployments -n ci --as=system:serviceaccount:ci:deployer   # yes

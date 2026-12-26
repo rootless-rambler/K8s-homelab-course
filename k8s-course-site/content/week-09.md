@@ -158,7 +158,7 @@ Older guides (and many exam tips online) use `etcdctl snapshot restore`. In etcd
    sudo -E etcdctl get /registry --prefix --keys-only | grep -v '^$' | head -20
    sudo -E etcdctl get /registry --prefix --keys-only | grep -v '^$' | cut -d/ -f3 | sort | uniq -c | sort -rn | head
    ```
-   `--prefix` means "every key starting with this", `--keys-only` hides the values, and `grep -v '^$'` drops the blank lines etcdctl prints between keys. The first command shows lines like `/registry/deployments/default/spread` and `/registry/pods/kube-system/etcd-cp1`. The second counts keys by resource type, something like `45 pods`, `40 events`, `38 clusterroles`... Spot your own Deployment from last week in the first list.
+   `--prefix` means "every key starting with this", `--keys-only` hides the values, and `grep -v '^$'` drops the blank lines etcdctl prints between keys. The first command shows the first 20 keys in alphabetical order, probably Calico's CRDs under `/registry/apiextensions.k8s.io/...`; every key has the shape `/registry/<resource>/<namespace>/<name>`, such as `/registry/pods/kube-system/etcd-cp1`. The second counts keys by resource type, something like `45 pods`, `40 events`, `38 clusterroles`...
 
 5. **See for yourself that a Secret is readable in etcd:**
    ```bash
@@ -330,8 +330,9 @@ Only the node-side folder of the volume named `etcd-data` changes. Inside the co
    ssh lab@cp1
    source ~/etcd.env
    sudo mkdir -p /var/backups/etcd
-   sudo -E etcdctl snapshot save /var/backups/etcd/snap-$(date +%F-%H%M).db
-   sudo etcdutl snapshot status /var/backups/etcd/snap-*.db -w table
+   SNAP=/var/backups/etcd/snap-$(date +%F-%H%M).db
+   sudo -E etcdctl snapshot save $SNAP
+   sudo etcdutl snapshot status $SNAP -w table
    exit
    kubectl create deploy after --image=nginx:stable
    kubectl get deploy
@@ -344,7 +345,7 @@ Only the node-side folder of the volume named `etcd-data` changes. Inside the co
    | 7ef8a1c2 |    52344 |       1123 |     4.3 MB |
    +----------+----------+------------+------------+
    ```
-   How to read it: the hash proves the file is intact; the revision is the moment the photo was taken; a size of a few MB and a thousand-odd keys is right for a small cluster. A snapshot of a few KB is suspicious. `get deploy` lists `before`, `after` and `spread`.
+   How to read it: the hash proves the file is intact; the revision is the moment the photo was taken; a size of a few MB and a thousand-odd keys is right for a small cluster. A snapshot of a few KB is suspicious. `get deploy` lists `before` and `after` (plus anything else you have running in `default`).
 
 3. **Restore on `cp1`.** Read each comment as you type:
    ```bash
@@ -381,7 +382,6 @@ Only the node-side folder of the volume named `etcd-data` changes. Inside the co
    ```text Expected output, roughly
    NAME     READY   UP-TO-DATE   AVAILABLE   AGE
    before   1/1     1            1           12m
-   spread   6/6     6            6           2d
    ```
    `before` is there and `after` is gone: the cluster is back at the moment of the snapshot. All nodes should be `Ready`, and the last command should print only its header line once things settle (a pod or two restarting for a minute is normal).
 
@@ -749,9 +749,9 @@ Every kubeconfig and kubelet in the cluster points at `https://cp.lab:6443`. Non
    ```bash
    ssh lab@cp1 kubeadm version -o short
    ```
-   If cp2 and cp3 got a newer patch, install the matching one on each of them (replace `1.36.x` with your numbers):
+   If cp2 and cp3 got a newer patch, install `cp1`'s patch on both from the host (replace `1.36.x` with `cp1`'s number):
    ```bash
-   sudo dnf install -y kubeadm-1.36.x kubelet-1.36.x kubectl-1.36.x --disableexcludes=kubernetes
+   for h in cp2 cp3; do ssh lab@$h "sudo dnf install -y kubeadm-1.36.x kubelet-1.36.x kubectl-1.36.x --disableexcludes=kubernetes"; done
    ```
 
 2. **Move `cp.lab` to the load balancer everywhere:** in `infra/hosts`, on the host, and on every VM:
