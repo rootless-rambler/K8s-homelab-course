@@ -749,13 +749,18 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
    ```
    Expect up to a minute for the source to notice the commit (the `flux-system` GitRepository interval), plus up to 10 minutes for `bookinfo-routing`. Write both times in `notes/week-28.md`.
 
-5. **Break it on purpose: a valid mistake.** Reintroduce the `wronghost` fault from week 21 through git: in an HTTPRoute in `apps/bookinfo/routing`, change a `parentRefs` name to `review` (missing `s`). Pull request, merge, reconcile:
+5. **Break it on purpose: a valid mistake.** Reintroduce week 21's `wronghost` fault, a `parentRefs` name missing its `s`, but this time on the canary itself and through git. First measure what the canary does now, with week 21's gateway script (`split.sh` is still blocked by the policies):
+   ```bash
+   drills/istio/split-gw.sh 30
+   ```
+   You should see only no stars (v1) and red stars (v3), in roughly the weights you set in step 4: the canary never sends anything to `reviews-v2`, so **black stars are your alarm**. Now, in `apps/bookinfo/routing/reviews-canary.yaml`, change the `parentRefs` name from `reviews` to `review`. Pull request, merge, reconcile:
    ```bash
    flux reconcile kustomization bookinfo-routing --with-source
    flux get kustomizations bookinfo-routing
    istioctl analyze -A
+   drills/istio/split-gw.sh 30
    ```
-   You should see `READY True` (it applied fine: it's valid YAML). As in week 21, the evidence is the route's status, which shows the parent `review` not `Accepted` (or no status at all); `istioctl analyze` may also report the missing parent, depending on your Istio version:
+   You should see `READY True` (it applied fine: it's valid YAML), and black stars on about a third of the pages: with the route attached to nothing, the `reviews` Service spreads requests over all three versions. As in week 21, the evidence for *why* is the route's status, which shows the parent `review` not `Accepted` (or no status at all); `istioctl analyze` may also report the missing parent, depending on your Istio version:
    ```bash
    kubectl -n default get httproute reviews -o jsonpath='{range .status.parents[*]}{.parentRef.name}: {range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'
    ```
@@ -766,6 +771,8 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
    git push && gh pr create --fill --base main && gh pr merge --merge
    flux reconcile kustomization bookinfo-routing --with-source
    ```
+   Then run the same status command and `drills/istio/split-gw.sh 30` again: you should see `reviews: Accepted=True ResolvedRefs=True` and no black stars, back to step 4's weights.
+
    The lesson: **GitOps rolls out mistakes as reliably as fixes.** Ready means "applied", not "correct". Next week adds checks that run before merge.
 
 6. **Commit.**
@@ -847,7 +854,7 @@ Up to the Kustomization's interval (10 minutes here). Flux corrects drift when i
 :::
 
 :::details Why did GitOps roll out the `wronghost` mistake, and what would have stopped it?
-The route was valid YAML, so it built and applied, and Flux reported Ready. GitOps faithfully applies whatever is merged. A check before merge (`istioctl analyze` or a schema and policy check in CI on the pull request) would have caught it.
+The route was valid YAML, so it built and applied, and Flux reported Ready, even though it attached to nothing and traffic spread across every version. GitOps faithfully applies whatever is merged. A check before merge (`istioctl analyze` or a schema and policy check in CI on the pull request) would have caught it.
 :::
 
 :::details What does `dependsOn` wait for, and what makes that meaningful?
