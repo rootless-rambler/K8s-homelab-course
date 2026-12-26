@@ -141,9 +141,10 @@ Git does not save empty folders, so each starts with an empty file called `.gitk
    EOF
    git add .pre-commit-config.yaml
    pre-commit install
+   GOFIPS140=off pre-commit install-hooks
    pre-commit run --all-files
    ```
-   `pre-commit install` should print `pre-commit installed at .git/hooks/pre-commit`. The first `run` downloads and builds gitleaks, which can take a minute or two. You should end up with a line that finishes in `Passed`. If it complains that Go is missing, install it and run the check again:
+   `pre-commit install` should print `pre-commit installed at .git/hooks/pre-commit`. `install-hooks` downloads and builds gitleaks, which can take a minute or two. `GOFIPS140=off` turns off Go's FIPS crypto module for that one build, because it can make the build fail with `directory ... fips140 ... outside main module`. The result is cached, so you only repeat that line if you change `rev` or run `pre-commit clean`. You should end up with a line that finishes in `Passed`. If it complains that Go is missing, install it, then repeat the last two commands above:
    ```bash
    sudo dnf install -y golang
    ```
@@ -272,8 +273,10 @@ K3s uses its own containerd, not Podman. Your Podman setup is separate and untou
 2. **Install K3s.** This downloads and runs the official install script. SELinux (Rocky's extra security layer) can stay on: the installer adds the matching rules for K3s automatically.
    ```bash
    curl -sfL https://get.k3s.io | sudo sh -
-   sudo k3s kubectl get nodes
+   sudo /usr/local/bin/k3s kubectl get nodes
    ```
+   Use the full path to `k3s` here. The installer puts it in `/usr/local/bin`, which Rocky's `sudo` does not search, so plain `sudo k3s` says `command not found`.
+
    The install takes a minute or two and prints a few lines about creating a systemd service. Then you should see:
    ```text Expected output, roughly
    NAME     STATUS   ROLES                  AGE   VERSION
