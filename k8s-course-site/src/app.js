@@ -672,4 +672,16 @@ const setH = () => document.documentElement.style.setProperty('--hh', hdr.offset
 const hro = new ResizeObserver(setH); hro.observe(hdr);
 refresh();
 route();
+// fade whichever end of the header nav has more links past it
+(() => {
+  const nav = document.getElementById('nav');
+  const fade = () => {
+    nav.classList.toggle('fl', nav.scrollLeft > 2);
+    nav.classList.toggle('fr', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2);
+  };
+  nav.addEventListener('scroll', fade, {passive: true});
+  new ResizeObserver(fade).observe(nav);
+  window.addEventListener('hashchange', () => requestAnimationFrame(fade));
+  fade();
+})();
 }
