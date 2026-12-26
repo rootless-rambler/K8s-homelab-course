@@ -578,8 +578,10 @@ def render_week(w, weeks, phases):
     for i, d in enumerate(w['days']):
         days.append(
             f'<div class="band day{" alt" if i % 2 else ""}" id="{d["id"]}" data-row="{d["id"]}"><div class="wrap">'
-            f'<div class="dh">{chk(d["id"], d["title"])}<h2>{inline(d["title"])}</h2></div>'
-            f'{render(d["body"], ol_class="do", where=where + " " + d["label"])}</div></div>')
+            f'<div class="dh"><h2>{inline(d["title"])}</h2></div>'
+            f'{render(d["body"], ol_class="do", where=where + " " + d["label"])}'
+            f'<label class="chk dayend"><input type="checkbox" data-k="{attr(d["id"])}"> {esc(d["label"])} done</label>'
+            f'</div></div>')
     wid = f'{pk}-w{n}'
     phase_weeks = [x for x in sorted(weeks) if weeks[x]['phase'] == ph['n']]
     gate = ''
