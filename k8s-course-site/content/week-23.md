@@ -389,7 +389,7 @@ Older KubeVirt examples use `spec.running: true/false`. That boolean can only sa
    ```bash
    S=Always        # then repeat with RerunOnFailure, then Manual
    kubectl -n vms patch vm fedora1 --type=merge -p "{\"spec\":{\"runStrategy\":\"$S\"}}"
-   virtctl -n vms start fedora1 2>/dev/null; kubectl -n vms wait vmi fedora1 --for condition=Ready --timeout=5m; sleep 30
+   virtctl -n vms start fedora1 2>/dev/null; kubectl -n vms wait vm fedora1 --for condition=Ready --timeout=5m; sleep 30
    vssh lab@vm/fedora1 -c 'sudo poweroff'
    sleep 45
    kubectl -n vms get vm fedora1 -o jsonpath='{.spec.runStrategy}{" "}{.status.printableStatus}{"\n"}'
@@ -401,16 +401,16 @@ Older KubeVirt examples use `spec.running: true/false`. That boolean can only sa
    RerunOnFailure Stopped      (no VMI, or one in phase Succeeded)
    Manual Stopped              (no VMI, or one in phase Succeeded)
    ```
-   Record each in a table in `notes/week-23.md`. `virtctl start` prints an error if the VM is already running; `2>/dev/null` hides that.
+   Record each in a table in `notes/week-23.md`. `virtctl start` prints an error if the VM is already running; `2>/dev/null` hides that. The `wait` is on the VM rather than the VMI because, just after a start, the VMI may not exist yet, and `kubectl wait` fails at once on an object that isn't there; the VM has a `Ready` condition too.
 
 5. **Break it on purpose: kill the launcher pod.** This simulates a crash. With `Always`:
    ```bash
    kubectl -n vms patch vm fedora1 --type=merge -p '{"spec":{"runStrategy":"Always"}}'
-   virtctl -n vms start fedora1 2>/dev/null; kubectl -n vms wait vmi fedora1 --for condition=Ready --timeout=5m
+   virtctl -n vms start fedora1 2>/dev/null; kubectl -n vms wait vm fedora1 --for condition=Ready --timeout=5m
    kubectl -n vms delete pod -l vm.kubevirt.io/name=fedora1
    kubectl -n vms get vmi -w
    ```
-   You should see the VMI go `Failed` and disappear, then a new VMI `fedora1` appear and reach `Running`. `Ctrl+C` to stop watching. Repeat with `Manual`: the VM stays stopped. Add both rows to your table: crash under `Always` restarts, under `Manual` stays down.
+   You should see the VMI go `Failed` and disappear, then a new VMI `fedora1` appear and reach `Running`. `Ctrl+C` to stop watching. Repeat the block with `Manual` in place of `Always` in the patch: the VM stays stopped. Add both rows to your table: crash under `Always` restarts, under `Manual` stays down.
 
 6. **See what `virtctl stop` does to the strategy.**
    ```bash
@@ -707,7 +707,7 @@ On the Rocky host, the VM is a process called `qemu-kvm` (or similar), with `gue
    then try, with your socket name:
 
    ```bash
-   virsh -c 'qemu+unix:///session?socket=/var/run/libvirt/virtqemud-sock' list --all
+   kubectl -n vms exec $POD -c compute -- virsh -c 'qemu+unix:///session?socket=/var/run/libvirt/virtqemud-sock' list --all
    ```
 
    Use the domain name that `virsh list` shows if it differs.
@@ -1024,7 +1024,7 @@ Goal: Manage the VM with Kustomize, delete and recreate it from git, and connect
 ### Learn (15 min)
 
 #### What it takes to get a VM back
-A container-disk VM keeps nothing on its disk between boots, so everything that makes fedora1 *fedora1* is in two places:
+A container-disk VM keeps nothing on its disk between boots, so everything that makes fedora1 *fedora1* is in these three pieces:
 
 | Piece | Where it lives | In git? |
 |---|---|---|
@@ -1032,7 +1032,7 @@ A container-disk VM keeps nothing on its disk between boots, so everything that 
 | The cloud-init user data (password, key, packages) | the Secret `fedora1-userdata`, made from `~/fedora1-userdata.yaml` | **No** (until week 29 encrypts secrets) |
 | The disk image | `quay.io/containerdisks/fedora:latest` | Referenced by name |
 
-So "rebuild from git" today means: recreate the Secret from your file, then `kubectl apply -k`. Order matters, as the break/fix shows. Next week's persistent disks add a third piece, the data on the disk, which git can't hold at all.
+So "rebuild from git" today means: recreate the Secret from your file, then `kubectl apply -k`. Order matters, as the break/fix shows. Next week's persistent disks add a fourth piece, the data on the disk, which git can't hold at all.
 
 #### One base, two VMs
 For a second VM you could copy `vm.yaml` and edit it. Then every later fix has to be made twice. Kustomize lets `fedora2` *reuse* fedora1's folder and change only what differs, with a **JSON patch**: a list of precise edits, each one "at this path, replace the value with this".

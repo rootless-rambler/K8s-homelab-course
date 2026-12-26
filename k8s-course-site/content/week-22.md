@@ -234,7 +234,7 @@ Goal: Install KubeVirt from manifests pinned in git, wait for it to report Avail
 ### Learn (20 min)
 
 #### The problem: installing something with many moving parts
-KubeVirt is not one program. It is CRDs (new object types), RBAC rules, three Deployments, a DaemonSet, webhooks and certificates, and they must be upgraded together without breaking running VMs. Doing that by hand would be error-prone, so KubeVirt uses the **operator pattern**, which you met with other tools in earlier phases.
+KubeVirt is not one program. It is CRDs (new object types), RBAC rules, three Deployments, a DaemonSet, webhooks and certificates, and they must be upgraded together without breaking running VMs. Doing that by hand would be error-prone, so KubeVirt uses the **operator pattern**, which you met in week 11 (Day 4, CRDs and an operator).
 
 #### The analogy: a contractor and a work order
 Imagine hiring a building contractor. First the contractor arrives (you install the **operator**). They do nothing until you hand them a **work order** saying what to build (you create the **`KubeVirt` custom resource**). The contractor reads the order, builds everything on it, and keeps checking the building matches the order. Change the order and they change the building; tear up the order and they demolish what they built.
@@ -524,7 +524,7 @@ spec:
    time (until kubectl logs $POD -c guest-console-log 2>/dev/null | grep -q 'login:'; do sleep 2; done)
    ps -eo args | grep -m1 '[q]emu-kvm' | grep -oE '(-accel [a-z]+|accel=[a-z]+)'
    ```
-   You should see the `real` time of the loop (for example `real 1m35s`) and the accelerator now `-accel tcg`. Repeat the same timing loop once with emulation off later (step 4) to compare; under KVM CirrOS typically reaches the login prompt in well under half a minute. Record both times in `notes/mistakes.md`.
+   You should see the `real` time of the loop (for example `real 1m35s`) and the accelerator now `-accel tcg`. Step 4 runs the same loop with emulation off, for comparison; under KVM CirrOS typically reaches the login prompt in well under half a minute. Write the time down; it goes in your notes in step 5.
 
    Why delete and recreate? The setting is read when a VM starts. Running VMIs keep whatever they started with.
 
@@ -535,9 +535,13 @@ spec:
      -p '[{"op":"remove","path":"/spec/configuration/developerConfiguration/useEmulation"}]'
    kubectl -n kubevirt get kubevirt kubevirt -o jsonpath='{.spec.configuration}{"\n"}'
    ```
-   You should see a configuration with no `useEmulation` in it, for example `{"developerConfiguration":{"featureGates":[]}}`. The JSON patch `remove` operation deletes a field, which a merge patch can't do cleanly. If it says `the server rejected our request ... path ... does not exist`, the field was already gone: fine. Now boot the VMI once more and run the same timing loop from step 3 to get your KVM number, then delete it:
+   You should see a configuration with no `useEmulation` in it, for example `{"developerConfiguration":{"featureGates":[]}}`. The JSON patch `remove` operation deletes a field, which a merge patch can't do cleanly. If it says `the server rejected our request ... path ... does not exist`, the field was already gone: fine. Now boot the VMI once more under KVM, time it the same way, and delete it:
 
    ```bash
+   kubectl apply -f /tmp/vmi-cirros.yaml
+   kubectl wait vmi cirros --for condition=Ready --timeout=5m
+   POD=$(kubectl get pod -l kubevirt.io=virt-launcher -o name | head -1)
+   time (until kubectl logs $POD -c guest-console-log 2>/dev/null | grep -q 'login:'; do sleep 2; done)
    kubectl delete vmi cirros
    ```
 

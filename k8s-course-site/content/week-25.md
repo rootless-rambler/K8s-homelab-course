@@ -113,7 +113,7 @@ There is another binding, `bridge`, which hands the guest the pod IP itself (no 
    ```bash
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'ip -4 a show eth0; ip route; cat /etc/resolv.conf'
    ```
-   You should see roughly:
+   This week uses plain `virtctl ssh` rather than week 23's `vssh` function: rocky1's disk is persistent, so its host key no longer changes at every restart and is worth checking. The first time, answer `yes` to save it. You should see roughly:
    ```text Expected output, roughly
    2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1450 ...
        inet 10.0.2.2/24 brd 10.0.2.255 scope global dynamic noprefixroute eth0
@@ -1000,7 +1000,7 @@ apps/vms/
 ```
 
 #### Delete carefully: the data lives in the DataVolumes
-`kubectl delete -k apps/vms` deletes **everything** the kustomization lists, including the standalone root and data DataVolumes you set up in week 24 precisely so they'd survive. For a rebuild test, delete the other objects by name and keep the disks. (Deleting disks too is a different test: "can I rebuild from nothing?", which re-imports the image and loses `/data`.)
+`kubectl delete -k apps/vms` deletes **everything** the kustomization lists, including the standalone root and data DataVolumes you set up in week 24 precisely so they'd survive. For a rebuild test, delete the other objects by name and keep the disks. (Deleting disks too is a different test, "can I rebuild from nothing?", which this repo can't pass yet: `root-dv.yaml` clones a PVC that would no longer exist, and `/data` would be lost. Week 30 deals with that.)
 
 #### What still isn't in git
 The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it contains a private key. A rebuild needs it re-created by hand. Write it in the procedure as a manual step; week 29 shows how to keep secrets in git safely.
@@ -1026,14 +1026,14 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    kubectl delete -f apps/vms/netpol/policies.yaml
    kubectl -n vms get vm,vmi,svc,ingress,netpol,dv
    ```
-   You should see only the two DataVolumes left (`rocky1-os` and `rocky1-files`, both `Succeeded`). If the data DataVolume disappeared with the VM, it was still a template inside `vm.yaml`: go back to week 24 Day 6 and check `ownerReferences`.
+   You should see only the two DataVolumes left (`rocky1-os` and `rocky1-files`, both `Succeeded`), plus `fedora1` and `fedora2` if you kept week 23's VMs. If the data DataVolume disappeared with the VM, it was still a template inside `vm.yaml`: go back to week 24 Day 6 and check `ownerReferences`.
 
 4. **Rebuild from the repo and time it.**
    ```bash
    kubectl apply -k apps/vms
-   time kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m
+   time kubectl -n vms wait vm rocky1 --for condition=Ready --timeout=10m
    ```
-   Re-create the manual TLS Secret `rocky1-tls` with the same `kubectl create secret tls` command as on Day 3 if you still have the certificate files; otherwise make a new certificate first. You should see every object `created` (the DataVolumes say `unchanged`, because a finished DataVolume isn't imported again) and the wait end with `condition met` after a minute or two.
+   (The wait is on the VM: the VMI doesn't exist for the first moment after the apply, and `kubectl wait` fails at once on a missing object.) The TLS Secret `rocky1-tls` wasn't deleted in step 3, so the Ingress finds it; after a real loss you'd have to re-create it by hand as on Day 3, which is why it goes in your procedure. You should see every object `created` (the DataVolumes say `unchanged`, because a finished DataVolume isn't imported again) and the wait end with `condition met` after a minute or two.
 
 5. **Test the gate's networking part by name from a normal pod.** The NetworkPolicies are back, so use an admin-labelled pod:
    ```bash
@@ -1042,7 +1042,7 @@ The TLS Secret `rocky1-tls` from Day 3 is deliberately not in git, because it co
    curl -s -H 'Host: rocky1.lab.test' http://<lab-k3s host IP>/
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'ls -l /data; systemctl is-active nginx'
    ```
-   Expected: `open` for SSH; the second command **times out**, because it runs in `kube-system` but isn't Traefik, so the `rocky1-web` policy rejects it. Good: the policies came back too. The curl through Traefik prints the `<h1>` page, and `/data` still holds your files from week 24. If `nginx` isn't active, check that the Day 3 additions are in `~/rocky1-userdata.yaml` and that the `rocky1-userdata` Secret was recreated from it (`apps/vms/rocky1/apply.sh` does both steps).
+   Expected: `open` for SSH; the second command **times out**, because it runs in `kube-system` but isn't Traefik, so its packets are dropped (no policy lets it in). Good: the policies came back too. The curl through Traefik prints the `<h1>` page, and `/data` still holds your files from week 24. If `nginx` isn't active, check that the Day 3 additions are in `~/rocky1-userdata.yaml` and that the `rocky1-userdata` Secret was recreated from it (`apps/vms/rocky1/apply.sh` does both steps).
 
 6. **Break/fix: remove a Service and see how it presents.**
    ```bash
@@ -1078,7 +1078,7 @@ The Service (`rocky1-ssh`), or tighten the NetworkPolicy. `virtctl ssh` goes thr
 :::
 
 :::details Is there anything in the running cluster that isn't in `apps/vms`?
-The TLS Secret `rocky1-tls` and the user data Secret `rocky1-userdata` (made from `~/rocky1-userdata.yaml`), both created by hand on purpose. `kubectl diff -k apps/vms` won't show it because diff only compares what's in the repo. If you kept Multus, its HelmChart is in `clusters/lab-k3s/multus/`, not `apps/vms`.
+The TLS Secret `rocky1-tls` and the user data Secret `rocky1-userdata` (made from `~/rocky1-userdata.yaml`), both created by hand on purpose. `kubectl diff -k apps/vms` won't show them, because diff only compares what's in the repo. If you kept Multus, its HelmChart is in `clusters/lab-k3s/multus/`, not `apps/vms`.
 :::
 
 :::details Why do you delete objects by name instead of running `kubectl delete -k apps/vms`?

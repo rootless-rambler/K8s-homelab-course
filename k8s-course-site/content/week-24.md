@@ -126,7 +126,7 @@ On NFS (a *filesystem* volume) the result is a single file, `disk.img`, in the v
    ```
    You should see one StorageProfile per StorageClass, and for `nfs-csi` something like `[{"accessModes":["ReadWriteMany"],"volumeMode":"Filesystem"}]`: CDI knows the NFS driver. If it prints nothing, CDI doesn't know this provisioner, and a DataVolume must state `accessModes` itself, which the annotated one does anyway.
 
-4. **Write and apply the DataVolume.** Type `apps/vms/rocky1/root-dv.yaml` from the annotated version, then:
+4. **Write and apply the DataVolume.** Make the folder with `mkdir -p apps/vms/rocky1`, type `apps/vms/rocky1/root-dv.yaml` from the annotated version, then:
    ```bash
    kubectl apply -f apps/vms/rocky1/root-dv.yaml
    kubectl -n vms get dv rocky1-root -w
@@ -161,7 +161,7 @@ On NFS (a *filesystem* volume) the result is a single file, `disk.img`, in the v
    kubectl -n vms delete dv bad-url
    ```
 
-   If instead the importer fails with `Permission denied` writing to a scratch or local-path volume, that's SELinux: `sudo ausearch -m avc -ts recent | tail` shows the denial, and the fix is the `chcon -R -t container_file_t <folder>` you used in week 6 Day 3, on the folder named in the error.
+   If instead the importer fails with `Permission denied` writing to a scratch or local-path volume, that's SELinux: `sudo ausearch -m avc -ts recent | tail` shows the denial, and the fix is the `chcon -R -t container_file_t <folder>` you used in week 6 Day 2, on the folder named in the error.
 
 7. **Commit:**
    ```bash
@@ -277,10 +277,10 @@ Whether layer 1 works on `nfs-csi` depends on your NFS driver version, which you
    ```bash
    kubectl apply -f apps/vms/rocky1/vm.yaml
    kubectl -n vms get dv,pvc
-   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m
+   kubectl -n vms wait vm rocky1 --for condition=Ready --timeout=10m
    sleep 60; vssh lab@vm/rocky1 -c 'head -2 /etc/os-release; lsblk; ls -l /dev/disk/by-id/'
    ```
-   You should see a new DataVolume `rocky1-data` going to `Succeeded` (a blank disk takes seconds), then something like:
+   You should see a new DataVolume `rocky1-data` going to `Succeeded` (a blank disk takes seconds), then something like the block below. (The `wait` is on the VM, not the VMI: KubeVirt creates the VMI only once both disks are ready, and `kubectl wait` fails at once on an object that doesn't exist yet.)
    ```text
    NAME="Rocky Linux"
    VERSION="10.x (...)"
@@ -566,7 +566,7 @@ spec:
 
 6. **Check it worked, and notice the new disks.**
    ```bash
-   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m; sleep 60
+   kubectl -n vms wait vm rocky1 --for condition=Ready --timeout=10m; sleep 60
    vssh lab@vm/rocky1 -c 'cat /data/proof.txt; ls /etc/yum.repos.d | head -3'
    kubectl -n vms get pvc
    kubectl -n vms get vm rocky1 -o jsonpath='{range .spec.template.spec.volumes[*]}{.name}{" -> "}{.dataVolume.name}{.persistentVolumeClaim.claimName}{"\n"}{end}'
@@ -724,7 +724,7 @@ CDI picks the fastest method the storage offers: a **CSI clone** (the driver cop
 2. **Compare the twins.** Start rocky2 if it isn't running, then ask both the same questions:
    ```bash
    virtctl -n vms start rocky2 2>/dev/null
-   kubectl -n vms wait vmi rocky2 --for condition=Ready --timeout=10m; sleep 60
+   kubectl -n vms wait vm rocky2 --for condition=Ready --timeout=10m; sleep 60
    for vm in rocky1 rocky2; do
      echo "== $vm"
      vssh lab@vm/$vm -c 'hostname; cat /etc/machine-id; cat /data/proof.txt; ip -o link show eth0 | grep -o "link/ether [0-9a-f:]*"; sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
@@ -744,15 +744,10 @@ CDI picks the fastest method the storage offers: a **CSI clone** (the driver cop
    kubectl apply -f /tmp/clone-dv.yaml
    kubectl -n vms get dv rocky-golden -w
    ```
-   You should see phases such as `CloneScheduled` or `CSICloneInProgress` / `CloneInProgress`, then `Succeeded`. The phase name tells you which method CDI picked; also try this:
+   You should see phases such as `CloneScheduled` or `CSICloneInProgress` / `CloneInProgress`, then `Succeeded`. Press Ctrl+C. The phase name told you which method CDI picked; the annotations show it too. Then start rocky1 again:
 
    ```bash
    kubectl -n vms get dv rocky-golden -o jsonpath='{.metadata.annotations}' | tr ',' '\n' | grep -i clone
-   ```
-
-   Press Ctrl+C, then start rocky1 again:
-
-   ```bash
    virtctl -n vms start rocky1
    ```
 
@@ -904,7 +899,7 @@ Container disks keep nothing anyway. VM snapshots are separate objects; whether 
    kubectl apply -f /tmp/deltest.yaml
    kubectl -n vms wait dv deltest-root deltest-data --for condition=Ready --timeout=20m
    virtctl -n vms start deltest
-   kubectl -n vms wait vmi deltest --for condition=Ready --timeout=10m
+   kubectl -n vms wait vm deltest --for condition=Ready --timeout=10m
    virtctl -n vms stop deltest
    ```
    You should see both DataVolumes become ready (the clone takes a few minutes), the VM start and stop. Starting it once proves the disks really work.
@@ -1125,11 +1120,11 @@ rocky1 currently runs on the `restore-…` PVCs from Day 3. You'll stop it, clon
    chmod +x apps/vms/rocky1/apply.sh
    apps/vms/rocky1/apply.sh
    ```
-   You should see the Secret `unchanged` (or `configured`), both DataVolumes `unchanged` (they're finished, so nothing happens: the idempotent part), and `virtualmachine.kubevirt.io/rocky1 configured`. If the apply complains about `runStrategy`, the VM is stopped and the file says `Always`: that's expected, it will start.
+   You should see the Secret `unchanged` (or `configured`), both DataVolumes `unchanged` (they're finished, so nothing happens: the idempotent part), and `virtualmachine.kubevirt.io/rocky1 configured`. The `virtctl stop` in step 1 set the live `runStrategy` to `Halted`; the file says `Always`, so this apply starts the VM again.
 
 4. **Check the VM runs on the new disks with its data.**
    ```bash
-   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m; sleep 60
+   kubectl -n vms wait vm rocky1 --for condition=Ready --timeout=10m; sleep 60
    vssh lab@vm/rocky1 -c 'cat /data/proof.txt; df -h / /data'
    echo "root=$(vol root) data=$(vol data)"
    kubectl -n vms get dv rocky1-os rocky1-files -o custom-columns=NAME:.metadata.name,OWNERS:.metadata.ownerReferences[*].kind
@@ -1146,7 +1141,7 @@ rocky1 currently runs on the `restore-…` PVCs from Day 3. You'll stop it, clon
    kubectl -n vms delete vm rocky1
    sleep 30; kubectl -n vms get vm,dv,pvc | grep -E 'NAME|rocky1-(os|files)'
    date +%T; apps/vms/rocky1/apply.sh
-   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m; sleep 60
+   kubectl -n vms wait vm rocky1 --for condition=Ready --timeout=10m; sleep 60
    vssh lab@vm/rocky1 -c 'cat /data/recovery.txt'; date +%T
    ```
    You should see, after the delete, no VM but both DataVolumes and PVCs still there; then the VM back, and your `survives …` line. Write the recovery time in `notes/week-24.md`. That's the storage half of the phase 6 gate.
@@ -1160,7 +1155,7 @@ rocky1 currently runs on the `restore-…` PVCs from Day 3. You'll stop it, clon
    ```bash
    kubectl -n vms delete vmrestore --all
    kubectl -n vms delete vmsnapshot rocky1-before
-   kubectl -n vms delete dv rocky1-root rocky1-data rocky-golden --ignore-not-found
+   kubectl -n vms get dv -o name | grep -v -E 'rocky1-(os|files)$' | xargs -r kubectl -n vms delete
    kubectl -n vms get pvc -o name | grep -v -E 'rocky1-(os|files)$' | xargs -r kubectl -n vms delete
    sleep 20; kubectl -n vms get pvc; kubectl get volumesnapshot -A
    ```
