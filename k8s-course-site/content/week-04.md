@@ -994,17 +994,23 @@ nodeName:                             # bypasses the scheduler
    kubectl delete ns capped
    ```
 
-10. **Write `notes/week-04.md`** with your times, commit, push, open a pull request with what you learned, and merge it:
+10. **Clean up.** End the week with the lab in a known state: leftover pods keep holding CPU requests, and leftover labels or taints change where next week's pods land. Delete the drill namespace (the `Setup` lines in `02-pending.md` recreate it next week), remove what you labelled (errors saying a label does not exist are fine), and point your context back at `default`:
+    ```bash
+    kubectl delete ns drills --ignore-not-found
+    kubectl label node $NODE tier- disktype- zone-
+    kubectl config set-context --current --namespace=default
+    kubectl describe node $NODE | grep -i taints
+    ```
+    You should see `Taints: <none>`. If a drill taint is still there, remove it with the same `kubectl taint` command and a `-` on the end. Nothing else from this week is needed later: `sched` and `capped` are already gone.
+
+11. **Write `notes/week-04.md`** with your times, commit, push, open a pull request with what you learned, and merge it:
     ```bash
     cd ~/k8s-lab
     git add . && git commit -m "drill: scheduling tasks A to F" && git push -u origin phase-02/week-04-scheduling
     gh pr create --fill --base main && gh pr merge --merge
     git switch main && git pull
     ```
-    If `gh` is not set up, open the pull request on github.com. Finally remove what you labelled (errors saying a label does not exist are fine):
-    ```bash
-    kubectl label node $NODE tier- disktype- zone-
-    ```
+    If `gh` is not set up, open the pull request on github.com.
 
 :::details Stuck? Reference solutions
 ```bash

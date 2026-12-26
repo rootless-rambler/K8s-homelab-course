@@ -1237,7 +1237,24 @@ Timeouts are the signature of NetworkPolicy. "Connection refused" is quick and m
 
 5. **Write drills into the repo.** Put the tasks in `drills/networking/` (one file each) and your solutions in `drills/solutions/networking/`. Add a break/fix scenario for next week: `drills/breakfix/03-ingress-503.md` (a Service that exists but whose Ingress returns 503, and what the fixer should find). Fix last week's break/fix scenario from memory first: run the `Setup` lines in `drills/breakfix/02-pending.md`, start the timer, and make sure no drill taint is left on the node when you finish.
 
-6. **Write `notes/week-05.md`, commit, push and merge.** Put your hop-by-hop commands and the symptom table in the notes in your own words, then:
+6. **Clean up.** End the week with the lab in a known state: leftover pods hold CPU requests, and leftover NetworkPolicies, Ingress rules and LoadBalancer ports change what later labs see. Delete the namespaces only this week used:
+   ```bash
+   kubectl delete ns other shop fe chain drills --ignore-not-found
+   kubectl get ns
+   ```
+   If the list still shows the namespace you made for the timed drills, delete it too (`kubectl delete ns <name>`). `shop` and `other` go even though the names come back: weeks 13 and 14 create them afresh on lab-k3s, and week 5's default-deny policy in `shop` would block week 13's Ingress. Then trim `net` down to what later weeks use, and point your context back at `default`:
+   ```bash
+   kubectl -n net delete deploy echo --ignore-not-found
+   kubectl -n net delete svc echo echo-np echo-hl echo-lb --ignore-not-found
+   kubectl -n net delete ingress colours --ignore-not-found
+   kubectl -n net delete httproute colours --ignore-not-found
+   kubectl -n net delete secret blue-tls --ignore-not-found
+   kubectl config set-context --current --namespace=default
+   kubectl -n net get deploy,svc,gateway
+   ```
+   You should see only `blue`, `green` and the Gateway `lab-gw`. They stay, with Envoy Gateway in `envoy-gateway-system`: week 13 (task C5) routes to `blue` and `green` through `lab-gw`, and week 14 keeps `net` for its networking round. `echo-lb` goes because its ServiceLB pod holds port 8081 on the host, which week 14's practice Gateway needs.
+
+7. **Write `notes/week-05.md`, commit, push and merge.** Put your hop-by-hop commands and the symptom table in the notes in your own words, then:
    ```bash
    cd ~/k8s-lab
    git add . && git commit -m "drill: networking tasks and request trace" && git push -u origin phase-02/week-05-networking

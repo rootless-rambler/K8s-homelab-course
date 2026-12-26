@@ -1197,7 +1197,25 @@ Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wro
 
 5. **Write the drills into the repo.** Tasks go in `drills/storage/` (one file each, in the same format as your earlier drill files) and your solutions in `drills/solutions/storage/`. Add a break/fix scenario for next week: `drills/breakfix/04-released-pv.md` (a PV is `Released` and a new claim stays Pending; the fixer must find the stale `claimRef`). Fix last week's scenario from memory first.
 
-6. **Write `notes/week-06.md`, commit, push and merge.**
+6. **Clean up.** End the week with the lab in a known state: leftover claims, PVs and the pods using them skew later storage labs (week 7's PV drill also uses class `manual`, and its claim could bind to a PV left over from this week). Delete the practice and drill namespaces (and any namespace last week's break/fix `Setup` made), then the hand-made PVs, which have no namespace and, with `Retain`, kept their folders on the host:
+   ```bash
+   kubectl delete ns st d1 d2 d3 d4 d5 --ignore-not-found
+   kubectl delete pv manual-1g pv-log pv-x --ignore-not-found
+   sudo rm -rf /srv/k8s-pv/manual-1g /srv/k8s-pv/log /srv/k8s-pv/x
+   kubectl config set-context --current --namespace=default
+   kubectl get pv,pvc -A
+   ```
+   You should see the claim `data-db-0` in `db` and its volume, and nothing from `st` or the drills (the NFS volume behind `shared` can take a few seconds to go). What stays, and why:
+   - `db`, with its StatefulSet, claim and `db-secret`: Argo CD adopts it in week 27.
+   - The `nfs-csi` class and the NFS CSI driver: week 7 (task 17) uses `nfs-csi`.
+   - The `/srv/k8s-pv` folder itself: week 7 (task 16) makes a new PV under it.
+
+   Week 1's own database (the `db` Deployment, the `db-data` claim and `db-secret` in `default`) should already be gone: week 1 Day 5 deleted the first two, and the week 2 gate wiped the cluster. This makes sure, so the StatefulSet in `db` is the only copy:
+   ```bash
+   kubectl -n default delete deploy/db pvc/db-data secret/db-secret --ignore-not-found
+   ```
+
+7. **Write `notes/week-06.md`, commit, push and merge.**
    ```bash
    cd ~/k8s-lab
    git add . && git commit -m "feat(week-06): db as statefulset; drill: storage tasks" && git push -u origin phase-02/week-06-storage
