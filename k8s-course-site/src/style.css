@@ -92,6 +92,7 @@ svg text{font-family:'Red Hat Text',sans-serif}
 
 /* phase header */
 .ph{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(20px,4vw,56px);align-items:center}
+.ph>.rules{align-self:start}
 .ph .num{font:900 clamp(64px,9vw,120px)/.9 'Red Hat Display',sans-serif;color:var(--sky);display:block;margin-bottom:8px}
 .meta{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
 .tag{display:inline-block;border:1px solid rgba(255,255,255,.35);border-radius:99px;padding:3px 12px;font-size:14px}
@@ -192,6 +193,7 @@ footer p{max-width:none}
 .ans{margin:14px 0;max-width:900px}
 .ans summary{cursor:pointer;font-weight:700;color:var(--acc);min-height:44px;display:flex;align-items:center}
 .note{background:var(--panel);border-radius:10px;padding:14px 18px;max-width:900px}
+.dark .note{background:var(--band2);color:var(--onband)}
 .alt .note{background:var(--bg)}
 .day.done h2{color:var(--ok)}
 .day ul{max-width:900px}
@@ -226,9 +228,10 @@ footer p{max-width:none}
 .wrapup .wk{max-width:900px}
 
 /* half-screen (side by side with an editor or terminal) */
+@media(max-width:1300px){.ph{grid-template-columns:minmax(0,1fr)}.ph .art{max-width:460px}.ph>.rules{max-width:900px}}
 @media(max-width:1100px){
- .hero,.ph,.cols2{grid-template-columns:minmax(0,1fr)}
- .hero .art{max-width:600px}.ph .art{max-width:460px}
+ .hero,.cols2{grid-template-columns:minmax(0,1fr)}
+ .hero .art{max-width:600px}
  .ph .num{font-size:64px}
  .band{padding-block:clamp(24px,3.2vw,40px)}
  .tl{flex-wrap:wrap}.tl a{flex:1 1 22% !important;min-height:70px}
@@ -308,3 +311,7 @@ summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 @media(max-width:900px){.hbtn .hl,.hbtn kbd{display:none}.hbtn{padding:0 9px}}
 @media(max-width:480px){.brand .bt{display:none}.brand svg{width:22px;height:22px}header.top .wrap{gap:8px}.hbtns{gap:4px}.wpick{max-width:6.5em}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none !important;animation:none !important;scroll-behavior:auto !important}}
+/* header nav: fade the edge that has more links beyond it */
+#nav.fr{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
+#nav.fl{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 40px),transparent)}
+#nav.fl.fr{-webkit-mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent)}
