@@ -1047,7 +1047,7 @@ mountOptions: [nfsvers=4.1]
 5. **Install the NFS CSI driver and the default StorageClass.** Type `storageclass-nfs.yaml` from the annotated version into `~/k8s-lab/clusters/lab-kubeadm/`, then:
    ```bash
    helm repo add csi-driver-nfs https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts && helm repo update
-   helm --kube-context lab-kubeadm install csi-driver-nfs csi-driver-nfs/csi-driver-nfs -n kube-system
+   helm --kube-context lab-kubeadm install csi-driver-nfs csi-driver-nfs/csi-driver-nfs -n kube-system --version 4.13.6
    kubectl -n kube-system get pods -l app.kubernetes.io/name=csi-driver-nfs -o wide
    kubectl apply -f ~/k8s-lab/clusters/lab-kubeadm/storageclass-nfs.yaml
    kubectl get csidrivers,csinodes,sc
@@ -1057,6 +1057,17 @@ mountOptions: [nfsvers=4.1]
    kubectl -n kube-system get pods | grep csi-nfs
    ```
    Then `nfs.csi.k8s.io` under csidrivers, every node under csinodes, and `nfs-csi (default)` under storageclasses.
+
+   Then make the build script do the same, so a rebuild comes back with storage. Add this at the end of the add-ons stage from week 9, above the final `echo`, and check it with `bash -n infra/build-lab-kubeadm.sh`:
+   ```bash
+   # NFS CSI driver and the default StorageClass (week 11 Day 5)
+   for h in worker1 worker2; do ssh lab@$h 'rpm -q nfs-utils >/dev/null || sudo dnf install -y -q nfs-utils; sudo setsebool -P virt_use_nfs 1'; done
+   helm repo add csi-driver-nfs https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts 2>/dev/null || true
+   helm repo update csi-driver-nfs
+   helm upgrade --install csi-driver-nfs csi-driver-nfs/csi-driver-nfs -n kube-system --version 4.13.6
+   kubectl apply -f ../clusters/lab-kubeadm/storageclass-nfs.yaml
+   ```
+   `helm upgrade --install` installs the first time and changes nothing after that, so the stage stays safe to run twice. The host's NFS export (step 4) stays a manual step, because the script only touches the VMs. The chart version is pinned so a rebuild gets the driver you tested.
 
 6. **Test it with a shared volume** used by pods on both workers. Save this as `rwx-test.yaml` (in the week-11 folder):
    ```yaml rwx-test.yaml

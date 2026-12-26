@@ -436,7 +436,7 @@ Time each step in `notes/week-30.md`. Follow the README.
 
 2. **Rebuild the cluster.** Use the Kubernetes minor version you noted (the one you upgraded to in week 10) and your Calico version:
    ```bash
-   HA=1 K8S_MINOR=v1.3x CALICO=<version> infra/build-lab-kubeadm.sh
+   HA=1 K8S_MINOR=v1.3x infra/build-lab-kubeadm.sh
    infra/verify.sh
    ```
    You should see the script create six VMs, then `verify.sh` report all nodes `Ready`. The cluster has a new certificate authority, so your old lab-kubeadm kubeconfig entries are useless. If the build script doesn't refresh them for you, replace them the same way as yesterday: delete the `lab-kubeadm` context, cluster and user, then fetch `/etc/kubernetes/admin.conf` from cp1, rename its context to `lab-kubeadm`, and merge (week 8 Day 3 has the merge commands). Check with `kubectl --context lab-kubeadm get nodes`.
