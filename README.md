@@ -9,13 +9,13 @@ The site is a single self-contained [`k8s-course-site/index.html`](k8s-course-si
 | Phase | Weeks | Topic | Gate tag |
 |---|---|---|---|
 | 1 | 1–2 | Foundations: K3s on Rocky Linux 10, git, kubectl, Helm, Kustomize | `phase-01-complete` |
-| 2 | 3–7 | CKA core: workloads, scheduling, networking, storage, RBAC | |
-| 3 | 8–12 | Cluster admin: kubeadm on KVM, etcd backup, upgrades, troubleshooting | |
+| 2 | 3–7 | CKA core: workloads, scheduling, networking, storage, RBAC | `phase-02-complete` |
+| 3 | 8–12 | Cluster admin: kubeadm on KVM, etcd backup, upgrades, troubleshooting | `phase-03-complete` |
 | 4 | 13–15 | CKA exam: timed drills and mock exams | `cka-passed` |
-| 5 | 16–21 | Istio: ambient and sidecar modes, traffic, security, observability, upgrades | |
-| 6 | 22–26 | KubeVirt: VMs, storage, networking, live migration | |
-| 7 | 27–30 | GitOps capstone: Argo CD, Flux, Sealed Secrets | |
-| 8 | 31–34 | Infrastructure as code: Terraform, OpenTofu, Terragrunt, libvirt | `iac-done` |
+| 5 | 16–21 | Istio: ambient and sidecar modes, traffic, security, observability, upgrades | `phase-05-complete` |
+| 6 | 22–26 | KubeVirt: VMs, storage, networking, live migration | `phase-06-complete` |
+| 7 | 27–30 | GitOps capstone: Argo CD, Flux, Sealed Secrets | `phase-07-complete` |
+| 8 | 31–34 | Infrastructure as code: Terraform, OpenTofu, Terragrunt, libvirt | `phase-08-complete` |
 
 Each week has 5 evening sessions and 1 weekend session (week 1 has 8, Days 0 to 7, because Day 0 creates the `k8s-lab` repo). Each session has a goal, a plain-English explanation of the idea (with an analogy and an annotated example), steps with copyable commands that say what you should see and how to read it, "break it" exercises, collapsed answers to check-yourself questions, and a git commit. Every session says at the top, in a box, whether you need to read anything on another website ("Outside reading needed today"); the doc links at the bottom are optional extras.
 

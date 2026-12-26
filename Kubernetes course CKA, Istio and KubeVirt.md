@@ -251,7 +251,7 @@ Phase 7 made git the source of truth for what runs inside the clusters. Phase 8 
 
 **Week 34: lab-iac.** Build the libvirt network, the base image and two Rocky Linux 10 VMs running K3s from Terragrunt units, then destroy and rebuild the lot from a clean clone.
 
-**Gate: rebuild lab-iac from a clean clone.** Destroy lab-iac completely, then rebuild it from a fresh clone of the repo with one `terragrunt run --all -- apply`, with every unit's state and lock on lab-k3s. A second plan shows no changes. Tag `iac-done`.
+**Gate: rebuild lab-iac from a clean clone.** Destroy lab-iac completely, then rebuild it from a fresh clone of the repo with one `terragrunt run --all -- apply`, with every unit's state and lock on lab-k3s. A second plan shows no changes. Tag `phase-08-complete`.
 
 ## Sources
 

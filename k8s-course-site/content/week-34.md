@@ -6,7 +6,7 @@ short: lab-iac capstone
 cluster: lab-iac (KVM VMs), state on lab-k3s
 branch: phase-08/week-34-lab-iac
 summary: Build lab-iac, a disposable K3s cluster in KVM VMs, entirely from Terraform and Terragrunt. A network unit creates the libvirt network and the Rocky Linux 10 base image, a VMs unit boots the nodes with cloud-init, and an add-ons unit uses the helm provider to bootstrap Argo CD. Add `fmt`, `validate`, `tflint` and `plan` checks to pre-commit and CI, and draw the line between Terraform and GitOps.
-lede: In week 8 you built VMs with shell scripts. This week you replace them with code that knows what it built. Three Terragrunt units create a network, two VMs running K3s and an Argo CD bootstrap, all with one command and all destroyable with another. You finish by rebuilding the cluster from a clean clone and tagging `iac-done`.
+lede: In week 8 you built VMs with shell scripts. This week you replace them with code that knows what it built. Three Terragrunt units create a network, two VMs running K3s and an Argo CD bootstrap, all with one command and all destroyable with another. You finish by rebuilding the cluster from a clean clone and tagging `phase-08-complete`.
 links: tflibvirt libvirtgh tgdep boot
 ---
 The libvirt provider (`dmacvicar/libvirt`) was rewritten for v0.9: its schema now mirrors libvirt's XML closely, and code written for v0.8 or earlier doesn't work with it. The code on this page follows the v0.9 docs. Pin the provider version you install, keep its docs for that version open, and expect attribute names to differ from older blog posts.
@@ -16,7 +16,7 @@ Each day has the same shape as before: **Learn** (read it first), **Do** (steps 
 ### What you'll have by Sunday
 - Modules `libvirt-network`, `k3s-vms` and `cluster-addons`, and units `iac/live/lab-iac/{network,vms,addons}` with state on lab-k3s.
 - lab-iac (one K3s server, one agent) built and destroyed with `terragrunt run --all`, with Argo CD bootstrapped and syncing an app.
-- `ci/iac-check.sh` run by pre-commit and GitHub Actions, a pre-push plan, a README section on where Terraform stops, and the tag `iac-done`.
+- `ci/iac-check.sh` run by pre-commit and GitHub Actions, a pre-push plan, a README section on where Terraform stops, and the tag `phase-08-complete`.
 
 ## Day 1: The libvirt provider, the network and the base image
 Goal: Prepare the host for the libvirt provider, and create the lab-iac network and the Rocky Linux 10 base image from a Terragrunt unit.
@@ -1206,7 +1206,7 @@ So pre-commit and CI always run the same checks; two copies would drift apart.
 Docs: tflint tflintrules precommit precommitstages setuptf ghactions
 
 ## Day 6 (weekend): Phase 8 gate: rebuild from a clean clone, and tag
-Goal: Pass the phase 8 gate by rebuilding lab-iac from a fresh clone with one command, write up the result, and tag `iac-done`. Allow about 3 hours.
+Goal: Pass the phase 8 gate by rebuilding lab-iac from a fresh clone with one command, write up the result, and tag `phase-08-complete`. Allow about 3 hours.
 
 :::note
 **Outside reading needed today: none.** Everything you need is on this page and in your own repo.
@@ -1239,7 +1239,7 @@ One `terragrunt run --all -- apply` from the clone, then a `run --all -- plan` w
 | Gate | The test that proves a phase is done |
 | Clean clone | A fresh `git clone` with nothing but committed files |
 | External input | Something the build needs that is deliberately not in git |
-| Milestone tag | A git tag that marks a finished phase, here `iac-done` |
+| Milestone tag | A git tag that marks a finished phase, here `phase-08-complete` |
 
 ### Do
 1. **Merge the week's branch first**, so the clone has everything:
@@ -1281,16 +1281,16 @@ One `terragrunt run --all -- apply` from the clone, then a `run --all -- plan` w
    ```
    You should see `Error acquiring the state lock`, naming the Lease `lock-tfstate-default-lab-iac-vms`. Answer `no` in terminal 1.
 
-5. **Finish the README and the notes.** Add a "lab-iac" section to `README.md` in `~/k8s-lab`: the layout of `iac/`, the rebuild command and its time, the external inputs table from today's Learn section, where state lives and how it's backed up, the checks, and "Where Terraform stops" from Day 3. Add `iac-done` to the list of milestone tags. Tick the gate on the phase 8 page and write `notes/phase-08.md`: what you'd tell yourself at the start of week 31.
+5. **Finish the README and the notes.** Add a "lab-iac" section to `README.md` in `~/k8s-lab`: the layout of `iac/`, the rebuild command and its time, the external inputs table from today's Learn section, where state lives and how it's backed up, the checks, and "Where Terraform stops" from Day 3. Add `phase-08-complete` to the list of milestone tags. Tick the gate on the phase 8 page and write `notes/phase-08.md`: what you'd tell yourself at the start of week 31.
 
 6. **Tag and clean up.**
    ```bash
    cd ~/k8s-lab && git add . && git commit -m "docs: lab-iac rebuild and phase 8 gate" && git push
-   git tag -a iac-done -m "Phase 8: lab-iac rebuilt from a clean clone with Terragrunt" && git push origin iac-done
+   git tag -a phase-08-complete -m "Phase 8: lab-iac rebuilt from a clean clone with Terragrunt" && git push origin phase-08-complete
    git tag -l
    rm -rf ~/k8s-lab-gate
    ```
-   You should see `iac-done` in the tag list alongside your earlier milestone tags. If `main` is protected, push the README commit through a pull request first, then tag the merged commit.
+   You should see `phase-08-complete` in the tag list alongside your earlier milestone tags. If `main` is protected, push the README commit through a pull request first, then tag the merged commit.
 
 7. **Decide what stays running.** lab-iac is disposable: destroy it to free memory, and rebuild it whenever you want a clean cluster.
    ```bash

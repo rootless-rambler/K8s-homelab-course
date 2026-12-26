@@ -221,7 +221,7 @@ function refresh() {
     cb.href = '#phase-' + gate.n + '';
     cb.textContent = `Phase ${gate.n} gate`;
   } else {
-    nu.textContent = 'Every phase is complete. Tag iac-done and add the lab-iac rebuild to the README.';
+    nu.textContent = 'Every phase is complete. Tag phase-08-complete and add the lab-iac rebuild to the README.';
     cb.href = '#phase-8'; cb.textContent = 'Review phase 8';
   }
   drawRoadmap(); drawTimeline();

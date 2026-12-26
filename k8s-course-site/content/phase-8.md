@@ -150,7 +150,7 @@ terragrunt hcl fmt --check
 ```
 
 ## Gate: Rebuild lab-iac from a clean clone
-Destroy lab-iac completely, then rebuild it from a fresh clone of k8s-lab with one `terragrunt run --all -- apply`: the libvirt network, the VMs, K3s and the Argo CD bootstrap, with every unit's state and lock on lab-k3s. A second plan shows no changes, the checks pass in CI, and the README explains where Terraform stops and GitOps takes over. Tag `iac-done`.
+Destroy lab-iac completely, then rebuild it from a fresh clone of k8s-lab with one `terragrunt run --all -- apply`: the libvirt network, the VMs, K3s and the Argo CD bootstrap, with every unit's state and lock on lab-k3s. A second plan shows no changes, the checks pass in CI, and the README explains where Terraform stops and GitOps takes over. Tag `phase-08-complete`.
 
 ## Quiz: Check yourself
 1. What does terraform plan compare to decide what to change?
