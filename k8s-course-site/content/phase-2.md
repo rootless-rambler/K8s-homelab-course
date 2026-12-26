@@ -125,8 +125,8 @@ spec:
 Test from throwaway pods:
 
 ```bash Test the policy
-k -n shop run t1 --rm -it --image=busybox:1.36 -l app=web -- nc -z -w 2 db 5432 && echo open
-k -n shop run t2 --rm -it --image=busybox:1.36 -- nc -z -w 2 db 5432 || echo blocked
+k -n shop run t1 --rm -it --image=busybox:1.36 --restart=Never -l app=web -- nc -z -w 2 db 5432 && echo open
+k -n shop run t2 --rm -it --image=busybox:1.36 --restart=Never -- nc -z -w 2 db 5432 || echo blocked
 ```
 
 ```yaml A claim and a Pod that mounts it

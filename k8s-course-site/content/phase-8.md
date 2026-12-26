@@ -12,7 +12,7 @@ links: tfintro tg tofu tflibvirt
 Infrastructure as code with Terraform and Terragrunt: describe the VMs, the network and the cluster bootstrap in code, keep the state safely on lab-k3s, and build or destroy a whole cluster with one command.
 
 ## Intro
-Phase 7 made git the source of truth for what runs inside the clusters. Phase 8 does the same for the layer underneath: the libvirt network, the VMs and the add-ons a new cluster needs before GitOps can take over. You learn Terraform on things that can't hurt (files on disk, then a namespace on lab-k3s), add remote state and modules, use Terragrunt to keep dev and prod DRY, and finish with lab-iac, a disposable K3s cluster in KVM VMs that you rebuild from a clean clone. The one idea to hold on to: Terraform owns things with a lifecycle (create, rarely change, destroy), while GitOps owns things that change daily, so for every object you create, ask who owns it. Everything works the same with OpenTofu: replace `terraform` with `tofu`.
+Phase 7 made git the source of truth for what runs inside the clusters. Phase 8 does the same for the layer underneath: the libvirt network, the VMs and the add-ons a new cluster needs before GitOps can take over. You learn Terraform on things that can't hurt (files on disk, then a namespace on lab-k3s), add remote state and modules, use Terragrunt to keep dev and prod DRY, and finish with lab-iac, a disposable K3s cluster in KVM VMs that you rebuild from a clean clone. The one idea to hold on to: Terraform owns things with a lifecycle (create, rarely change, destroy), while GitOps owns things that change daily, so for every object you create, ask who owns it. Everything works the same with OpenTofu: replace `terraform` with `tofu`. This is the last phase: its gate ends the course.
 
 ## Concepts: What you need to understand
 
@@ -104,7 +104,7 @@ Move the existing state into it, then look at the Secret and the lock Lease it c
 
 ```bash Migrate and inspect
 terraform init -migrate-state
-kubectl -n tfstate get secret,lease
+kubectl --context lab-k3s -n tfstate get secret,lease
 ```
 
 ```hcl Refactor in code, not by hand
@@ -150,7 +150,7 @@ terragrunt hcl fmt --check
 ```
 
 ## Gate: Rebuild lab-iac from a clean clone
-Destroy lab-iac completely, then rebuild it from a fresh clone of k8s-lab with one `terragrunt run --all -- apply`: the libvirt network, the VMs, K3s and the Argo CD bootstrap, with every unit's state and lock on lab-k3s. A second plan shows no changes, the checks pass in CI, and the README explains where Terraform stops and GitOps takes over. Tag `iac-done`.
+Destroy lab-iac completely, then rebuild it from a fresh clone of k8s-lab with one `terragrunt run --all -- apply`: the libvirt network, the VMs, K3s and the Argo CD bootstrap, with every unit's state and lock on lab-k3s. A second plan shows no changes, the checks pass in CI, and the README explains where Terraform stops and GitOps takes over. Tag `phase-08-complete`.
 
 ## Quiz: Check yourself
 1. What does terraform plan compare to decide what to change?

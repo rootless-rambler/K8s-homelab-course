@@ -13,7 +13,7 @@ Everything runs on lab-k3s. This week is about how things talk to each other: ho
 
 Each day has the same shape as week 1: **Learn** (plain-English teaching, read it first), **Do** (steps, each with what you should see), **Check yourself** (answers hidden until you click). If a day needs a page on another website, a box at the top of the day says so in bold. Links at the bottom are optional extras.
 
-From this week on, the commands use the shortcuts from week 2: `k` for `kubectl`, `$do` for `--dry-run=client -o yaml` and `$now` for `--force --grace-period=0`. If a new terminal says `k: command not found` or `$do` expands to nothing, add the speed setup lines from week 2 (the `alias k=kubectl` block) to `~/.bashrc` again and run `source ~/.bashrc`.
+The steps spell out `kubectl`, but the worked answers use the shortcuts from week 2: `k` for `kubectl`, `$do` for `--dry-run=client -o yaml` and `$now` for `--force --grace-period=0`. If a new terminal says `k: command not found` or `$do` expands to nothing, add the speed setup lines from week 2 (the `alias k=kubectl` block) to `~/.bashrc` again and run `source ~/.bashrc`.
 
 ### This week's git habit
 - Do the labs on lab-k3s and commit the manifests under `phase-02-cka-core/week-05/`.
@@ -159,8 +159,10 @@ Using a named port means you can change the container's port number later and on
 
    NAME                  ADDRESSTYPE   PORTS   ENDPOINTS                         AGE
    echo-7kq2c            IPv4          8080    10.42.0.31,10.42.0.32,10.42.0.33  30s
+   echo-hl-p4m9x         IPv4          8080    10.42.0.31,10.42.0.32,10.42.0.33  30s
+   echo-np-w2zrd         IPv4          8080    10.42.0.31,10.42.0.32,10.42.0.33  30s
    ```
-   How to read it: `echo` has a virtual IP (`10.43...`, from the Services range in the baseline). `echo-hl` shows `None`: no virtual IP. `80:30080/TCP` means "Service port 80, node port 30080". Every Service has an EndpointSlice whose ENDPOINTS column holds the three pod IPs from step 2. They match. (The slice name suffix will differ.)
+   How to read it: `echo` has a virtual IP (`10.43...`, from the Services range in the baseline). `echo-hl` shows `None`: no virtual IP. `80:30080/TCP` means "Service port 80, node port 30080". Each Service has its own EndpointSlice, and every slice's ENDPOINTS column holds the three pod IPs from step 2. They match. (The slice name suffixes will differ.)
 
 4. **Call them from inside the cluster.** A throwaway pod: `--rm` deletes it when it exits, `-it` attaches your terminal, `--restart=Never` makes it a plain pod rather than a Deployment.
    ```bash
@@ -1222,20 +1224,37 @@ Timeouts are the signature of NetworkPolicy. "Connection refused" is quick and m
    kubectl -n chain label pod <name> app=nope --overwrite
    ```
 
-   You should see these symptoms (roughly): a `502` for the wrong `targetPort`; a `404 page not found` for the wrong host; a `503` for the failing probe (pods `0/1`, endpoints empty); a hang then a `504` for the policy; and one pod dropping out of the endpoints for the changed label. If your symptom differs, say why in your notes: that difference is the learning.
+   You should see these symptoms (roughly): a `404 page not found` for the wrong host; a hang then a `504` for the policy; and one pod dropping out of the endpoints for the changed label (then delete that relabelled pod: the Deployment no longer owns it). The wrong `targetPort` would give a quick `502` with no policy in the way, but your policy only opens 8080, so traffic to 9090 is dropped and you get the hang and `504` instead: two different faults, one symptom. The failing probe shows nothing from outside at first: as on Day 1, the rollout keeps the old pods serving while the one new pod sits at `0/1`. You would only get a `503` if every pod failed its probe. If your symptom differs, say why in your notes: that difference is the learning.
 
    For a harder round, ask someone else to break one thing without telling you which. If nobody is around, make a small script that picks one at random and run it with your eyes closed to the answer.
 
-4. **Timed drills.** Docs only, in a fresh namespace each time, with a timer. Use the format `Task (N min): ...`. Write your answer first, then compare with the worked answers at the end:
+4. **Timed drills.** Docs only, with a timer, in one fresh namespace that you create and make your default first (the tasks build on each other). Use the format `Task (N min): ...`. Write your answer first, then compare with the worked answers at the end:
    - Task 1 (3 min): Create a Deployment `api` (`nginx:stable`) and expose it as a NodePort on 30090.
    - Task 2 (4 min): Create an Ingress for `api.lab.test`, path `/v1`, to Service `api` port 80, using the `traefik` class.
    - Task 3 (8 min): Create a Gateway and an HTTPRoute that sends 90% to `api` and 10% to `api-next`. (Create `api-next` too.)
    - Task 4 (6 min): In the namespace, deny all ingress except to pods labelled `role=public` on port 80.
    - Task 5 (2 min): From a pod, find the full DNS name of the Service `api` and the IP it resolves to.
 
-5. **Write drills into the repo.** Put the tasks in `drills/networking/` (one file each) and your solutions in `drills/solutions/networking/`. Add a break/fix scenario for next week: `drills/breakfix/03-ingress-503.md` (a Service that exists but whose Ingress returns 503, and what the fixer should find). Fix last week's break/fix scenario from memory first.
+5. **Write drills into the repo.** Put the tasks in `drills/networking/` (one file each) and your solutions in `drills/solutions/networking/`. Add a break/fix scenario for next week: `drills/breakfix/03-ingress-503.md` (a Service that exists but whose Ingress returns 503, and what the fixer should find). Fix last week's break/fix scenario from memory first: run the `Setup` lines in `drills/breakfix/02-pending.md`, start the timer, and make sure no drill taint is left on the node when you finish.
 
-6. **Write `notes/week-05.md`, commit, push and merge.** Put your hop-by-hop commands and the symptom table in the notes in your own words, then:
+6. **Clean up.** End the week with the lab in a known state: leftover pods hold CPU requests, and leftover NetworkPolicies, Ingress rules and LoadBalancer ports change what later labs see. Delete the namespaces only this week used:
+   ```bash
+   kubectl delete ns other shop fe chain drills --ignore-not-found
+   kubectl get ns
+   ```
+   If the list still shows the namespace you made for the timed drills, delete it too (`kubectl delete ns <name>`). `shop` and `other` go even though the names come back: weeks 13 and 14 create them afresh on lab-k3s, and week 5's default-deny policy in `shop` would block week 13's Ingress. Then trim `net` down to what later weeks use, and point your context back at `default`:
+   ```bash
+   kubectl -n net delete deploy echo --ignore-not-found
+   kubectl -n net delete svc echo echo-np echo-hl echo-lb --ignore-not-found
+   kubectl -n net delete ingress colours --ignore-not-found
+   kubectl -n net delete httproute colours --ignore-not-found
+   kubectl -n net delete secret blue-tls --ignore-not-found
+   kubectl config set-context --current --namespace=default
+   kubectl -n net get deploy,svc,gateway
+   ```
+   You should see only `blue`, `green` and the Gateway `lab-gw`. They stay, with Envoy Gateway in `envoy-gateway-system`: week 13 (task C5) routes to `blue` and `green` through `lab-gw`, and week 14 keeps `net` for its networking round. `echo-lb` goes because its ServiceLB pod holds port 8081 on the host, which week 14's practice Gateway needs.
+
+7. **Write `notes/week-05.md`, commit, push and merge.** Put your hop-by-hop commands and the symptom table in the notes in your own words, then:
    ```bash
    cd ~/k8s-lab
    git add . && git commit -m "drill: networking tasks and request trace" && git push -u origin phase-02/week-05-networking

@@ -210,7 +210,7 @@ If you switch rocky1 from `small` to `medium` while it runs, KubeVirt can't usua
    ```
    You should get an error from KubeVirt's admission webhook, something like `admission webhook "virtualmachine-validator.kubevirt.io" denied the request: VM field(s) spec.template.spec.domain.memory.guest conflicts with selected instance type`. That's the "no altering the T-shirt" rule. Remove the lines again.
 
-   Second, edit the live instance type your VM uses to 3 vCPU and see whether the VM notices:
+   Second, edit the live instance type your VM uses to 3 vCPU and see whether the VM notices (the command patches `medium`; if you kept rocky1 on `small`, patch `small` and expect `1` below):
    ```bash
    kubectl -n vms patch virtualmachineinstancetype medium --type=merge -p '{"spec":{"cpu":{"guest":3}}}'
    virtctl -n vms restart rocky1 && kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=5m
@@ -541,7 +541,7 @@ You pinned KubeVirt and CDI in git in weeks 22 and 24 (`clusters/lab-k3s/kubevir
    ```bash
    echo 'options kvm_intel nested=1' | sudo tee /etc/modprobe.d/kvm-nested.conf
    ```
-   Stop rocky1 on lab-k3s too, so nothing is using `/dev/kvm`, then shut down the lab-kubeadm VMs and reload the module:
+   Stop rocky1 on lab-k3s too, so nothing is using `/dev/kvm`, then shut down the lab-kubeadm VMs and reload the module (on AMD, `kvm_amd` in the last two lines):
    ```bash
    virtctl --context lab-k3s -n vms stop rocky1
    for vm in worker2 worker1 cp3 cp2 cp1 lb1; do sudo virsh shutdown $vm; done
@@ -566,7 +566,7 @@ You pinned KubeVirt and CDI in git in weeks 22 and 24 (`clusters/lab-k3s/kubevir
 
 2. **On each worker, check KVM is available inside the guest.**
    ```bash
-   for w in worker1 worker2; do echo "== $w"; ssh $w 'grep -Ec "(vmx|svm)" /proc/cpuinfo; ls -l /dev/kvm'; done
+   for w in worker1 worker2; do echo "== $w"; ssh lab@$w 'grep -Ec "(vmx|svm)" /proc/cpuinfo; ls -l /dev/kvm'; done
    ```
    You should see a number above zero (one per vCPU) and a line like `crw-rw-rw-. 1 root kvm 10, 232 ... /dev/kvm` for each worker. `0` and `No such file or directory` mean nesting isn't reaching the guest: go back to step 1, and check the worker's CPU mode on the host (it should say `host-passthrough`):
    ```bash
@@ -575,11 +575,11 @@ You pinned KubeVirt and CDI in git in weeks 22 and 24 (`clusters/lab-k3s/kubevir
 
    For a fuller check, `virt-host-validate` (from the libvirt client tools) is handy:
    ```bash
-   ssh worker1 'sudo dnf install -y -q libvirt-client && sudo virt-host-validate qemu | grep -E "hardware|/dev/kvm"'
+   ssh lab@worker1 'sudo dnf install -y -q libvirt-client && sudo virt-host-validate qemu | grep -E "hardware|/dev/kvm"'
    ```
    You should see `PASS` on both lines. If `virt-host-validate` isn't found, ask dnf which package has it on your Rocky release:
    ```bash
-   ssh worker1 dnf provides '*/virt-host-validate'
+   ssh lab@worker1 dnf provides '*/virt-host-validate'
    ```
 
 3. **Install KubeVirt and CDI from the pinned files.**
@@ -859,7 +859,7 @@ The cloud-init part installs nginx and the guest agent, as you did for rocky1 in
            - name: data
              dataVolume: {name: nomig-data}
    EOF
-   kubectl -n vms wait vmi nomig --for condition=Ready --timeout=5m
+   kubectl -n vms wait vm nomig --for condition=Ready --timeout=5m
    kubectl -n vms get vmi nomig -o jsonpath='{.status.conditions[?(@.type=="LiveMigratable")]}' | jq
    virtctl -n vms migrate nomig
    ```
@@ -982,10 +982,10 @@ The most common real reason to run VMs on Kubernetes is not "VMs are better". It
 #### The shop and the warehouse
 Picture a modern shop (the containerized app) and an old warehouse (the database in a VM) on the same industrial estate.
 - The shop doesn't care what the warehouse is built from. It just needs an **address** that doesn't change: the Service name `rocky1-db`.
-- The estate has a **gate guard** (NetworkPolicy) who checks every delivery. Since week 25 the guard's rule is "nobody goes anywhere unless listed". So you must list the route in **both** directions: the shop may send out to the warehouse on port 5432 (egress from `notes`), and the warehouse may receive from the shop on port 5432 (ingress to `rocky1`).
+- The estate has a **gate guard** (NetworkPolicy) who checks every delivery. Since week 25 the guard's rule for `vms` is "nobody comes in unless listed" (default deny for ingress), and rocky1 may only send out DNS lookups. Today you also lock down what the shop may send out. So you list the route at **both** ends: the shop may send out to the warehouse on port 5432 (egress from `notes`, plus DNS so it can look up the name), and the warehouse may receive from the shop on port 5432 (ingress to `rocky1`).
 - The warehouse keeps its stock in a separate **storeroom** (the data disk at `/data`), so rebuilding the warehouse building (the root disk or the VM object) doesn't lose the stock.
 
-Where the analogy breaks: the guard in Kubernetes stands at both ends separately. A rule at one end alone isn't enough when both ends are under default deny.
+Where the analogy breaks: the guard in Kubernetes stands at both ends separately. A rule at one end alone isn't enough when both ends are locked down.
 
 #### Why the database goes on the data disk
 In week 24 you gave rocky1 a separate data disk, mounted at `/data`, from a standalone DataVolume. PostgreSQL normally keeps its files in `/var/lib/pgsql/data` on the root disk. Point it at `/data/pgsql` instead, and the database survives deleting and recreating the VM, or even rebuilding the root disk from the image.
@@ -1035,10 +1035,11 @@ If the database ever moved into a pod, you'd point the Service at the new pod (o
 | Idempotent | Safe to run again; the second run changes nothing |
 
 ### Do
-1. **Write and run the setup script.** Switch back to lab-k3s. Save the reference `apps/vms/rocky1/pg-setup.sh` from the end of today (read every line against the annotated version first), then copy it in and run it with a password of your choice:
+1. **Write and run the setup script.** Switch back to lab-k3s. Save the reference `apps/vms/rocky1/pg-setup.sh` from the end of today (read every line against the annotated version first), then copy it in and run it with a password of your choice. Since week 25 Day 5, rocky1's only egress rule is `allow-dns`, so `dnf` can't reach the package mirrors; delete that policy for the install (step 2's `kubectl apply -k` puts it back):
    ```bash
    kubectl config use-context lab-k3s
    cd ~/k8s-lab
+   kubectl -n vms delete networkpolicy allow-dns
    virtctl -n vms scp -i ~/.ssh/id_ed25519 apps/vms/rocky1/pg-setup.sh lab@vm/rocky1:/tmp/
    read -rs APP_PW
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c "sudo APP_PW='$APP_PW' bash /tmp/pg-setup.sh"
@@ -1054,7 +1055,7 @@ If the database ever moved into a pod, you'd point the Service at the new pod (o
    sudo journalctl -u postgresql -n 20
    ```
 
-2. **Add the Service and the two NetworkPolicies.** In `apps/vms/rocky1/`, add `db-svc.yaml`: Service `rocky1-db`, selector `app: rocky1`, port 5432. In `apps/vms/netpol/policies.yaml`, add `rocky1-db` (ingress to `app: rocky1` on TCP 5432 from pods labelled `app: notes`) and `notes-egress` (egress from `app: notes` to `app: rocky1` on TCP 5432). Add the new files to their `kustomization.yaml`, then:
+2. **Add the Service and the two NetworkPolicies.** In `apps/vms/rocky1/`, add `db-svc.yaml`: Service `rocky1-db`, selector `app: rocky1`, port 5432. In `apps/vms/netpol/policies.yaml`, add `rocky1-db` (ingress to `app: rocky1` on TCP 5432 from pods labelled `app: notes`) and `notes-egress` (egress from `app: notes` to `app: rocky1` on TCP 5432, and to CoreDNS on 53 UDP and TCP as in week 25's `allow-dns`). Add `db-svc.yaml` to `apps/vms/rocky1/kustomization.yaml`, then:
    ```bash
    kubectl apply -k apps/vms
    kubectl -n vms get svc rocky1-db
@@ -1062,14 +1063,14 @@ If the database ever moved into a pod, you'd point the Service at the new pod (o
    ```
    You should see the Service with a `10.43.x.x` cluster IP, and one endpoint `10.42.x.x:5432` (rocky1's launcher pod). No endpoints means the selector doesn't match rocky1's template labels. If you kept a `ports:` list on rocky1's masquerade interface after week 25's break-it, add 5432 to it, or the VM never sees the traffic.
 
-3. **Create the Secret and deploy the client.**
+3. **Create the Secret and deploy the client.** Save the reference `deploy.yaml` as `apps/vms/notes/deploy.yaml`, add a `kustomization.yaml` beside it that lists it, and add `notes` to the `resources` of `apps/vms/kustomization.yaml`, so the gate's one command includes the app. Then:
    ```bash
    kubectl -n vms create secret generic notes-db --from-literal=PGPASSWORD="$APP_PW"
    unset APP_PW
    kubectl -n vms apply -f apps/vms/notes/deploy.yaml
    kubectl -n vms logs -f deploy/notes
    ```
-   You should see `CREATE TABLE` once, then a growing number every 5 seconds: `1`, `2`, `3`... `Ctrl+C` to stop following. If you see `db unreachable` with `could not translate host name "rocky1-db"`, DNS is blocked: check `allow-dns` from week 25 covers this pod. `Connection timed out` means a NetworkPolicy is missing (step 2). `password authentication failed` means the Secret doesn't match the password you passed to the script.
+   You should see `CREATE TABLE` once, then a growing number every 5 seconds: `1`, `2`, `3`... `Ctrl+C` to stop following. If you see `db unreachable` with `could not translate host name "rocky1-db"`, DNS is blocked: check `notes-egress` also allows port 53 to CoreDNS. `Connection timed out` means a NetworkPolicy is missing (step 2). `password authentication failed` means the Secret doesn't match the password you passed to the script.
 
 4. **Prove the connection survives VM operations.** Watch the log in one terminal:
    ```bash
@@ -1082,18 +1083,18 @@ If the database ever moved into a pod, you'd point the Service at the new pod (o
    You should see `db unreachable` lines for a minute or so while the guest reboots, then the count carry on from where it was. Now the bigger test: delete the VM object (not its disks) and recreate it from git:
    ```bash
    kubectl -n vms delete vm rocky1
-   kubectl -n vms get dv           # rocky1-root and rocky1-data are still there
+   kubectl -n vms get dv           # rocky1-os and rocky1-files are still there
    kubectl apply -k apps/vms
-   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m
+   kubectl -n vms wait vm rocky1 --for condition=Ready --timeout=10m
    ```
-   You should see the count continue again, not restart at 1. The database files were on `/data`, on the standalone `rocky1-data` DataVolume.
+   You should see the count continue again, not restart at 1. The database files were on `/data`, on the standalone `rocky1-files` DataVolume.
 
 5. **Break it on purpose: lose the label.** Change the pod template label in `apps/vms/notes/deploy.yaml` from `app: notes` to `app: notes2` (change the `selector.matchLabels` too, or the apply is rejected, as you learned in week 1). Apply and watch the log of the new pod:
    ```bash
    kubectl -n vms apply -f apps/vms/notes/deploy.yaml
    kubectl -n vms logs -f deploy/notes
    ```
-   You should see `db unreachable` after a pause, with a timeout error. Neither policy mentions `app: notes2`, so its packets are dropped at both ends. Put `app: notes` back and apply.
+   You should see `db unreachable` after a pause, with a timeout error. `rocky1-db` only admits `app: notes`, so rocky1's end drops the packets. (`notes-egress` no longer selects the pod at all, so its outbound side is open again; the receiving end is enough to block it.) Put `app: notes` back and apply.
 
 6. **Commit.** The password is in the cluster's Secret only, not in git.
    ```bash
@@ -1171,6 +1172,20 @@ spec:
             matchLabels: {app: rocky1}
       ports:
         - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+```
+```yaml apps/vms/notes/kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deploy.yaml
 ```
 ```yaml apps/vms/notes/deploy.yaml
 apiVersion: apps/v1
@@ -1215,11 +1230,11 @@ Through the Service name `rocky1-db` in `PGHOST`, which DNS resolves to the Serv
 :::
 
 :::details Why does the row count survive deleting and recreating the VM?
-PostgreSQL's files are on `/data/pgsql`, on the standalone `rocky1-data` DataVolume, which isn't deleted with the VM object. The recreated VM attaches the same disk, and the systemd drop-in in the guest (on the root disk, also kept) points PostgreSQL at it.
+PostgreSQL's files are on `/data/pgsql`, on the standalone `rocky1-files` DataVolume, which isn't deleted with the VM object. The recreated VM attaches the same disk, and the systemd drop-in in the guest (on the root disk, also kept) points PostgreSQL at it.
 :::
 
 :::details Which two NetworkPolicies does the app's traffic need, and why two?
-`notes-egress` lets the `notes` pod send to rocky1 on 5432, and `rocky1-db` lets rocky1 receive from `notes` on 5432. All pods in `vms` are under default deny in both directions (week 25), and each policy only opens one end.
+`rocky1-db` lets rocky1 receive from `notes` on 5432, which it needs because every pod in `vms` is under default deny for ingress (week 25). `notes-egress` lets the `notes` pod send to rocky1 on 5432 (and to DNS); once an egress policy selects a pod, it may only send what is listed. Each policy opens one end.
 :::
 
 :::details Why `semanage fcontext` plus `restorecon` instead of `chcon`?
@@ -1244,7 +1259,7 @@ Break it into pieces and you can name the file behind each one:
 
 | Gate piece | Where it lives |
 |---|---|
-| imported root disk | `apps/vms/rocky1/root-dv.yaml` (CDI imports the Rocky image) |
+| imported root disk | `apps/vms/rocky1/root-dv.yaml` (CDI imported the Rocky image in week 24; this file cloned that disk) |
 | data disk | `apps/vms/rocky1/data-dv.yaml` |
 | the VM | `apps/vms/rocky1/vm.yaml`, sized by `apps/vms/sizing/` |
 | reachable by name | `apps/vms/rocky1/svc.yaml`, `db-svc.yaml` (and the Ingress) |
@@ -1253,7 +1268,7 @@ Break it into pieces and you can name the file behind each one:
 | one command | `apps/vms/kustomization.yaml` (`kubectl apply -k apps/vms`) |
 
 #### What "recoverable" really means
-The VM object coming back is the easy part. Recoverable means the **data** comes back too. That's why week 24 made the root and data disks standalone DataVolumes, not `dataVolumeTemplates` owned by the VM: deleting the VM doesn't delete them. Today you delete everything *except* the disks and rebuild. (Deleting the disks too would be a different test, "rebuild from nothing", which re-imports the image and needs a backup of `/data`. That's for phase 8.)
+The VM object coming back is the easy part. Recoverable means the **data** comes back too. That's why week 24 made the root and data disks standalone DataVolumes, not `dataVolumeTemplates` owned by the VM: deleting the VM doesn't delete them. Today you delete everything *except* the disks and rebuild. (Deleting the disks too would be a different test, "rebuild from nothing", which needs a way to recreate the root disk and a backup of `/data`. That's week 30.)
 
 #### `kubectl diff`: is the cluster the same as git?
 This command renders your kustomization and asks the API server "what would change if I applied this?":
@@ -1298,7 +1313,7 @@ Next week starts GitOps. Both clusters should be in a state you can describe in 
    kubectl -n vms delete ingress --all
    kubectl -n vms get dv,pvc
    kubectl apply -k apps/vms
-   kubectl -n vms wait vmi rocky1 --for condition=Ready --timeout=10m
+   kubectl -n vms wait vm rocky1 --for condition=Ready --timeout=10m
    ```
    You should see the DataVolumes and PVCs still `Succeeded`/`Bound` after the delete, and the apply recreate the VM, Services and Ingress (`created`) and leave the rest `unchanged`. Use your own Service names if they differ.
 
@@ -1308,7 +1323,7 @@ Next week starts GitOps. Both clusters should be in a state you can describe in 
    kubectl -n vms run gate --rm -it --restart=Never --labels=role=admin --image=busybox -- nc -zv -w 3 rocky1-ssh 22
    kubectl -n vms logs deploy/notes --tail=3
    ```
-   You should see two disks in `lsblk` (the root around 12G and the data disk around 5G) with the data disk mounted on `/data`, week 24's `proof.txt`, then `rocky1-ssh (10.43.x.x:22) open` from a normal pod, and the notes count carrying on above the number you wrote down. (The `role=admin` label is what week 25's `rocky1-ssh` policy allows; the notes app proves `rocky1-db` by name.)
+   You should see the root disk (around 12G) and the data disk (around 5G, or 8G if week 24's expansion worked) in `lsblk`, beside the tiny cloud-init disk, with the data disk mounted on `/data`, week 24's `proof.txt`, then `rocky1-ssh (10.43.x.x:22) open` from a normal pod, and the notes count carrying on above the number you wrote down. (The `role=admin` label is what week 25's `rocky1-ssh` policy allows; the notes app proves `rocky1-db` by name.)
 
    If `/data` is empty or not mounted, check `/etc/fstab` in the guest still has the `virtio-data1` line from week 24, and that the VM's data disk still has `serial: data1`.
 
@@ -1345,7 +1360,7 @@ Anything missing after the re-apply was never committed or isn't listed in a `ku
 ### Check yourself
 
 :::details Could you recover rocky1 and its data from the repo and the NFS server if the VM object were deleted?
-Yes: the VM, Services, Ingress, policies and sizing come from `kubectl apply -k apps/vms`, and the data is on the standalone `rocky1-data` DataVolume backed by `/srv/nfs/k3s`. Only the two Secrets are manual.
+Yes: the VM, Services, Ingress, policies and sizing come from `kubectl apply -k apps/vms`, and the data is on the standalone `rocky1-files` DataVolume backed by `/srv/nfs/k3s`. Only the two Secrets are manual.
 :::
 
 :::details What's still manual in your VM setup, and where will GitOps help?

@@ -344,6 +344,7 @@ A sidecar denial of an authorisation policy is an HTTP **403** with the body `RB
 
 1. **Check mesh-wide access logs are on.** You'll need them to read denials. Week 16 Day 5 already created a Telemetry object called `mesh-default` in `istio-system`. Check it is still there, and rename its file, because week 20 adds tracing to this same object and the shorter name fits better:
    ```bash
+   cd ~/k8s-lab
    kubectl -n istio-system get telemetry mesh-default
    git mv clusters/lab-kubeadm/istio/telemetry-access-logs.yaml clusters/lab-kubeadm/istio/telemetry.yaml
    ```
@@ -420,7 +421,7 @@ A sidecar denial of an authorisation policy is an HTTP **403** with the body `RB
        drills/istio/matrix.sh > drills/istio/matrix-sc.sh
    chmod +x drills/istio/matrix-sc.sh && drills/istio/matrix-sc.sh
    ```
-   Open the new file and check every `kubectl` line now has `-n bookinfo-sc` or `-n outside`; your week 17 script may differ from the one `sed` expects. You should see something like:
+   Open the new file and check every `kubectl` line now has `-n bookinfo-sc` or `-n outside`; your week 17 script may differ from the one `sed` expects. If you copied the self-checking version from week 17 Day 5, its `want` column still holds week 17's answers, so read the `got` column and ignore `MISMATCH` for now. You should see something like:
    ```text Expected output, roughly
    gateway -> productpage       200
    curl -> productpage          403
@@ -588,12 +589,12 @@ When Envoy can't deliver a request, it writes a short **response flag** in the a
    kubectl -n bookinfo-sc delete authorizationpolicy --all
    kubectl -n bookinfo-sc apply -f ~/istio-1.32.*/samples/bookinfo/networking/destination-rule-all.yaml
    cd ~/k8s-lab
-   grep -n 'namespace:' apps/bookinfo/routing/reviews-vs.yaml
-   sed 's/namespace: default/namespace: bookinfo-sc/' apps/bookinfo/routing/reviews-vs.yaml | kubectl apply -f -
+   grep -n 'namespace:' apps/bookinfo/routing/examples/reviews-vs.yaml
+   sed 's/namespace: default/namespace: bookinfo-sc/' apps/bookinfo/routing/examples/reviews-vs.yaml | kubectl apply -f -
    ```
-   If the `grep` printed nothing, your file has no `namespace:` line: apply it with the namespace flag instead:
+   (Week 18 Day 6 moved `reviews-vs.yaml` into `examples/`.) If the `grep` printed nothing, your file has no `namespace:` line: apply it with the namespace flag instead:
    ```bash
-   kubectl -n bookinfo-sc apply -f apps/bookinfo/routing/reviews-vs.yaml
+   kubectl -n bookinfo-sc apply -f apps/bookinfo/routing/examples/reviews-vs.yaml
    ```
    If your week 18 VirtualService file also contains DestinationRules, that's fine. You should see `virtualservice.networking.istio.io/reviews created`.
 
@@ -649,9 +650,9 @@ When Envoy can't deliver a request, it writes a short **response flag** in the a
            - destination: {host: ratings}
    EOF
    kubectl -n bookinfo-sc patch httproute reviews --type=json -p '[{"op":"add","path":"/spec/rules/1/timeouts","value":{"request":"1s"}}]'
-   for i in 1 2 3 4 5 6; do curl -s -o /tmp/page.html -w '%{time_total}s ' http://$GW/productpage; grep -c 'Sorry, product reviews are currently unavailable' /tmp/page.html; done
+   kubectl -n bookinfo-sc exec deploy/curl -- sh -c 'for i in $(seq 30); do curl -s -o /dev/null -w "%{http_code} %{time_total}\n" http://reviews:9080/reviews/1; done' | sort
    ```
-   Each line is the time taken, then `1` if the page shows the reviews error or `0` if not. You should see a mix: requests that go to `reviews-v1` (which never calls `ratings`) are fast and show `0`; requests that go to `reviews-v3` wait for `ratings`, hit the 1-second timeout, and the page shows `1` ("Sorry, product reviews are currently unavailable"). That mix is the lesson: the timeout protects `productpage` from a slow dependency two hops away. Who applied the timeout? `productpage`'s sidecar, because it is the client of `reviews`.
+   Each line is a status code and the time taken; `sort` groups the codes. You should see a mix: most lines are `200` in a few milliseconds, the requests that went to `reviews-v1` (which never calls `ratings`); roughly one in ten is `504` after about `1.0` seconds, the requests that went to `reviews-v3`, which waited for the slow `ratings` and were cut off. That mix is the lesson: the timeout bounds the damage from a slow dependency one hop further on. Who applied the timeout? The `curl` pod's sidecar, because it is the client of `reviews`. (Through the product page you would rarely see the error: `productpage` retries `reviews` once, and the retry usually lands on v1.)
 
 5. **Break it: route to a subset nobody defined.** Remove the HTTPRoute and apply a VirtualService that sends everything to subset `v4`:
    ```bash
@@ -696,7 +697,7 @@ No. The routing decision is made by the caller's sidecar. A caller without a sid
 An IST0101 "referenced host+subset not found" error. The client got a 503, with a response flag in its sidecar's access log saying the route pointed at no usable cluster (`NC`, or `NR` in some releases).
 :::
 
-:::details The page showed "reviews unavailable" only some of the time in step 4. Why not always?
+:::details Only some requests got a 504 in step 4. Why not all of them?
 Only `reviews-v2` and `v3` call `ratings`. Requests the canary sent to `reviews-v1` never touched the delayed service, so they finished within the timeout.
 :::
 
@@ -1140,7 +1141,7 @@ Then `kubectl kustomize apps/bookinfo-sc/sidecar` and `.../ambient` print the tw
 
 ### Do
 
-1. **Restructure the folder.** Move files so that `apps/bookinfo-sc/` has `base/`, `sidecar/` and `ambient/`, each with its own `kustomization.yaml`. The namespace file moves out of `base/` into each overlay, because its labels are what differ. A reference is below. Build both and check they produce valid YAML:
+1. **Restructure the folder.** Move files so that `apps/bookinfo-sc/` has `base/`, `sidecar/` and `ambient/`, each with its own `kustomization.yaml`. The namespace file goes into each overlay, not into `base/`, because its labels are what differ. A reference is below. Build both and check they produce valid YAML:
    ```bash
    kubectl kustomize apps/bookinfo-sc/sidecar | grep -c '^kind:'
    kubectl kustomize apps/bookinfo-sc/ambient | grep -c '^kind:'
@@ -1223,7 +1224,7 @@ If `../routing` is a plain folder without its own `kustomization.yaml`, list the
 :::
 
 ### Break it on purpose
-Roll back to sidecar mode again, but skip deleting the ambient-only objects in step 3, then look at what is left:
+Do this before step 6's clean-up (or re-apply the ambient overlay first). Roll back to sidecar mode again, but skip deleting the ambient-only objects in step 3, then look at what is left:
 
 ```bash
 istioctl analyze -n bookinfo-sc

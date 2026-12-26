@@ -30,14 +30,14 @@ These are the sizes the week pages use. Disk images are thin-provisioned qcow2 o
 A comfortable host has 8 or more cores, 64 GB of RAM and 300 GB of free SSD space under `/var/lib/libvirt/images`, `/srv/nfs` and `/var/lib/rancher`. The busiest moment is the three-control-plane `lab-kubeadm` with Istio running, which needs about 50 GB for the VMs alone.
 
 With 32 GB you can still do the course, but plan around it:
-- run one cluster at a time and shut the other down (`virsh shutdown <vm-name>` for each VM, shown in the block below);
+- run one cluster at a time and shut the other down (`sudo virsh shutdown <vm-name>` for each VM, shown in the block below);
 - give each worker 8 GB instead of 16 GB, and expect Istio and KubeVirt to feel tight;
 - keep `cp2`, `cp3` and `lb1` for the week 9 labs only, then remove them.
 
 To shut a VM down cleanly:
 
 ```bash
-virsh shutdown worker1
+sudo virsh shutdown worker1
 ```
 
 ## Addresses and names
@@ -72,11 +72,15 @@ Fixed addresses on the `lab-iac` network: `iac-cp1` is `192.168.150.11` and `iac
 Naming conventions:
 - Short host names (`cp1`, `worker1`, `iac-cp1`) are written to `infra/hosts` and copied into `/etc/hosts` on the host and in each VM. `cp.lab` is the API endpoint name for `lab-kubeadm`, so it can move from `cp1` to `lb1` without touching kubeconfigs.
 - Application hostnames use `*.lab.test` (for example `rocky1.lab.test`). Add them to the `/etc/hosts` of the machine where you run the browser or `curl`, pointing at the Ingress or Gateway address.
-- kubectl contexts are named after the cluster: `lab-k3s`, `lab-kubeadm`, `lab-iac`.
-- Each VM gets a fixed MAC address so its DHCP reservation survives a rebuild: `52:54:00:6b:00:NN` on `default`, where `NN` is the last octet in hex, and `52:54:00:1a:c0:NN` on `lab-iac`.
+- kubectl contexts are named after the cluster: `lab-k3s`, `lab-kubeadm`, `lab-iac`. The installers use generic names (K3s's is `default`, kubeadm's is `kubernetes-admin@kubernetes`), so each one is renamed when you first set it up: `lab-k3s` in week 1, `lab-kubeadm` in week 8, and `lab-iac` by week 34's kubeconfig script. A K3s reinstall writes `default` again, so rename it after every reinstall.
+- Each VM gets a fixed MAC address so its DHCP reservation survives a rebuild. The two networks spell the last part differently:
+  - on `default` (week 8's scripts): `52:54:00:6b:00:NN`, where `NN` is the address's last number converted to hex, so `cp1` (`.11`) is `52:54:00:6b:00:0b`;
+  - on `lab-iac` (week 34's Terraform): `52:54:00:1a:c0:NN`, where `NN` is the last number copied as it is, so `iac-cp1` (`.11`) is `52:54:00:1a:c0:11` and `iac-w1` (`.21`) is `52:54:00:1a:c0:21`.
 
 ## NFS export for lab-k3s
 Storage weeks (6 and 24) use an NFS export on the host, served to K3s by the NFS CSI driver. The kubeadm cluster gets its own export, `/srv/nfs/kubeadm`, in week 11, and week 9 keeps backups in `/srv/nfs/backups`.
+
+Run these on the host. Stop after the `HOST_IP` line and check it printed your LAN address (for example `192.168.1.50`), not a `10.42.x.x` or `192.168.122.1` one; if it did not, set it by hand (`HOST_IP=192.168.1.50`) before carrying on.
 
 ```bash
 sudo dnf install -y nfs-utils

@@ -165,7 +165,7 @@ Terragrunt runs `tofu` if it finds it on your `PATH`, otherwise `terraform`. If 
    cd ~/k8s-lab && git add iac && git status --short
    git commit -m "feat: first terragrunt unit"
    ```
-   Check the status list doesn't contain `.terragrunt-cache/` or a `terraform.tfstate`. If it does, add `.terragrunt-cache/` and `*.tfstate*` to `.gitignore`, untrack the offending path, and commit again:
+   A `.terraform.lock.hcl` in the unit folder is expected: Terragrunt copies it out of the cache so you can commit it. Check the status list doesn't contain `.terragrunt-cache/` or a `terraform.tfstate`. If it does, add `.terragrunt-cache/` and `*.tfstate*` to `.gitignore`, untrack the offending path, and commit again:
    ```bash
    git rm -r --cached PATH_THAT_SHOULD_NOT_BE_THERE
    ```
@@ -670,7 +670,7 @@ Two flags help while you work: `--source-update` makes Terragrunt download a git
    ```bash
    cd ~/k8s-lab/iac/live/dev && terragrunt run --all -- plan
    ```
-   You should see `No changes` in both units, except perhaps the UI message if you changed its wording. A refactor that changes nothing real should plan clean.
+   You should see `No changes` for the namespace. Podinfo should be clean too, except for the message if the shared wording differs from Day 3's (the reference's does, so expect that one change). Apart from that, a refactor that changes nothing real should plan clean.
 
 2. **Tag the module and push.**
    ```bash
@@ -877,7 +877,7 @@ In 2025 Terragrunt redesigned its CLI. Old posts are still useful if you transla
 
 3. **See a whole environment's outputs.**
    ```bash
-   terragrunt run --all -- output
+   cd ~/k8s-lab/iac/live/dev && terragrunt run --all -- output
    ```
    You should see each unit's outputs (`name`, `quota_enabled`, then `namespace`, `release`), each line prefixed with the unit it came from.
 
@@ -894,10 +894,10 @@ In 2025 Terragrunt redesigned its CLI. Old posts are still useful if you transla
 
 5. **Break it: old forms and a failing hook.**
    ```bash
-   terragrunt run-all plan
-   terragrunt plan --terragrunt-non-interactive
+   cd ~/k8s-lab/iac/live/dev && terragrunt run-all plan
+   cd namespace && terragrunt plan --terragrunt-non-interactive
    ```
-   Record what *your* version says for each: a deprecation warning that still runs, or an error naming the new form. Both are fine; the point is to recognise the message. Then make the hook fail: set `execute = ["false"]` (the `false` command always exits 1) and apply dev again. You should see the apply succeed, then an error that the hook `helm_status` failed, and the unit reported as failed. What it teaches: a failing after-hook marks the run failed even though Terraform's changes were made. Fix the hook.
+   Record what *your* version says for each: a deprecation warning that still runs, or an error naming the new form. Both are fine; the point is to recognise the message. Then make the hook fail: set `execute = ["false"]` (the `false` command always exits 1) and apply dev again with `terragrunt run --all -- apply` from `iac/live/dev`. You should see the apply succeed, then an error that the hook `helm_status` failed, and the unit reported as failed. What it teaches: a failing after-hook marks the run failed even though Terraform's changes were made. Fix the hook.
 
 6. **Commit.**
    ```bash
@@ -985,7 +985,7 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
 | Idempotent | Running it again changes nothing; a clean second plan proves it |
 
 ### Do
-1. **Change the module; dev follows.** Add a `color` input to the podinfo module, mapped to the chart's `ui.color` value, default `"#34577c"` (reference below). Add `v0.2.0: color input` to the module README's changelog and commit. Then:
+1. **Change the module; dev follows.** Add a `color` input to the podinfo module, mapped to the chart's `ui.color` value, default `"#2e7d32"`, a green (reference below). The module has no README yet, so add `iac/modules/podinfo/README.md` like the one from week 32: purpose, inputs and outputs, and a `## Changelog` with `v0.1.0: first version` and `v0.2.0: color input`. Commit both. Then:
    ```bash
    cd ~/k8s-lab/iac/live/dev && terragrunt run --all -- plan
    ```
@@ -994,7 +994,7 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
    terragrunt run --all -- apply                                   # y
    kubectl --context lab-k3s -n dev-podinfo port-forward svc/podinfo 9898:9898
    ```
-   Open `http://localhost:9898` (from the host, or through an SSH tunnel). The page background should be the new blue. `Ctrl+C` stops the port-forward.
+   Open `http://localhost:9898` (from the host, or through an SSH tunnel). The page background should now be green instead of podinfo's default blue. `Ctrl+C` stops the port-forward.
 
 2. **Tag and promote.**
    ```bash
@@ -1021,11 +1021,14 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
    ```
    You should see the destroy run podinfo units before namespace units, then four state Secrets still listed, then the apply in forward order. The final plan should say `No changes` for all four units. Write both times in your notes. If a unit isn't clean on the second plan, read what it wants to change: often a default the provider fills in that your module doesn't set, which you then set explicitly.
 
-4. **Write the README.** Create `iac/live/README.md`: the folder layout, how to add a unit, how state Secrets are named, how to promote a module version, and the commands from step 3.
+4. **Write the README.** Create `iac/live/README.md`: the folder layout, how to add a unit, how state Secrets are named, how to promote a module version, and the commands from step 3. Commit it now, before the next step's throwaway commit:
+   ```bash
+   cd ~/k8s-lab && git add iac/live/README.md && git commit -m "docs: terragrunt live readme"
+   ```
 
 5. **Break it: a dependency loop.** Make a throwaway commit that adds a `dependency "podinfo" { config_path = "../podinfo" }` block to `dev/namespace/terragrunt.hcl`:
    ```bash
-   cd ~/k8s-lab && git add iac && git commit -m "tmp: cycle"
+   cd ~/k8s-lab && git add iac/live/dev/namespace && git commit -m "tmp: cycle"
    cd iac/live/dev && terragrunt run --all -- plan
    ```
    You should see an error about a dependency cycle between `dev/namespace` and `dev/podinfo` (wording varies, roughly `Found a dependency cycle between modules`). The "A" in DAG means no loops: Terragrunt can't decide which goes first. Drop the commit:
@@ -1049,7 +1052,7 @@ Terragrunt also has **explicit stacks**: a `terragrunt.stack.hcl` file that *gen
 ```hcl iac/modules/podinfo (changes)
 variable "color" {
   type    = string
-  default = "#34577c"
+  default = "#2e7d32"
 }
 
 resource "helm_release" "this" {

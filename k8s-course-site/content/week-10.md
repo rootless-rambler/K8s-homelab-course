@@ -131,7 +131,7 @@ Run these from the Rocky host unless a step says `ssh`.
    worker1   v1.36.4   containerd://2.x.x
    worker2   v1.36.4   containerd://2.x.x
    ```
-   How to read it: "Server Version" is the API server. Every kubelet matches it today. Write these numbers into `notes/week-10.md` under "before". If the backup listing shows no new file, check the service and fix that before going on:
+   How to read it: "Server Version" is the API server. "Client Version" is the kubectl on your host, so it may differ from the server by one minor. Every kubelet matches the server today. Write these numbers into `notes/week-10.md` under "before". If the backup listing shows no new file, check the service and fix that before going on:
    ```bash
    ssh lab@cp1 'systemctl status etcd-backup.service --no-pager'
    ```
@@ -208,13 +208,21 @@ Run these from the Rocky host unless a step says `ssh`.
    kubectl drain <that-worker> --ignore-daemonsets --delete-emptydir-data --force
    kubectl get pod lonely
    ```
-   You get `NotFound`: it is gone for good. Uncordon the node afterwards with `kubectl uncordon <that-worker>`. The lesson: in real clusters, bare pods are a maintenance trap; run things under a Deployment.
+   You get `NotFound`: it is gone for good. Uncordon the node afterwards:
+   ```bash
+   kubectl uncordon <that-worker>
+   ```
+   The lesson: in real clusters, bare pods are a maintenance trap; run things under a Deployment.
 
 6. **Write the drill and commit.** Write `drills/maintenance/01-drain-blocked.md` with four headings: *Setup* (the commands from step 4 that create the problem), *Task* ("drain worker2 without deleting the PDB"), *Check* (`kubectl get nodes` shows worker2 drained, `keepup` still has 3 or more Ready) and *Budget* (5 minutes). Put the fix in `drills/solutions/maintenance/01-drain-blocked.md`. Then:
    ```bash
    git add drills && git commit -m "drill: drain blocked by a PDB"
    ```
-   Leave `keepup` and its PDB running (with `minAvailable: 3` and 4 replicas, as at the start of step 4): Days 2 and 3 use them.
+   Leave `keepup` and its PDB running with 4 replicas and `minAvailable: 3`, as in step 2: Days 2 and 3 use them. If you fixed step 4 by scaling up, scale back:
+   ```bash
+   kubectl scale deploy keepup --replicas=4
+   kubectl patch pdb keepup -p '{"spec":{"minAvailable":3}}'
+   ```
 
 :::details Stuck? Reference solution for the PDB as YAML
 ```yaml pdb.yaml
@@ -373,7 +381,7 @@ Keep two terminals open: **Terminal A** on the Rocky host, **Terminal B** logged
    ```bash
    sudo kubeadm upgrade apply v1.37.1
    ```
-   Type `y` at the prompt. It takes several minutes. You should see it work through each component (`[upgrade/staticpods] ... Moving new manifest to "/etc/kubernetes/manifests/kube-apiserver.yaml"` and so on) and finish with a line containing `SUCCESS!` and the new version. Meanwhile, Terminal A keeps showing four `Running` pods: that is HAProxy routing around `cp1`. If `apply` fails, read the last lines: it rolls the failed component back by itself, and a common cause is an image pull timeout. Re-run the same command.
+   Type `y` at the prompt. It takes several minutes. You should see it work through each component (`[upgrade/staticpods] ... Moving new manifest to "/etc/kubernetes/manifests/kube-apiserver.yaml"` and so on) and finish with a line containing `SUCCESS!` and the new version. Meanwhile, Terminal A's `watch` keeps updating and keeps showing four `Running` pods: the pods never needed `cp1`, and the updates keep coming because HAProxy sends `kubectl` to `cp2` and `cp3`. If `apply` fails, read the last lines: it rolls the failed component back by itself, and a common cause is an image pull timeout. Re-run the same command.
 
 6. **Drain `cp1`, upgrade its kubelet and kubectl, restart, uncordon.**
    ```bash
@@ -551,7 +559,7 @@ Run everything from the Rocky host, in `~/k8s-lab`. Keep the `watch kubectl get 
    ```
    Calico pods sometimes restart once while nodes change and settle by themselves within a minute or two.
 
-6. **Make new nodes default to the new minor.** In `infra/node-prep.sh` change `K8S_MINOR=${K8S_MINOR:-v1.36}` to `v1.37`, and do the same in `infra/build-lab-kubeadm.sh`. Otherwise the next rebuild or replacement node would come up a minor behind. Record in `notes/week-10.md` how long each node took.
+6. **Make new nodes default to the new minor.** In `infra/node-prep.sh` change `K8S_MINOR=${K8S_MINOR:-v1.36}` to `v1.37`, and do the same in `infra/build-lab-kubeadm.sh`. Otherwise the next rebuild or replacement node would come up a minor behind. The add-ons stage needs no change: it reads the etcd version from the cluster. Record in `notes/week-10.md` how long each node took.
 
 7. **Commit.**
    ```bash
@@ -679,11 +687,11 @@ Each kubelet has a client certificate (its passport to the API server) in `/var/
    super-admin.conf           Dec 16, 2027 19:02 UTC   364d            ca                      no
 
    CERTIFICATE AUTHORITY   EXPIRES                  RESIDUAL TIME   EXTERNALLY MANAGED
-   ca                      Dec 10, 2035 18:40 UTC   8y              no
-   etcd-ca                 Dec 10, 2035 18:40 UTC   8y              no
-   front-proxy-ca          Dec 10, 2035 18:40 UTC   8y              no
+   ca                      Dec 10, 2036 18:40 UTC   9y              no
+   etcd-ca                 Dec 10, 2036 18:40 UTC   9y              no
+   front-proxy-ca          Dec 10, 2036 18:40 UTC   9y              no
    ```
-   How to read it: the top table is the one-year certificates (yesterday's upgrade reset them to about 364 days). The bottom is the CAs, dated from week 8. `super-admin.conf` only exists on `cp1`, the node where you ran `kubeadm init`. Now the kubelet:
+   How to read it: the top table is the one-year certificates (the Day 2 upgrade reset `cp1`'s to about 364 days). The bottom is the CAs, dated from week 8. `super-admin.conf` only exists on `cp1`, the node where you ran `kubeadm init`. Now the kubelet:
    ```bash
    ssh lab@worker1 'sudo ls -l /var/lib/kubelet/pki/; sudo openssl x509 -in /var/lib/kubelet/pki/kubelet-client-current.pem -noout -subject -enddate'
    ```
@@ -738,12 +746,12 @@ Each kubelet has a client certificate (its passport to the API server) in `/var/
    ```
    You should see an error naming the file, something like `open /etc/kubernetes/pki/apiserver.crt: no such file or directory`. From the host, `kubectl get nodes` still works: HAProxy routes around `cp3`. That's HA hiding a fault, which is good for users and bad for noticing.
 
-   **Fix it, the hard way** (as if the files were truly lost). On the host, export the cluster's kubeadm settings and copy them to `cp3`:
+   **Fix it, the hard way** (as if the files were truly lost). In a second terminal on the host (or leave `cp3` with `exit` first), export the cluster's kubeadm settings and copy them to `cp3`:
    ```bash
    kubectl -n kube-system get cm kubeadm-config -o jsonpath='{.data.ClusterConfiguration}' > ~/cc.yaml
    scp ~/cc.yaml lab@cp3:/tmp/cc.yaml
    ```
-   Then on `cp3`:
+   Then back on `cp3` (`ssh lab@cp3` again if you left it):
    ```bash
    sudo kubeadm init phase certs apiserver --config /tmp/cc.yaml
    sudo openssl x509 -in /etc/kubernetes/pki/apiserver.crt -noout -ext subjectAltName
@@ -893,7 +901,7 @@ A brand new VM with the old name joins exactly like the first time: fresh token,
    kubectl describe node worker1 | grep -A2 -i taints
    kubectl get pods -l app=keepup -o wide -w
    ```
-   You should see taints like `node.kubernetes.io/unreachable:NoExecute` and `node.kubernetes.io/unreachable:NoSchedule`. About five minutes after `NotReady`, the `keepup` pods on `worker1` go `Terminating` and new ones appear on `worker2`. Write both times in `notes/week-10.md` next to the settings that control them (`--node-monitor-grace-period`, and the 300-second default toleration). During those five minutes, `keepup` ran with fewer pods: that's the price of not draining first.
+   You should see taints like `node.kubernetes.io/unreachable:NoExecute` and `node.kubernetes.io/unreachable:NoSchedule`. About five minutes after `NotReady`, the `keepup` pods on `worker1` go `Terminating` and new ones appear on `worker2`. Write both times in `notes/week-10.md` next to the settings that control them (`--node-monitor-grace-period`, and the 300-second default toleration). During those five minutes, `keepup` had only the pods running on `worker2`; step 1 moved them all to `worker1`, so probably none. That's the price of not draining first.
 
 4. **Replace it with a brand new VM** instead of repairing it, and time the whole thing:
    ```bash
@@ -902,7 +910,7 @@ A brand new VM with the old name joins exactly like the first time: fresh token,
    infra/create-vm.sh worker1 4 16384 60 21
    ssh-keygen -R worker1; ssh-keygen -R 192.168.122.21
    ```
-   Then prepare and join it exactly as in week 8: wait for cloud-init, copy `infra/hosts` and `infra/node-prep.sh`, run node-prep as a worker (it now defaults to v1.37), and join with a fresh token. Step 6 turns this into a script, so writing it out by hand once now is the point. If `ssh` asks you to confirm a new host key, that's expected after the `ssh-keygen -R`; type `yes`. Once `worker1` is `Ready`, the stuck `Terminating` pods are gone too.
+   Then prepare and join it exactly as in week 8: wait for cloud-init, copy `infra/hosts` and `infra/node-prep.sh`, run node-prep as a worker (it now defaults to v1.37), and join with a fresh token. Step 6 turns this into a script, so writing it out by hand once now is the point. If `ssh` asks you to confirm a new host key, that's expected after the `ssh-keygen -R`; type `yes`. The stuck `Terminating` pods disappeared when you deleted the old Node object.
 
 5. **Check the cluster is clean.**
    ```bash
@@ -981,9 +989,9 @@ The phase 3 gate (week 12, Day 6) has four parts: build a fresh cluster from the
 A rehearsal is like a fire drill. Nobody learns anything new in a fire drill; you find out which door is locked. Here, every time you stop to search for a command, that's a missing line in a runbook or script. Write it down and fix the runbook afterwards.
 
 #### Single control plane today, on purpose
-Build today's cluster with **one** control plane (`HA=0`). The restore you practised in week 9 was the single-member kind, which is also the exam-style task. Restoring a three-member etcd cluster is a different, longer procedure. You'll rebuild the normal HA cluster at the end, because phase 5 needs it.
+Build today's cluster with **one** control plane (`HA=0`). The restore you practised in week 9 was the single-member kind, which is also the exam-style task. Restoring a three-member etcd cluster is a different, longer procedure. You'll rebuild the normal HA cluster at the end, because weeks 11 and 12 and phase 5 use it.
 
-In the `HA=0` build there's no `lb1`, so `cp.lab` must point at `cp1` (`192.168.122.11`) in `infra/hosts` and in the host's `/etc/hosts`, as it did before week 9 Day 4. Check this before you start the timer, or `kubeadm init` and your kubeconfig will point at a load balancer that doesn't exist.
+In the `HA=0` build there's no `lb1`, so `cp.lab` must point at `cp1` (`192.168.122.11`) in `infra/hosts` and in the host's `/etc/hosts`, as it did before week 9 Day 4. Check this before you start the timer (step 1 shows how), or `kubeadm init` and your kubeconfig will point at a load balancer that doesn't exist.
 
 #### Why restore *before* you upgrade
 You might expect to snapshot, upgrade, then restore. Think about what's inside the snapshot: not just your Deployments, but kubeadm's own records, such as the `kubeadm-config` ConfigMap saying "this cluster is v1.36" and the kube-proxy DaemonSet with the v1.36 image. Restoring a pre-upgrade snapshot onto upgraded nodes rolls those records back too, while the static pod files and kubelets on disk stay on v1.37. You'd get a confusing half-and-half cluster. So today, as in the real gate, you **restore first, then upgrade**. The lesson for real life: take a fresh snapshot right before an upgrade, and if the upgrade goes badly, restoring it means also putting the old packages and manifests back.
@@ -1012,20 +1020,25 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
    ```bash
    grep cp.lab infra/hosts /etc/hosts
    ```
+   Both lines must start with `192.168.122.11`. If they still show `192.168.122.10 lb1 cp.lab`, move the name back (the reverse of week 9 Day 4 step 2):
+   ```bash
+   sed -i -e 's/^192.168.122.10 lb1 cp.lab/192.168.122.10 lb1/' -e 's/^192.168.122.11 cp1$/192.168.122.11 cp1 cp.lab/' infra/hosts
+   sudo sed -i -e 's/ lb1 cp.lab/ lb1/' -e 's/ cp1$/ cp1 cp.lab/' /etc/hosts
+   ```
 
 2. **Stage 1: build at the old minor** (start the timer):
    ```bash
-   K8S_MINOR=v1.36 CALICO=<your-calico-version> HA=0 infra/build-lab-kubeadm.sh
+   K8S_MINOR=v1.36 HA=0 infra/build-lab-kubeadm.sh
    ```
-   Merge the kubeconfig as the script tells you (week 8 Day 3 step 4), then `infra/verify.sh`. Stop the timer when `verify.sh` passes. You should see three nodes `Ready` on v1.36. If the build stops part way, the last lines say which stage failed; fix the script, not just the cluster, then destroy and start again. That's the whole point.
+   The script reads the Calico version from `infra/kubeadm/calico-version`. Merge the kubeconfig as the script tells you (week 8 Day 3 step 5), then `infra/verify.sh`. Stop the timer when `verify.sh` passes. You should see three nodes `Ready` on v1.36. If the build stops part way, the last lines say which stage failed; fix the script, not just the cluster, then destroy and start again. That's the whole point.
 
-3. **Stage 2: snapshot and restore** (start the timer). Set up the markers:
+3. **Stage 2: snapshot and restore** (start the timer). The build script's add-ons stage (week 9 Day 1 step 8) has already put `etcdctl`, `etcdutl` and `~/etcd.env` on the fresh `cp1`; if `ssh lab@cp1 etcdutl version` says "command not found", that's a script gap to fix before you go on. Don't source `~/etcd.env` today, though: the snapshot command types the four flags out in full, exactly as an exam would make you. Set up the markers:
    ```bash
    kubectl create deploy gate-before --image=nginx:stable
    ssh lab@cp1 'sudo mkdir -p /var/backups/etcd; sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save /var/backups/etcd/gate.db && sudo etcdutl snapshot status /var/backups/etcd/gate.db -w table'
    kubectl create deploy gate-after --image=nginx:stable
    ```
-   (`~/etcd.env` won't exist on a fresh VM, so this types the four flags out in full, exactly as an exam would make you. A fresh `cp1` also has no `etcdctl` or `etcdutl` yet, so install them first as in week 9 Day 1 step 2. Better still, add that step to `infra/build-lab-kubeadm.sh` so the next rebuild has them.) You should see `Snapshot saved at /var/backups/etcd/gate.db` and a status table with a hash, revision and key count. Now restore it from your week 9 runbook, without looking at this page. Prove it:
+   You should see `Snapshot saved at /var/backups/etcd/gate.db` and a status table with a hash, revision and key count. Now restore it from your week 9 runbook, without looking at this page. Prove it:
    ```bash
    kubectl get deploy
    ```
@@ -1037,17 +1050,20 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
    ```
    Your restore in step 3 already created `/var/lib/etcd-restore`, so this time it exists. You should see etcdutl refuse with an error saying the data directory already exists (the exact wording varies by etcd version). What this teaches: etcdutl never writes into an existing data directory, which protects you from mixing old and new data. A second restore always needs a new directory name, for example `/var/lib/etcd-restore2`, and the `hostPath` in `etcd.yaml` changed to match.
 
-5. **Stage 3: upgrade to v1.37** (start the timer), using only your runbook and `infra/upgrade/upgrade-node.sh`:
+5. **Stage 3: upgrade to v1.37.** First recreate `keepup` and its PDB from Day 1, so you can prove nothing went down. Then start the timer and upgrade using only your runbook and `infra/upgrade/upgrade-node.sh`:
    - on `cp1`: repo file, kubeadm, `kubeadm upgrade plan`, `kubeadm upgrade apply`, drain, kubelet and kubectl, uncordon;
    - then `infra/upgrade/upgrade-node.sh worker1 v1.36 v1.37` and the same for `worker2`.
 
-   Before you start, recreate `keepup` and its PDB from Day 1 so you can prove nothing went down. Stop the timer when `kubectl get nodes` shows everything on v1.37 and `sudo kubeadm upgrade plan` on `cp1` says there's nothing newer in this minor to apply.
+   Stop the timer when `kubectl get nodes` shows everything on v1.37 and `sudo kubeadm upgrade plan` on `cp1` says there's nothing newer in this minor to apply.
 
-6. **Rebuild the normal cluster.** Destroy the rehearsal cluster again, point `cp.lab` back at `lb1` (`192.168.122.10`), and build the HA cluster at the new minor, because Istio in phase 5 runs on it:
+6. **Rebuild the normal cluster.** Destroy the rehearsal cluster again, point `cp.lab` back at `lb1` (`192.168.122.10`), and build the HA cluster at the new minor, because weeks 11 and 12 and Istio in phase 5 run on it:
    ```bash
-   K8S_MINOR=v1.37 CALICO=<your-calico-version> HA=1 infra/build-lab-kubeadm.sh
+   K8S_MINOR=v1.37 HA=1 infra/build-lab-kubeadm.sh
    ```
-   Delete the old context, user and cluster entries as in step 1, merge the new kubeconfig, run `infra/verify.sh`, and reinstall the etcd backup timer on `cp1` from week 9 Day 6.
+   Delete the old context, user and cluster entries as in step 1, merge the new kubeconfig and run `infra/verify.sh`. There's nothing to reinstall: the add-ons stage has already put back the etcd tools and the backup timer on `cp1`. Check the timer has a `NEXT` run time:
+   ```bash
+   ssh lab@cp1 systemctl list-timers etcd-backup.timer
+   ```
 
 7. **Write up, commit, push, open a pull request and merge.** In `notes/week-10.md`: the three stage times, the tally of lookups, and for each lookup the line you added to a runbook. Then:
    ```bash
@@ -1064,18 +1080,20 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
 ```bash
 ssh lab@cp1
 sudo etcdutl snapshot status /var/backups/etcd/gate.db -w table               # check the file first
-sudo mv /etc/kubernetes/manifests/kube-apiserver.yaml /root/                  # stop writers
-sudo etcdutl snapshot restore /var/backups/etcd/gate.db --data-dir /var/lib/etcd-restore
+sudo mkdir -p /root/hold                                                      # stop the writers
+sudo mv /etc/kubernetes/manifests/{kube-apiserver,kube-controller-manager,kube-scheduler}.yaml /root/hold/
+sudo etcdutl snapshot restore /var/backups/etcd/gate.db --data-dir /var/lib/etcd-restore \
+  --name cp1 --initial-cluster cp1=https://192.168.122.11:2380 \
+  --initial-advertise-peer-urls https://192.168.122.11:2380
 sudo sed -i 's#path: /var/lib/etcd$#path: /var/lib/etcd-restore#' /etc/kubernetes/manifests/etcd.yaml
 sudo grep -n -A1 hostPath /etc/kubernetes/manifests/etcd.yaml                 # only etcd-data changed
 sleep 30; sudo crictl ps --name etcd                                          # a new etcd container
-sudo mv /root/kube-apiserver.yaml /etc/kubernetes/manifests/                  # start the API server
+sudo mv /root/hold/*.yaml /etc/kubernetes/manifests/                          # start the writers
+sudo systemctl restart kubelet
 exit
 kubectl get deploy                                                            # gate-before yes, gate-after no
-kubectl -n kube-system delete pod -l component=kube-controller-manager
-kubectl -n kube-system delete pod -l component=kube-scheduler
 ```
-Why each line: the API server is stopped so nothing writes to the old data mid-swap; the restore builds a brand new directory; editing the manifest makes the kubelet restart etcd on it; the controller manager and scheduler are restarted because they cached the pre-restore state in memory.
+Why each line: the API server, controller manager and scheduler are stopped so nothing writes to the old data mid-swap and nothing acts on cached pre-restore state; the restore builds a brand new directory with the same member name and peer address etcd already had; editing the manifest makes the kubelet restart etcd on it. It is the week 9 Day 2 procedure, unchanged.
 :::
 
 :::details Worked answer: the upgrade order on a one-control-plane cluster (stage 3)

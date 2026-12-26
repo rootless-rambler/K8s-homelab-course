@@ -3,7 +3,7 @@ phase: 7
 name: GitOps
 weeks: Weeks 27 to 30
 span: 4
-cluster: both clusters
+cluster: lab-k3s and lab-kubeadm
 title: Make git the source of truth and rebuild everything from it
 art: p7
 cka: no
@@ -70,7 +70,7 @@ Docs: kubeconform grevert
 ```bash Install Argo CD
 kubectl create namespace argocd
 kubectl apply -n argocd --server-side --force-conflicts \
-  -f https://raw.githubusercontent.com/argoproj/argo-cd/<pinned-version>/manifests/install.yaml   # pin a release tag, not stable
+  -f clusters/lab-k3s/argocd/install.yaml   # downloaded for one release tag (week 27 Day 1), never stable
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 kubectl -n argocd port-forward svc/argocd-server 8080:443
 ```
@@ -93,25 +93,31 @@ spec:
     syncOptions: [CreateNamespace=true]
 ```
 
-```bash Make an age key
+```bash Seal a Secret for lab-k3s (Sealed Secrets)
+kubectl create secret generic db-secret -n db --from-literal=POSTGRES_PASSWORD="$PW" \
+  --dry-run=client -o yaml | kubeseal --format yaml > apps/db/overlays/lab-k3s/db-secret.sealed.yaml
+```
+
+```bash Make age keys for lab-kubeadm (SOPS): one for the cluster, one for you
 mkdir -p ~/.config/sops/age
+age-keygen -o ~/.config/sops/age/lab-kubeadm.txt
 age-keygen -o ~/.config/sops/age/keys.txt
 ```
 
-Put the public key it prints into `.sops.yaml` at the repo root:
+Put both public keys into `.sops.yaml` at the repo root:
 
 ```yaml .sops.yaml
 creation_rules:
-  - path_regex: .*secret.*\.yaml$
+  - path_regex: (clusters/lab-kubeadm/|apps/.*/overlays/lab-kubeadm/).*\.enc\.yaml$
     encrypted_regex: ^(data|stringData)$
-    age: age1yourpublickey...
+    age: age1clusterpublickey...,age1yourpublickey...
 ```
 
 Then encrypt the secret file and commit it:
 
 ```bash Encrypt and commit
-sops --encrypt --in-place apps/db/overlays/lab-k3s/db-secret.yaml
-git add apps/db && git commit -m "feat: encrypted db secret"
+sops --encrypt --in-place apps/web/overlays/lab-kubeadm/web-token.enc.yaml
+git add apps/web && git commit -m "feat: encrypted web token"
 ```
 
 ```bash Validate before merge, roll back after

@@ -55,13 +55,13 @@ Recall how Istio decides on a request when several AuthorizationPolicies apply t
 So a DENY that matches always wins, however clearly an ALLOW policy permits the same request. Someone adds a "hardening" DENY, and a path that was working silently starts returning 403. Nothing is invalid, so `istioctl analyze` stays quiet. The evidence is in the 403s and in listing every policy that applies.
 
 #### Fault 2: a route that names the wrong thing
-An HTTPRoute for the mesh attaches to a Service through `parentRefs`. If the name there is wrong (`review` instead of `reviews`), the route attaches to nothing. There is no error at request time: traffic carries on exactly as before, so a canary "does nothing". The evidence is in the route's own **status**, which says whether each parent was accepted, and sometimes in `istioctl analyze`.
+An HTTPRoute for the mesh attaches to a Service through `parentRefs`. If the name there is wrong (`review` instead of `reviews`), the route attaches to nothing. There is no error at request time: traffic flows as if the route weren't there, so the Service spreads requests over every version and the change you meant to make "does nothing". You notice it only if you check where traffic actually goes. The evidence for *why* is in the route's own **status**, which says whether each parent was accepted, and sometimes in `istioctl analyze`.
 
 #### Fault 3: a client that isn't in the mesh
 A policy can name `cluster.local/ns/frontend/sa/curl` as allowed. But that identity only exists if the `frontend` pod is in the mesh, because the identity comes from a certificate that ztunnel (or a sidecar) presents for it. A pod in a namespace that isn't enrolled sends plain text, which the mesh-wide STRICT mTLS refuses before any policy is checked. The evidence: a reset (`000`), not a 403, and `istioctl ztunnel-config workloads` showing the pod as `TCP` instead of `HBONE`.
 
 #### Hiding the answer
-If the script printed "broken: wronghost", you'd know the answer before you started. So it prints only a short code that's the same each time for the same scenario, plus, where the symptom isn't visible on its own, a **task** an operator might be given ("all `reviews` traffic should go to v3"). A short checksum of the scenario name makes the code, and it always gives the same number for the same name. You can try it:
+If the script printed "broken: wronghost", you'd know the answer before you started. So it prints only a short code that's the same each time for the same scenario, plus, where the symptom isn't visible on its own, a **task** an operator might be given ("`reviews` is pinned to v2: every page should show black stars"). A short checksum of the scenario name makes the code, and it always gives the same number for the same name. You can try it:
 
 ```bash
 printf '%s' wronghost | cksum
@@ -89,7 +89,7 @@ printf '%s' wronghost | cksum
 
 2. **Write the script.** Create `drills/istio/breakfix.sh` with a `case` for each scenario and a `reset`. Try writing it yourself from the descriptions above first; the reference is below. The three scenarios:
    - `conflict`: a DENY policy on `reviews` for GET from `productpage`, contradicting week 17's ALLOW.
-   - `wronghost`: an HTTPRoute that should send all `reviews` traffic to `reviews-v3`, but whose `parentRefs` names Service `review`.
+   - `wronghost`: someone pins `reviews` to `reviews-v2` (black stars) while v3 is investigated. The script deletes week 18's canary route `reviews`, so nothing else can mask the fault, and applies a replacement HTTPRoute `reviews-pin-v2` whose `parentRefs` names Service `review`.
    - `unlabelled`: a namespace `frontend` with a `curl` client that a new policy allows to reach `productpage`, but the namespace isn't enrolled in ambient.
 
    Make it executable:
@@ -105,14 +105,40 @@ printf '%s' wronghost | cksum
    istioctl analyze -A
    drills/istio/breakfix.sh reset
    ```
-   (Set `GW` as in week 20 if needed.) For `conflict` you should see the reviews error on every page load, and `analyze` reporting nothing: the configuration is valid, just contradictory. For `wronghost`, check the route's status:
+   (Set `GW` as in week 20 if needed.) For `conflict` you should see the reviews error on every page load, and `analyze` reporting nothing: the configuration is valid, just contradictory.
+
+   For `wronghost` you need to see which `reviews` version serves real page loads. `split.sh` can't tell you: the restored week 17 policies don't let `curl` call `reviews` directly (your matrix says `403`). So measure what users see, the stars on the product page: v1 shows no stars, v2 black stars, v3 red stars. Write this script; Days 5 and 6 use it too:
+   ```bash drills/istio/split-gw.sh
+   #!/bin/bash
+   # Usage: [NS=gate] drills/istio/split-gw.sh [count]   which reviews version served each page, via the ingress gateway
+   NS=${NS:-default}; N=${1:-50}
+   GW=$(kubectl -n $NS get svc bookinfo-gateway-istio -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+   for i in $(seq $N); do
+     p=$(curl -s -m 5 http://$GW/productpage)
+     if   echo "$p" | grep -q 'color="red"';   then echo "v3 (red stars)"
+     elif echo "$p" | grep -q 'color="black"'; then echo "v2 (black stars)"
+     else echo "v1 (no stars) or error"; fi
+   done | sort | uniq -c
+   ```
+   ```bash
+   chmod +x drills/istio/split-gw.sh && drills/istio/split-gw.sh 30
+   ```
+   You should see `30 v3 (red stars)`: week 18's canary, committed at 100% v3. If you get 30 "v1 or error", open one page (`curl -s http://$GW/productpage | grep -i star | head`) and check how your Bookinfo version marks the star colour, then adjust the two `grep` patterns. Now break it, measure, and read the routes and their status:
    ```bash
    drills/istio/breakfix.sh wronghost
-   drills/istio/split.sh
-   kubectl get httproute reviews-v3-preview -o jsonpath='{range .status.parents[*]}{.parentRef.name}: {range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'
-   drills/istio/breakfix.sh reset
+   drills/istio/split-gw.sh 30
+   kubectl get httproute
+   kubectl get httproute reviews-pin-v2 -o jsonpath='{range .status.parents[*]}{.parentRef.name}: {range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'
    ```
-   `split.sh` is blocked by the restored week 17 policies (your matrix says whether `curl` may call `reviews`), so you may only see failures there; the route status is the real evidence. You should see the parent `review` with `Accepted=False` (or no status at all, which is just as telling). For `unlabelled`:
+   The task says every page should show black stars, but you should see a mix of all three, roughly 10 each: with no route attached to `reviews`, the Service spreads requests over every version. `kubectl get httproute` lists `reviews-pin-v2` and no `reviews`, and its status shows the parent `review` with `Accepted=False` (or no status at all, which is just as telling: nothing accepted it). Before you reset, try the fix: point the route at the real Service, then check the status and the stars again:
+   ```bash
+   kubectl patch httproute reviews-pin-v2 --type=json -p '[{"op":"replace","path":"/spec/parentRefs/0/name","value":"reviews"}]'
+   kubectl get httproute reviews-pin-v2 -o jsonpath='{range .status.parents[*]}{.parentRef.name}: {range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'
+   drills/istio/split-gw.sh 30
+   drills/istio/breakfix.sh reset
+   drills/istio/split-gw.sh 30
+   ```
+   You should see `reviews: Accepted=True ResolvedRefs=True` and `30 v2 (black stars)`; then, after the reset has deleted the pin and re-applied week 18's canary from git, `30 v3 (red stars)` again. For `unlabelled`:
    ```bash
    drills/istio/breakfix.sh unlabelled
    kubectl -n frontend exec deploy/curl -- curl -s -o /dev/null -w '%{http_code}\n' -m 5 http://productpage.default:9080/productpage
@@ -160,20 +186,22 @@ spec:
 EOF
     ;;
   wronghost)
+    # replace week 18's canary, so no other route on reviews can mask the fault
+    kubectl -n "$NS" delete httproute reviews --ignore-not-found >/dev/null
     kubectl apply -f - >/dev/null <<EOF
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: reviews-v3-preview
+  name: reviews-pin-v2
   namespace: $NS
 spec:
   parentRefs:
     - {group: "", kind: Service, name: review, port: 9080}
   rules:
     - backendRefs:
-        - {name: reviews-v3, port: 9080}
+        - {name: reviews-v2, port: 9080}
 EOF
-    echo "task: all reviews traffic in $NS should go to reviews-v3"
+    echo "task: reviews in $NS is pinned to reviews-v2 while v3 is checked; every page should show black stars"
     ;;
   unlabelled)
     kubectl create namespace frontend --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -197,7 +225,8 @@ EOF
     ;;
   reset)
     kubectl -n "$NS" delete authorizationpolicy reviews-hardening productpage-frontend --ignore-not-found >/dev/null
-    kubectl -n "$NS" delete httproute reviews-v3-preview --ignore-not-found >/dev/null
+    kubectl -n "$NS" delete httproute reviews-pin-v2 --ignore-not-found >/dev/null
+    kubectl apply -k ~/k8s-lab/apps/bookinfo/routing/ >/dev/null      # week 18's canary, as committed
     kubectl delete namespace frontend --ignore-not-found >/dev/null
     echo "reset done"; exit 0
     ;;
@@ -207,7 +236,7 @@ echo "broken: scenario $(printf '%s' "$S" | cksum | cut -c1-4)"
 ```
 Notes on the script:
 - `<<EOF` without quotes lets the shell fill in `$NS` inside the YAML. With `<<'EOF'` it would stay as the literal text `$NS`.
-- The fault objects have their own names (`reviews-v3-preview`, not `reviews`), so a drill never overwrites your real week 18 route, and `reset` deletes only what the drill created.
+- The fault objects have their own names (`reviews-pin-v2`, not `reviews`), so `reset` deletes exactly what the drill created. The one real object a drill removes is week 18's `reviews` route: if it stayed, it would keep every page on red stars, and if you then fixed the pin, two routes would attach to `reviews` and the older one would win (the Gateway API's tie-break is oldest first), so the fix would seem to do nothing. `reset` deletes the pin *before* re-applying the canary from git, for the same reason.
 - `set -euo pipefail` stops the script at the first failing command, so a typo can't leave a half-applied fault.
 :::
 
@@ -218,7 +247,7 @@ DENY policies are evaluated before ALLOW policies. If any DENY matches, the requ
 :::
 
 :::details Where do you see that an HTTPRoute is attached to a parent that doesn't exist?
-In the route's `status.parents` conditions (`kubectl get httproute <name> -o yaml`): the parent is not `Accepted`, or there is no status for it at all. Traffic itself shows nothing, because the route simply never applies.
+In the route's `status.parents` conditions (`kubectl get httproute <name> -o yaml`): the parent is not `Accepted`, or there is no status for it at all. Traffic only tells you *that* the route isn't applying (in `wronghost`, stars of every colour instead of all black), because requests carry on as if it didn't exist; the status tells you *why*.
 :::
 
 :::details Why doesn't naming `frontend/curl` in a policy help until the namespace is enrolled?
@@ -253,11 +282,11 @@ Under time pressure people start guessing: "maybe it's the route... no, maybe th
 #### Today's harder scenarios
 These three mix layers, which is what makes them hard:
 
-**`waypointsa`: the waypoint's own identity is no longer allowed.** You learned in week 17 that once a waypoint is in the path, the destination's ztunnel sees the *waypoint* as the caller. If the L4 policy on `productpage` stops allowing the waypoint's identity, every request that goes through the waypoint is reset at L4. Your L7 rules look perfect and are never reached. Symptom: `000` (reset) instead of `403` for in-mesh callers, while the gateway, which goes direct, still works.
+**`waypointsa`: the waypoint's own identity is no longer allowed.** You learned in week 17 that once a waypoint is in the path, the destination's ztunnel sees the *waypoint* as the caller. If the L4 policy on `productpage` stops allowing the waypoint's identity, every request that goes through the waypoint is reset at L4. Your L7 rules look perfect and are never reached. Symptom: `503` instead of `200` for in-mesh callers (the waypoint gets the reset and answers 503, as in week 17 Day 3), while the gateway, which goes direct, still works.
 
 **`routeclash`: two routing APIs for one service.** A VirtualService and an HTTPRoute for `ratings` at the same time. Istio doesn't merge them in any order you should rely on; one wins, and which one is not something to depend on. Symptom: behaviour that doesn't match either file. Evidence: listing both kinds of object for the same host.
 
-**`wrongsa`: a workload changes identity.** Someone switches `reviews-v3` to a new ServiceAccount `reviews-canary`. Its SPIFFE identity changes with it, and every policy that named `.../sa/bookinfo-reviews` no longer matches it. Only `v3` breaks, and because the canary spreads requests across versions, the browser sees it *sometimes*: it looks intermittent. Evidence: the denied principal in the access log or ztunnel log.
+**`wrongsa`: a workload changes identity.** Someone switches `reviews-v3` to a new ServiceAccount `reviews-canary`. Its SPIFFE identity changes with it, and every policy that named `.../sa/bookinfo-reviews` no longer matches it. Only `v3` breaks. With week 18's canary at 100% v3 that's every page load; when traffic is spread across versions, the browser sees it only *sometimes*, so it looks intermittent. Evidence: the denied principal in the access log or ztunnel log.
 
 The lesson of all three: **Istio's tools show the symptom; the cause can be in Kubernetes objects** (a ServiceAccount, a policy edit). Read both.
 
@@ -318,6 +347,7 @@ The lesson of all three: **Istio's tools show the symptom; the cause can be in K
    drills/istio/breakfix.sh random      # note the time
    # ...diagnose and fix, using only your runbook order...
    drills/istio/matrix.sh               # confirm it's fixed
+   drills/istio/split-gw.sh 30          # ...and, if the task was about routing, that it's met
    drills/istio/breakfix.sh reset       # clean slate for the next round
    ```
    In `notes/week-21.md`, write one line per round: scenario code, the cause you found, minutes taken, and **which command first pointed at the cause**. Aim for under ten minutes each. If you blow past fifteen, stop, open the answers below for that scenario, and write down what you missed.
@@ -330,9 +360,9 @@ The lesson of all three: **Istio's tools show the symptom; the cause can be in K
    ```
 
 :::details Stuck? Answers for the new scenarios
-- **`waypointsa`**: in-mesh callers of `productpage` get `000` (reset) instead of `200` or `403`; the gateway still gets `200` because it doesn't pass through the waypoint. `kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i -E 'deny|rbac'` shows connections from `.../sa/waypoint` being denied; `istioctl ztunnel-config policies` shows the L4 policy without the waypoint principal. Fix: re-apply the policy from git (see the command under this list).
+- **`waypointsa`**: in-mesh callers of `productpage` get `503` instead of `200` (the waypoint's onward hop is reset at L4, and the waypoint answers 503); the gateway still gets `200` because it doesn't pass through the waypoint. `kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i -E 'deny|rbac'` shows connections from `.../sa/waypoint` being denied; `istioctl ztunnel-config policies` shows the L4 policy without the waypoint principal. Fix: re-apply the policy from git (see the command under this list).
 - **`routeclash`**: you see either every `ratings` call fail with 500 (the VirtualService won) or normal behaviour (the HTTPRoute won), or a mix, depending on the release. `istioctl analyze` may warn about the conflict; `kubectl get virtualservice,httproute` shows two objects for `ratings`. Fix: delete one. The rule from week 18 is one API per service.
-- **`wrongsa`**: only requests that land on `reviews-v3` lose their ratings ("Ratings service is currently unavailable"); `v1` never shows stars and `v2` still works, so from the browser it looks intermittent. The waypoint access log (`kubectl logs deploy/waypoint --tail 30 | grep ratings`) shows `403` for those calls, or the ztunnel log shows a denied principal `.../sa/reviews-canary`. `kubectl get deploy reviews-v3 -o jsonpath='{.spec.template.spec.serviceAccountName}'` confirms it. Fix: set the ServiceAccount back, or, if the change was intended, add the new identity to the `ratings` policy in git.
+- **`wrongsa`**: only requests that land on `reviews-v3` lose their ratings ("Ratings service is currently unavailable"). With the canary at 100% v3 that's every page; with traffic spread across versions, `v1` never shows stars and `v2` still works, so from the browser it looks intermittent. The waypoint access log (`kubectl logs deploy/waypoint --tail 30 | grep ratings`) shows `403` for those calls, or the ztunnel log shows a denied principal `.../sa/reviews-canary`. `kubectl get deploy reviews-v3 -o jsonpath='{.spec.template.spec.serviceAccountName}'` confirms it. Fix: set the ServiceAccount back, or, if the change was intended, add the new identity to the `ratings` policy in git.
 To re-apply the policies from git (the fix for `waypointsa`):
 
 ```bash
@@ -347,15 +377,15 @@ kubectl apply -k apps/bookinfo/policies/
 Your own answer, from `notes/week-21.md`. Usually the slow ones are where you skipped a step of the order, for example reading YAML before checking the logs.
 :::
 
-:::details Why does `wrongsa` look like an intermittent fault from the browser?
-Only one of the three `reviews` versions has the new identity, and the canary spreads requests across versions, so only some page loads hit the broken one.
+:::details When does `wrongsa` look like an intermittent fault from the browser?
+When traffic is spread across versions. Only `reviews-v3` has the new identity, so only the page loads it serves break. With the canary at 100% v3, every page breaks.
 :::
 
 :::details Which scenarios can `istioctl analyze` catch, and which can't it?
-It may catch `routeclash` and sometimes `wronghost`. It can't catch `conflict`, `waypointsa`, `wrongsa` or `unlabelled`, because each of those is valid configuration that does something you didn't intend. Logs and identity checks find those.
+It may catch `routeclash` and sometimes `wronghost` (the route's own status always gives that one away: no accepted parent). It can't catch `conflict`, `waypointsa`, `wrongsa` or `unlabelled`, because each of those is valid configuration that does something you didn't intend. Logs and identity checks find those.
 :::
 
-:::details `curl` gets `000` from `productpage`, but the gateway gets `200`. Where do you look first?
+:::details `curl` gets `503` from `productpage`, but the gateway gets `200`. Where do you look first?
 At L4, for the hop that the gateway doesn't use: the waypoint. Check that the destination's L4 policy allows the waypoint's identity, using the ztunnel log and `istioctl ztunnel-config policies`.
 :::
 
@@ -857,39 +887,30 @@ The patch is the canary's control knob: tomorrow's gate canary is three commits 
    ```
    Read the `grep` output to check every `kubectl exec` and the gateway lookup now mention `$NS` (the `outside` line keeps its own `-n outside` and should now call `productpage.$NS`). You should see the same results for `gate` as for `default`. A column of `000`s for `gate` means the identities weren't rewritten: check `kubectl -n gate get authorizationpolicy -o yaml | grep 'ns/'`.
 
-6. **Prove the canary through the gateway.** The week 17 policies don't let `curl` call `reviews` directly, so measure what real users see: the stars on the product page. v1 shows no stars, v2 black stars, v3 red stars:
-   ```bash drills/istio/split-gw.sh
-   #!/bin/bash
-   # Usage: NS=gate drills/istio/split-gw.sh [count]   which reviews version served each page, via the ingress gateway
-   NS=${NS:-default}; N=${1:-50}
-   GW=$(kubectl -n $NS get svc bookinfo-gateway-istio -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
-   for i in $(seq $N); do
-     p=$(curl -s -m 5 http://$GW/productpage)
-     if   echo "$p" | grep -q 'color="red"';   then echo "v3 (red stars)"
-     elif echo "$p" | grep -q 'color="black"'; then echo "v2 (black stars)"
-     else echo "v1 (no stars) or error"; fi
-   done | sort | uniq -c
-   ```
+6. **Prove the canary through the gateway.** The week 17 policies don't let `curl` call `reviews` directly, so measure what real users see, with Day 1's `split-gw.sh`. It already takes `NS` and looks up the gateway address in that namespace:
    ```bash
-   chmod +x drills/istio/split-gw.sh && NS=gate drills/istio/split-gw.sh 100
+   NS=gate drills/istio/split-gw.sh 100
    ```
-   You should see roughly `90 v1 (no stars) or error` and `10 v3 (red stars)`. If you get 100 "v1 or error", open one page (`curl -s http://<gate gateway IP>/productpage | grep -i star | head`) and check how your Bookinfo version marks the star colour, then adjust the two `grep` patterns.
+   You should see roughly `90 v1 (no stars) or error` and `10 v3 (red stars)`. If you get 100 "v1 or error" here but the script works for `default`, check the `gate` gateway Service has an address: `kubectl -n gate get svc bookinfo-gateway-istio`.
 
-7. **Break `gate` and fix it with `istioctl`.** The break/fix script already takes a namespace (`NS=${2:-default}`). But its `reset` re-applies the policies with `kubectl apply -k apps/bookinfo/policies/`, which puts *default*-namespace policies into `default`, not `gate`. Fix the reset line first:
-   ```bash drills/istio/breakfix.sh (replace the policies line in reset)
-       if [ "$NS" = default ]; then kubectl apply -k ~/k8s-lab/apps/bookinfo/policies/ >/dev/null
+7. **Break `gate` and fix it with `istioctl`.** The break/fix script already takes a namespace (`NS=${2:-default}`). But its `reset` re-applies the policies and the canary route with `kubectl apply -k apps/bookinfo/policies/` and `kubectl apply -k apps/bookinfo/routing/`, which put *default*-namespace objects into `default`, not `gate`. Fix those two reset lines first (`gate-apply.sh` re-applies both, with gate's own canary weights):
+   ```bash drills/istio/breakfix.sh (replace the policies and routing lines in reset)
+       if [ "$NS" = default ]; then
+         kubectl apply -k ~/k8s-lab/apps/bookinfo/policies/ >/dev/null
+         kubectl apply -k ~/k8s-lab/apps/bookinfo/routing/ >/dev/null
        else ~/k8s-lab/drills/istio/gate-apply.sh >/dev/null; fi
    ```
-   Then run one round, using only `istioctl` (and reading logs) to find the cause:
+   Keep this block after the line that deletes `reviews-pin-v2`, so the pin is gone before the canary comes back. Then run one round, using only `istioctl` (and reading logs) to find the cause:
    ```bash
    drills/istio/breakfix.sh random gate
    NS=gate drills/istio/matrix.sh
+   NS=gate drills/istio/split-gw.sh 30
    istioctl analyze -n gate
    istioctl ztunnel-config workloads | grep gate
    istioctl waypoint list -n gate
    istioctl ztunnel-config policies | grep gate
    ```
-   Write down, in `notes/week-21.md`, every command you used and which one pointed at the cause. Fix it, confirm with the matrix, then `drills/istio/breakfix.sh reset gate`.
+   Write down, in `notes/week-21.md`, every command you used and which one pointed at the cause. Fix it, confirm with the matrix (and with `split-gw.sh`, if the task was about routing), then `drills/istio/breakfix.sh reset gate`.
 
 8. **Delete and do it all again, without notes.**
    ```bash
@@ -906,7 +927,7 @@ The patch is the canary's control knob: tomorrow's gate canary is three commits 
 **Break/fix.** Step 7 above: break the `gate` namespace and fix it with `istioctl` only.
 
 :::details Break/fix answer (try it first)
-Follow the runbook order. `istioctl analyze -n gate` first (catches `wronghost` and maybe `routeclash`). Then `istioctl ztunnel-config workloads` (catches `unlabelled`: a `TCP` pod) and `istioctl waypoint list`. Then `istioctl ztunnel-config policies` and the ztunnel and waypoint logs (catch `conflict`, `waypointsa` and `wrongsa` by the denied identity). Fix the manifest in git and re-run `gate-apply.sh`; if you needed `kubectl edit`, commit the same change to git.
+Follow the runbook order. Read the symptom first: the matrix, and `split-gw.sh` if the script printed a routing task (stars of every colour when the task says all black points at `wronghost`). Then `istioctl analyze -n gate` and the routes' status (`kubectl -n gate get httproute`, then `status.parents` of any route you don't recognise: catches `wronghost` and maybe `routeclash`). Then `istioctl ztunnel-config workloads` (catches `unlabelled`: a `TCP` pod) and `istioctl waypoint list`. Then `istioctl ztunnel-config policies` and the ztunnel and waypoint logs (catch `conflict`, `waypointsa` and `wrongsa` by the denied identity). Fix the manifest in git and re-run `gate-apply.sh`; if you needed `kubectl edit`, commit the same change to git. The exception is `wronghost`: its pin route is a drill object that isn't in git, so you fix it in the cluster, and `reset` removes it and restores the canary from git.
 :::
 
 ### Check yourself
@@ -963,7 +984,7 @@ Four timed tasks, like an exam. Each says what to do and how you'll know it's do
 | Who was denied, and by what? | `istioctl ztunnel-config policies`, ztunnel log, waypoint access log |
 
 #### The ICA, briefly
-The Istio Certified Associate is an optional, hands-on Linux Foundation exam: tasks done in a live terminal, against the clock. As far as I know it's about 2 hours, 15 to 20 tasks, with a pass mark in the high 60s percent, and traffic management and security carry most of the weight. That's very close to what you've done for six weeks. The price, the Istio version it's based on, and the exact domains change, so check the exam page before deciding.
+The Istio Certified Associate is an optional, hands-on Linux Foundation exam: tasks done in a live terminal, against the clock. Current guides put it at about 2 hours, 15 to 20 tasks and a 68% pass mark, with traffic management and security carrying most of the weight. That's very close to what you've done for six weeks. The price, the Istio version it's based on, and the exact domains change, so check the exam page before deciding.
 
 ### Do
 #### Task 1: the app, in the mesh, secured, from git (40 min)
@@ -975,7 +996,7 @@ kubectl delete namespace gate --ignore-not-found --wait
 ```
 Then deploy Bookinfo into `gate` with mTLS and the policies, from the repo only, and prove it.
 
-**Done when:** every `gate` pod is `HBONE` with the waypoint; STRICT mTLS is on (the `outside` client gets `000`); and the matrix for `gate` matches your `default` baseline.
+**Done when:** every `gate` pod is `HBONE` with the waypoint; STRICT mTLS is on (the `outside` client gets `000`); and the matrix for `gate` matches the matrix for `default`.
 
 :::details Task 1 worked answer
 ```bash
@@ -986,9 +1007,9 @@ kubectl -n gate wait --for=condition=Ready pod --all --timeout=300s
 istioctl ztunnel-config workloads | grep -E 'NAMESPACE|gate'
 istioctl waypoint list -n gate
 NS=gate drills/istio/matrix.sh
-diff <(NS=gate drills/istio/matrix.sh) drills/istio/matrix-baseline.txt && echo "same as baseline"
+diff <(drills/istio/matrix.sh) <(NS=gate drills/istio/matrix.sh) && echo "same as default"
 ```
-What each proves: the `PeerAuthentication` is the mesh-wide mTLS requirement; `ztunnel-config workloads` showing `HBONE` proves each pod is in the mesh (so its traffic is mTLS); the `outside -> productpage` line at `000` proves plain-text clients are refused; the other matrix lines prove the authorisation policies allow and deny exactly as designed. (If your baseline file was saved before week 17's later policies, compare by eye with your current `default` matrix instead.) If `gate-apply.sh` needs a second run because the namespace was created a moment late, that's fine; if anything else needed a manual step, fix it in git now.
+What each proves: the `PeerAuthentication` is the mesh-wide mTLS requirement; `ztunnel-config workloads` showing `HBONE` proves each pod is in the mesh (so its traffic is mTLS); the `outside -> productpage` line at `000` proves plain-text clients are refused; the other matrix lines prove the authorisation policies allow and deny exactly as designed. (`matrix-baseline.txt` from week 17 was saved before any policy existed, so compare with the live `default` matrix instead.) If `gate-apply.sh` needs a second run because the namespace was created a moment late, that's fine; if anything else needed a manual step, fix it in git now.
 :::
 
 #### Task 2: a weighted canary, from commits (40 min)
@@ -1022,26 +1043,28 @@ drills/istio/breakfix.sh random gate
 ```
 Find the cause using `istioctl` (plus logs), fix it, and if the fault is in a manifest, fix it **in git**.
 
-**Done when:** `NS=gate drills/istio/matrix.sh` matches Task 1 again, `istioctl analyze -n gate` is clean, and `notes/week-21.md` lists the commands you ran and the one that found the cause.
+**Done when:** `NS=gate drills/istio/matrix.sh` matches Task 1 again, any task the script printed is met (for a routing task, `NS=gate drills/istio/split-gw.sh` shows it), `istioctl analyze -n gate` is clean, and `notes/week-21.md` lists the commands you ran and the one that found the cause.
 
 :::details Task 3 worked answer
 Work the runbook in order and stop at the first layer that looks wrong:
 ```bash
 NS=gate drills/istio/matrix.sh                       # 1. symptom: which lines changed? 403, 000, 500?
+NS=gate drills/istio/split-gw.sh 30                  #    and the stars, if the task is about routing
 istioctl ztunnel-config workloads | grep gate        # 2. any pod TCP instead of HBONE?
 istioctl analyze -n gate                             # 3. invalid or conflicting config?
 istioctl waypoint list -n gate; kubectl -n gate get virtualservice,httproute   # 4. routing objects
+kubectl -n gate get httproute <name> -o jsonpath='{range .status.parents[*]}{.parentRef.name}: {range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'   # was it accepted?
 istioctl ztunnel-config policies | grep gate         # 5. what L4 policy did ztunnel receive?
 kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i -E 'deny|rbac'      # 6. who was refused?
 kubectl -n gate logs deploy/waypoint --tail 30 | grep -E ' 403 | 500 | 503 '
 ```
 How each scenario shows up, and the fix:
 - `conflict`: 403s to `reviews`; an extra DENY policy `reviews-hardening`. Delete it.
-- `wronghost`: analyze or the route status shows parent `review` not accepted. Delete the bad route or fix `parentRefs` to `reviews`.
+- `wronghost`: the task says every page should show black stars, but `split-gw.sh` shows all three colours. `kubectl -n gate get httproute` lists `reviews-pin-v2` and no `reviews`; its status shows parent `review` not accepted (or no status), and analyze may report it. Fix `parentRefs` to `reviews` (`kubectl -n gate edit httproute reviews-pin-v2`), then check the status shows `reviews: Accepted=True` and the stars are all black. Neither deleting the pin (the even spread stays) nor re-applying the canary (red stars) meets the task. The pin isn't in git, so this fix lives only in the cluster; `reset gate` removes it.
 - `unlabelled`: `frontend` pod is `TCP`. `kubectl label ns frontend istio.io/dataplane-mode=ambient`.
-- `waypointsa`: in-mesh callers get `000`, gateway still `200`; ztunnel log shows `.../sa/waypoint` refused. Re-run `gate-apply.sh` (the policy in git is right).
+- `waypointsa`: in-mesh callers get `503`, gateway still `200`; ztunnel log shows `.../sa/waypoint` refused. Re-run `gate-apply.sh` (the policy in git is right).
 - `routeclash`: a VirtualService and an HTTPRoute both for `ratings`. Delete one.
-- `wrongsa`: some pages lose ratings; ztunnel or waypoint log shows `.../sa/reviews-canary`. Set `reviews-v3` back to `bookinfo-reviews`.
+- `wrongsa`: pages served by `reviews-v3` lose ratings (all of them once the canary is at 100%); ztunnel or waypoint log shows `.../sa/reviews-canary`. Set `reviews-v3` back to `bookinfo-reviews`.
 
 Finish with `drills/istio/breakfix.sh reset gate` and the matrix.
 :::

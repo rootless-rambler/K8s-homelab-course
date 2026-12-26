@@ -11,7 +11,7 @@ links: amb ambgs ambhelm book
 ---
 This week starts phase 5, and it is the most jargon-heavy week in the course so far. Words like *mesh*, *sidecar*, *ztunnel*, *waypoint*, *HBONE* and *mTLS* will arrive fast. Don't worry: Day 1 builds the picture slowly, with no commands until you know what each piece does to a request, and every later day adds one piece at a time.
 
-What you need from earlier weeks: a working `lab-kubeadm` cluster (week 8), Services and the Gateway API (week 5: Gateway, HTTPRoute and their `status.conditions`), Helm (week 11), and the habit of committing every day.
+What you need from earlier weeks: a working `lab-kubeadm` cluster (week 8), Services and the Gateway API (week 5: Gateway, HTTPRoute and their `status.conditions`), Helm (week 2), and the habit of committing every day.
 
 :::note
 **Versions on this page.** Istio 1.32 is current as this is written (1.32.1; 1.31 and 1.30 are also still supported). Use the newest 1.32 patch from the Istio site wherever this page says `ISTIO_VERSION`. Istio moves fast: a command or output format may look slightly different in your release. Where this page is unsure, it says so.
@@ -64,7 +64,7 @@ Think of an office building where staff send each other internal letters.
 - Without a mesh, every employee walks their own letters to the recipient's desk. No envelopes are sealed, no one checks ID, and if the recipient is out, the letter is just lost.
 - With a mesh, letters go through **post rooms**. The post room seals each letter in a tamper-proof envelope, checks the sender's staff badge, checks the recipient's badge at the other end, keeps a log, and follows house rules ("only Finance may send letters to Payroll").
 
-Employees (your apps) keep writing ordinary letters (plain HTTP). The post rooms do the rest. Where the analogy breaks: real post rooms are slow. A mesh adds well under a millisecond or so per hop for the basic layer; the full HTTP layer costs a bit more.
+Employees (your apps) keep writing ordinary letters (plain HTTP). The post rooms do the rest. Where the analogy breaks: real post rooms are slow. A mesh adds well under a millisecond per hop for the basic layer; the full HTTP layer costs a bit more.
 
 #### Two layers: the envelope and the letter
 Networking people talk about **layers**. You need only two of them this phase:
@@ -658,8 +658,9 @@ A pod in a namespace *without* the label still sends plain traffic. When that tr
    ```
    Add `- namespace.yaml` to the top of `resources:` in `apps/bookinfo/base/kustomization.yaml`, check the output starts with the Namespace, and commit:
    ```bash
+   cd ~/k8s-lab
    kubectl kustomize apps/bookinfo/base | head -8
-   cd ~/k8s-lab && git add apps notes && git commit -m "feat: enrol bookinfo in ambient"
+   git add apps notes && git commit -m "feat: enrol bookinfo in ambient"
    ```
 
 ### Check yourself
@@ -691,7 +692,7 @@ Goal: Remove the istioctl install and reinstall the same thing with Helm, from v
 ### Learn (25 min)
 
 #### Same result, different tool
-`istioctl install` was quick, but the settings lived on your command line and are now gone. In phase 7 a GitOps tool will install everything from git, and GitOps tools speak Helm and plain manifests, not `istioctl`. So you'll reinstall the same ambient mesh with **Helm** (week 11), from small values files in your repo. Helm also makes the canary upgrade in week 21 easier, because each install is a named, versioned release.
+`istioctl install` was quick, but the settings lived on your command line and are now gone. In phase 7 a GitOps tool will install everything from git, and GitOps tools speak Helm and plain manifests, not `istioctl`. So you'll reinstall the same ambient mesh with **Helm** (week 2), from small values files in your repo. Helm also makes the canary upgrade in week 21 easier, because each install is a named, versioned release.
 
 #### The four charts, and why the order matters
 Istio publishes one Helm chart per piece. Think of building a house: foundations, then the site office, then the plumbing, then the post room.
@@ -809,7 +810,7 @@ The `cni` chart needs `profile: ambient` too (it turns on ambient redirection), 
    ```
    Every release should report `has been upgraded` with no errors.
 
-6. **Break it: install ztunnel before istio-cni.** Remove just those two, then install them in the wrong order, *without* `--wait` so you can watch:
+6. **Break it: install ztunnel before istio-cni.** Remove just those two, then install them in the wrong order, *without* `--wait` so you can watch (set `V=1.32.1` again first if this is a new terminal):
    ```bash
    helm uninstall ztunnel -n istio-system && helm uninstall istio-cni -n istio-system
    helm install ztunnel istio/ztunnel -n istio-system --version $V -f ztunnel-values.yaml
@@ -959,6 +960,7 @@ spec:
 ### Do
 1. **Turn on access logs** so you can see what the waypoint does. Type the Telemetry object above into `clusters/lab-kubeadm/istio/telemetry-access-logs.yaml` and apply it:
    ```bash
+   cd ~/k8s-lab
    kubectl apply -f clusters/lab-kubeadm/istio/telemetry-access-logs.yaml
    ```
    You should see `telemetry.telemetry.istio.io/mesh-default created`.
@@ -1081,7 +1083,7 @@ Things must come back in dependency order, like a house: you can't hang a door b
 5. Bookinfo (apply -k)     namespace labels, app, gateway, waypoint, routes
 ```
 
-If you apply step 5 before step 3, `kubectl` refuses the Gateway, the waypoint and the HTTPRoute with `no matches for kind "Gateway"` (the CRD doesn't exist yet). That error message always means "you skipped a step that installs a CRD".
+If you apply step 4 before step 3, `kubectl` refuses the Telemetry object with `no matches for kind "Telemetry"` (Istio's CRDs don't exist yet); skip step 2 and the Gateway, the waypoint and the HTTPRoutes in step 5 fail the same way with `no matches for kind "Gateway"`. That error message always means "you skipped a step that installs a CRD".
 
 #### An overlay for this cluster
 Week 2 introduced Kustomize **overlays**: a base that's the same everywhere, plus a small folder per cluster with what's specific to it. Today you add `apps/bookinfo/overlays/lab-kubeadm/`. It may hold nothing but a reference to the base for now; later weeks add cluster-specific patches to it without touching the base.
@@ -1094,6 +1096,7 @@ Think about it before the Check yourself question. istiod keeps its configuratio
    ```bash
    cd ~/k8s-lab
    kubectl delete -k apps/bookinfo/base
+   kubectl delete -f ~/istio-1.32.*/samples/curl/curl.yaml     # the test client in default
    clusters/lab-kubeadm/istio/uninstall.sh
    kubectl delete ns istio-system outside
    ```

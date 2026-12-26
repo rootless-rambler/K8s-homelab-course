@@ -9,7 +9,7 @@ summary: Create the VMs, install containerd, run `kubeadm init`, install a CNI p
 lede: This week you build lab-kubeadm from scripts in your repo: three Rocky Linux VMs, containerd, kubeadm, Calico, and two workers. Then you take it apart with your eyes to see where every piece lives, and rebuild it once against the clock.
 links: kinst kinit cri cni
 ---
-Six sessions: five evenings of about 2 hours and a longer weekend session. All work from now until week 15 happens on lab-kubeadm, the cluster you build this week.
+Six sessions: five evenings of about 2 hours and a longer weekend session. From now until week 15, almost all work happens on lab-kubeadm, the cluster you build this week.
 
 Until now K3s has done the hard part for you: one install command and a cluster appeared. This week you build a cluster the long way, the way the CKA exam expects you to know it: you make the virtual machines, prepare each one, start the control plane with `kubeadm`, add networking, and join the workers. Then you open up the files it made, so nothing about the control plane is a mystery. The days have the same shape as before: **Learn** (read it first), **Do** (steps with what you should see), **Check yourself** (answers hidden until you click). If a day needs you to read something on another website, a bold box at the top of the day says so.
 
@@ -656,7 +656,8 @@ networking:
    ```bash
    cd ~/k8s-lab
    scp lab@cp1:custom-resources.yaml infra/kubeadm/calico-custom-resources.yaml
-   echo "CALICO=$CALICO" > infra/kubeadm/calico-version   # set CALICO on the host first if this shell doesn't have it
+   CALICO=v3.31.2     # the same version you used on cp1 (that variable stayed on cp1)
+   echo "CALICO=$CALICO" > infra/kubeadm/calico-version
    git add infra && git status
    ```
    `git status` must list only files under `infra/`. If it ever lists a kubeconfig or `admin.conf`, unstage it:
@@ -860,7 +861,7 @@ Common causes: the container runtime isn't running, the CNI pods can't start on 
            - name: nginx
              image: nginx:stable
    ```
-   Save it under `phase-03-cluster-admin/week-08/` in your repo (create the folder), apply it and look:
+   Save it as `phase-03-cluster-admin/week-08/anti.yaml` in `~/k8s-lab` (the `mkdir` below creates the folder if you haven't yet), apply it and look:
    ```bash
    mkdir -p phase-03-cluster-admin/week-08
    kubectl apply -f phase-03-cluster-admin/week-08/anti.yaml
@@ -1155,9 +1156,9 @@ Node prep is usually the slowest stage (package downloads), and it is the one yo
    kubectl config delete-cluster kubernetes
    sudo virsh list --all
    ```
-   `virsh list --all` should show none of the three. Leave the base image and the `default` network alone; they are not part of the cluster.
+   `virsh list --all` should show none of the three. Deleting the old `kubernetes-admin` user and `kubernetes` cluster entries is what avoids a clash when you merge the new kubeconfig later. Leave the base image and the `default` network alone; they are not part of the cluster.
 
-2. **Start a timer and rebuild from the repo only.** Follow days 1 to 4 using only the files in `infra/` (not this page). Write the clock time at the start and end of each of the six stages above. Each time you have to look something up or type something not in `infra/`, write it on a "gaps" list. Deleting the old `kubernetes-admin` user and `kubernetes` cluster entries in step 1 is what avoids a clash when you merge the new kubeconfig.
+2. **Start a timer and rebuild from the repo only.** Follow days 1 to 4 using only the files in `infra/` (not this page). Write the clock time at the start and end of each of the six stages above. Each time you have to look something up or type something not in `infra/`, write it on a "gaps" list.
 
 3. **Wrap the stages into one script,** `infra/build-lab-kubeadm.sh`, with the versions as variables at the top. Try to write it yourself from your stage list; the reference below is a working outline. Run it on a fresh set of VMs if you have time (destroy first).
 

@@ -33,7 +33,7 @@ Goal: Install Terraform on the Rocky host, understand what it's for, and take on
 ### Learn (25 min)
 
 #### The problem: scripts don't remember
-So far you've built machines and clusters with shell scripts (`infra/build-lab-kubeadm.sh`) and YAML. Scripts are a list of steps: "create this VM, then that one". Run a script twice and it tries to create everything twice. Change one VM's memory and you have to write new steps to change it. Delete a line from the script and the VM it made stays forever, because the script has no idea it ever made it.
+So far you've built machines and clusters with shell scripts (`infra/build-lab-kubeadm.sh`) and YAML. Scripts are a list of steps: "create this VM, then that one". Run a script twice and it tries to create everything twice, unless you guard each step by hand, as the add-ons stage of `build-lab-kubeadm.sh` does. Change one VM's memory and you have to write new steps to change it. Delete a line from the script and the VM it made stays forever, because the script has no idea it ever made it.
 
 Kubernetes solved this for things *inside* a cluster with a controller loop: you declare what you want, it works out the steps. **Terraform** brings the same idea to things *outside* any cluster: VMs, networks, DNS records, cloud accounts, and (as you'll see on Day 4) even Kubernetes objects.
 
@@ -627,6 +627,8 @@ Run both before every commit from now on.
    ```
    Only one file goes (plus the summary). Name badges, not tickets. Put `web` back and apply.
 
+   If a plan straight after the switch still wants to create a team file, that's a side effect of the switch: the old `team[0]` and the new `team["web"]` point at the same file, and Terraform may delete the old one after writing the new one. Apply once more and it settles.
+
 4. **Read the hosts file with a data source.** Type `hosts.tf` from the annotated version above, and add one file per host and an output:
    ```hcl Added to iac/learn/02-values/hosts.tf
    resource "local_file" "host" {
@@ -1054,7 +1056,7 @@ Deployment:       replicas: 5 (changed by kubectl)             <- Terraform does
    ```bash
    terraform apply -var podinfo_version=0.0.1
    ```
-   You should see the plan, then after `yes` an error like `chart "podinfo" version "0.0.1" not found in https://stefanprodan.github.io/podinfo repository`. The release is unchanged. Check, and plan again to confirm the configuration still says your real version and nothing is pending:
+   You should see an error like `chart "podinfo" version "0.0.1" not found in https://stefanprodan.github.io/podinfo repository`, either straight away in the plan or after you type `yes`, depending on the provider version. The release is unchanged. Check, and plan again to confirm the configuration still says your real version and nothing is pending:
    ```bash
    helm --kube-context lab-k3s -n tf-demo history podinfo
    terraform plan
@@ -1228,7 +1230,7 @@ Write the start time of each task in `notes/week-31.md`.
    terraform apply
    ```
 
-5. **Break it on purpose: a stale plan, and the quota (25 min).**
+5. **Break it on purpose: a stale plan, and the quota (25 min).** A saved plan with nothing in it may not change the state, so first give it something to do: change `web`'s `pods` to `25` in `terraform.tfvars`. Then:
    ```bash
    terraform plan -out=tfplan && terraform apply tfplan
    terraform apply tfplan
@@ -1256,7 +1258,7 @@ Write the start time of each task in `notes/week-31.md`.
    git push -u origin phase-08/week-31-terraform
    gh pr create --fill --base main && gh pr checks --watch && gh pr merge --merge
    ```
-   `git status --short` must not show `tfplan` or any `.tfstate`. The `validate` check from week 29 runs on this pull request too; it only looks at Kustomize folders, so your `.tf` files don't affect it. **Leave the `team-*` namespaces running**: week 32 moves their state into lab-k3s.
+   `git status --short` must not show `tfplan` or any `.tfstate`. The `validate` check from week 29 runs on this pull request too: kubeconform only renders Kustomize folders and gitleaks only looks for secrets, so your `.tf` files pass as long as they hold none. **Leave the `team-*` namespaces running**: week 32 moves their state into lab-k3s.
 
 :::details Worked answer: task 2, the teams configuration
 ```hcl iac/learn/04-teams/main.tf

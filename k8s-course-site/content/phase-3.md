@@ -30,7 +30,7 @@ Docs: static
 ### Certificates
 Every conversation in the cluster is proved with a certificate, like a passport. `/etc/kubernetes/pki` holds the cluster CA and the component certificates, which are valid for one year by default. `kubeadm certs check-expiration` lists them, and a control plane upgrade renews them.
 
-**Taught in:** [Week 10, Day 4](#week-10)
+**Taught in:** [Week 8, Day 5](#week-8), [Week 10, Day 4](#week-10)
 
 Docs: certs pki
 
@@ -89,7 +89,7 @@ mkdir -p $HOME/.kube && sudo cp /etc/kubernetes/admin.conf $HOME/.kube/config
 sudo chown $(id -u):$(id -g) $HOME/.kube/config
 ```
 
-Install a CNI plugin (Calico, Flannel or Cilium) as in week 8, then print the join command for the workers:
+Install Calico as in week 8 (any CNI plugin works), then print the join command for the workers:
 
 ```bash Print the join command
 kubeadm token create --print-join-command
@@ -103,8 +103,9 @@ sudo ETCDCTL_API=3 etcdctl --endpoints=https://127.0.0.1:2379 \
   snapshot save /var/backups/etcd.db
 
 sudo etcdutl snapshot status /var/backups/etcd.db
+# restore: first move the kube-apiserver, controller-manager and scheduler manifests out
 sudo etcdutl snapshot restore /var/backups/etcd.db --data-dir /var/lib/etcd-restore
-# point the etcd static pod's hostPath at /var/lib/etcd-restore
+# point the etcd-data hostPath in etcd.yaml at /var/lib/etcd-restore, then move the three manifests back
 sudo vi /etc/kubernetes/manifests/etcd.yaml
 ```
 
@@ -149,7 +150,7 @@ k config set-context jane@lab --cluster=kubernetes --user=jane --namespace=dev
 
 ```bash Troubleshooting toolkit
 k get nodes; k describe node worker1 | sed -n '/Conditions/,/Addresses/p'
-ssh worker1 'sudo systemctl status kubelet containerd --no-pager'
+ssh lab@worker1 'sudo systemctl status kubelet containerd --no-pager'
 sudo journalctl -u kubelet -n 50 --no-pager
 sudo crictl ps -a                    # works when the API server is down
 sudo crictl logs <container-id>

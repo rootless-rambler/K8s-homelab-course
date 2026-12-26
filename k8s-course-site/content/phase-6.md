@@ -70,9 +70,13 @@ Docs: kvinst
 ```bash Validate and install
 sudo virt-host-validate qemu
 
-export VERSION=$(curl -s https://storage.googleapis.com/kubevirt-prow/release/kubevirt/kubevirt/stable.txt)
-kubectl create -f https://github.com/kubevirt/kubevirt/releases/download/$VERSION/kubevirt-operator.yaml
-kubectl create -f https://github.com/kubevirt/kubevirt/releases/download/$VERSION/kubevirt-cr.yaml
+export KV_VERSION=$(curl -s https://storage.googleapis.com/kubevirt-prow/release/kubevirt/kubevirt/stable.txt)
+cd ~/k8s-lab/clusters/lab-k3s/kubevirt      # pin the manifests in git, then apply from there (week 22)
+curl -LO https://github.com/kubevirt/kubevirt/releases/download/${KV_VERSION}/kubevirt-operator.yaml
+curl -LO https://github.com/kubevirt/kubevirt/releases/download/${KV_VERSION}/kubevirt-cr.yaml
+kubectl apply --server-side -f kubevirt-operator.yaml
+kubectl -n kubevirt rollout status deploy/virt-operator
+kubectl apply --server-side -f kubevirt-cr.yaml
 kubectl -n kubevirt wait kv kubevirt --for condition=Available --timeout=10m
 ```
 
@@ -89,7 +93,7 @@ kind: VirtualMachine
 metadata: {name: rocky1}
 spec:
   runStrategy: Always
-  dataVolumeTemplates:
+  dataVolumeTemplates:                # owned by the VM, so deleted with it; week 24 moves rocky1's disks out
     - metadata: {name: rocky1-root}
       spec:
         storage:

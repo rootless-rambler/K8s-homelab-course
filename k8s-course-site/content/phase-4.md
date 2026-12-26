@@ -64,13 +64,11 @@ source <(kubectl completion bash)
 complete -o default -F __start_kubectl k
 export do="--dry-run=client -o yaml"
 export now="--force --grace-period=0"
-cat >> ~/.vimrc <<'EOF'
-set expandtab tabstop=2 shiftwidth=2 autoindent number
-EOF
+printf 'set expandtab tabstop=2 shiftwidth=2 autoindent number\n' >> ~/.vimrc
 ```
 
 ```bash Fast patterns
-k run tmp --rm -it --image=busybox:1.36 -- wget -qO- -T 2 http://web.shop
+k run tmp --rm -it --image=busybox:stable --restart=Never -- wget -qO- -T2 http://web.shop
 k create deploy api --image=nginx:1.27 $do > api.yaml && vi api.yaml
 k get po -A -o wide | grep -v Running
 k delete po stuck $now
@@ -94,7 +92,7 @@ When you pass, tag the repo `cka-passed` and add a short write-up of what the ex
    - [ ] The YAML passes kubectl explain
    - [ ] You flagged it
    Why: "Created" only means the API accepted it. Verify the outcome.
-3. A 9-minute task is stuck at minute 6. Best move?
+3. You budgeted 6 minutes for a task and are still stuck at minute 9. Best move?
    - [x] Flag it, move on, come back at the end
    - [ ] Keep going until it works
    - [ ] Skip all remaining troubleshooting

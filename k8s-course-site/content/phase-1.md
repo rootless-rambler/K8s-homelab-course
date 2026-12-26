@@ -75,9 +75,11 @@ k get pods -o wide --show-labels
 resources:
   - deployment.yaml
   - service.yaml
+  - ingress.yaml
 
 # apps/web/overlays/lab-k3s/kustomization.yaml
 resources:
+  - namespace.yaml   # a Namespace object named web
   - ../../base
 namespace: web
 patches:
@@ -107,13 +109,15 @@ helm rollback demo 1 -n demo
 sudo /usr/local/bin/k3s-uninstall.sh
 curl -sfL https://get.k3s.io | sudo sh -
 mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config
-git clone git@github.com:you/k8s-lab.git && cd k8s-lab
+kubectl config rename-context default lab-k3s
+rm -rf /tmp/k8s-lab && git clone git@github.com:you/k8s-lab.git /tmp/k8s-lab && cd /tmp/k8s-lab
+git switch phase-01/week-02-tools   # until the week 2 pull request is merged
 kubectl apply -k apps/web/overlays/lab-k3s
 kubectl get all -n web
 ```
 
 ## Gate: Rebuild from git
-Uninstall K3s, reinstall it, and redeploy your week 1 project from the repo with `kubectl apply -k`, with no manual fixes.
+Uninstall K3s, reinstall it, and redeploy the web app from a fresh clone of the repo with `kubectl apply -k apps/web/overlays/lab-k3s` (the base and overlay you build in week 2, day 6), with no manual fixes.
 
 ## Quiz: Check yourself
 1. Which command writes a Deployment manifest without creating anything?

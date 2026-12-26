@@ -161,7 +161,6 @@ istioctl analyze -A
 istioctl proxy-status
 istioctl ztunnel-config workloads
 istioctl ztunnel-config certificates
-
 ```
 
 Sidecar mode: label the namespace, then restart its pods so they get a sidecar:
@@ -171,11 +170,13 @@ kubectl label namespace legacy istio-injection=enabled
 kubectl rollout restart deploy -n legacy
 ```
 
-Canary upgrade: install a second revision beside the old one, then move the `default` tag to it and check:
+Canary upgrade with Helm (week 21): upgrade the CRDs, install a second istiod revision beside the old one, then move the `default` tag to it and check:
 
 ```bash Canary upgrade
-istioctl install --set revision=canary --set profile=ambient
-istioctl tag set default --revision canary --overwrite
+export NEW=1.32.1 REVISION=1-32-1
+helm upgrade istio-base istio/base -n istio-system --version $NEW --wait
+helm install istiod-$REVISION istio/istiod -n istio-system --version $NEW -f istiod-values.yaml --set revision=$REVISION --wait
+istioctl tag set default --revision $REVISION --overwrite
 istioctl tag list
 ```
 

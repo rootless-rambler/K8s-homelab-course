@@ -88,14 +88,15 @@ A file can be in both `diff` lists at once: staged version differs from the cabi
    git show --stat HEAD~2
    git show HEAD~2:phase-01-foundations/week-01/web/deployment.yaml
    ```
-   You should see `nothing to commit, working tree clean` (or `Your branch is up to date with 'origin/main'`), then a list like:
+   `git status` should say `Your branch is up to date with 'origin/main'` and `nothing to commit, working tree clean`. The log is a list like:
    ```text Roughly
-   * 9f3a1c2 feat(week-01): mini project and rebuild
-   * c41d7e0 feat(week-01): web with database and storage
-   * 5b2e8a9 feat(week-01): probes and limits
+   * 1d4e7b2 (HEAD -> main, origin/main) notes: week 1 rebuild time and gaps
+   * 9f3a1c2 feat(week-01): wiki and database project with kustomize
+   * c41d7e0 feat(week-01): postgres with a persistent volume claim
+   * 5b2e8a9 feat(week-01): web config, limits and probes
    ...
    ```
-   `--stat` lists which files a commit touched. The last command prints a file *as it was* in that commit, without changing your files. If the list is long, git shows it in a pager: press `q` to leave. Find the commit from each week 1 day and read one message per day.
+   `HEAD~2` means "two commits before the one you are on", here the postgres commit. `--stat` lists which files a commit touched. The last command prints a file *as it was* in that commit, without changing your files. If the list is long, git shows it in a pager: press `q` to leave. Find the commit from each week 1 day and read one message per day.
 
 2. **Staged versus unstaged.** Raise `replicas` in `phase-01-foundations/week-01/web/deployment.yaml` with your editor, then:
    ```bash
@@ -115,12 +116,12 @@ A file can be in both `diff` lists at once: staged version differs from the cabi
    ```
    After the second restore, `git status` says the tree is clean and your edits are gone. That is the "can lose work" row in the table, and the reason to read what you are about to restore. Next, fetch an old version without moving any branch:
    ```bash
-   git restore --source=HEAD~3 -- phase-01-foundations/week-01/web/
+   git restore --source=HEAD~4 -- phase-01-foundations/week-01/web/
    git status
    git diff
    git restore -- phase-01-foundations/week-01/web/
    ```
-   `--source=HEAD~3` means "copy the files from three commits ago onto my desk". `git status` shows them modified, `git diff` shows the differences, and the last command puts the desk back.
+   `--source=HEAD~4` means "copy the files from four commits ago onto my desk": the Day 4 commit, before Day 5 added the ConfigMap, Secret, limits and probes. `git status` shows `deployment.yaml` modified (and the Day 5 files deleted), `git diff` shows the differences, and the last command puts the desk back. If `git status` shows nothing, your history has a different number of commits: pick an older one from `git log --oneline` and use its ID instead of `HEAD~4`.
 
 4. **Fix your last commit before pushing.** Make a small note and commit it with a deliberate typo, then repair it:
    ```bash
@@ -285,7 +286,7 @@ Yesterday you saw that rewriting pushed history is bad. `git revert <id>` is the
    ```
    Because both lines moved, git makes a merge commit and may open an editor for its message: just save and quit. The graph now shows a diamond shape where the two lines rejoin.
 
-5. **Make a bad change on purpose.** Set the image to `nginx:does-not-exist`, apply it, commit it, and watch the rollout stall:
+5. **Make a bad change on purpose.** In the same file, change the image tag from `stable` to `does-not-exist` (so the line reads `image: docker.io/library/nginx:does-not-exist`), then apply it, commit it, and watch the rollout stall:
    ```bash
    kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
    git commit -am "feat: try a new nginx tag"
@@ -421,12 +422,19 @@ Bisect works best when commits are small. One huge "did lots of things" commit o
 | `bisect reset` | Leave bisect mode and go back to where you were |
 
 ### Do
-1. **Make sure the Deployment has a readiness probe on `/`.** The experiment needs something to break. Open `phase-01-foundations/week-01/web/deployment.yaml` and check the container has a `readinessProbe` like this; if it does not, add it (see the week 1 Day 5 solution), commit it, and apply it:
+1. **Write the readiness probe out in long form.** The experiment needs something to break. Open `phase-01-foundations/week-01/web/deployment.yaml`. Week 1 Day 5 wrote the probe on one line, `httpGet: {path: /, port: 80}`. Rewrite the `readinessProbe` (only that one, leave `livenessProbe` alone) so `path: /` sits on a line of its own, because the `sed` command in step 2 looks for exactly that line:
    ```yaml
    readinessProbe:
      httpGet:
        path: /
        port: 80
+     periodSeconds: 5
+   ```
+   Then apply and commit it on your week branch:
+   ```bash
+   cd ~/k8s-lab
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
+   git commit -am "fix: readiness probe in long form"
    ```
    A readiness probe asks "is the app ready?" using an HTTP request. A path that returns an error (like `/missing` returning 404) means the pod never becomes Ready, which is exactly the break we want.
 
@@ -596,18 +604,16 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
 | Alias | A shortcut word for a longer command (`k` for `kubectl`) |
 
 ### Do
-1. **Put the speed setup in your shell for good.** `~/.bashrc` is a file bash reads each time a terminal starts.
+1. **Put the speed setup in your shell for good.** `~/.bashrc` is a file bash reads each time a terminal starts. Week 1 Day 1 already put the `k` alias and Tab-completion there; check, then add the two variables:
    ```bash
+   grep -E 'alias k=|completion bash|__start_kubectl' ~/.bashrc
    cat >> ~/.bashrc <<'EOF'
-   alias k=kubectl
-   source <(kubectl completion bash)
-   complete -o default -F __start_kubectl k
    export do="--dry-run=client -o yaml"
    export now="--force --grace-period=0"
    EOF
    source ~/.bashrc
    ```
-   `source` reloads the file now. Test Tab-completion: type the line below, stop after `po` and press Tab. It should complete to `pods` or similar. (`complete -F ...` is what makes Tab-completion work for the short name `k`.)
+   The `grep` should print three lines. If any is missing, add it now from week 1 Day 1, step 4. `source` reloads the file. `$now` is for deleting a pod at once instead of waiting for it to shut down politely: `k delete pod tmp $now`. Test Tab-completion: type the line below, stop after `po` and press Tab. It should complete to `pods` or similar. (`complete -F ...` is what makes Tab-completion work for the short name `k`.)
    ```bash
    k get po
    ```
@@ -643,12 +649,10 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
    ```bash
    k create job bad --image=busybox:stable -- date $do
    k get job bad
+   k get job bad -o jsonpath='{.spec.template.spec.containers[0].command}'
    k delete job bad
    ```
-   You should see `job.batch/bad created`: it was really created, because `--dry-run` and `-o yaml` were passed to the container as the command `date --dry-run=client -o yaml` instead of to kubectl. Read it back before deleting if you like:
-   ```bash
-   k get job bad -o jsonpath='{.spec.template.spec.containers[0].command}'
-   ```
+   You should see `job.batch/bad created`: it was really created, because `--dry-run` and `-o yaml` were passed to the container as the command `date --dry-run=client -o yaml` instead of to kubectl. The `jsonpath` line prints that command back to you.
    Second, `k expose` reads an existing object from the cluster, so it only works once that Deployment exists; `k create service` does not need one.
 
 4. **Explore the schema without leaving the terminal:**
@@ -671,7 +675,7 @@ Short names save typing: `po`, `deploy`, `svc`, `cm`, `ns`, `no`, `pv`, `pvc`, `
    k get deploy -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,IMAGE:.spec.template.spec.containers[0].image
    k get nodes -o jsonpath='{.items[0].status.allocatable}'
    ```
-   The second command prints one tab-separated line per pod, such as `kube-system   coredns-6799fbcd5-x7k2p   myhost`. The third prints a three-column table of every Deployment and its first container's image. The last prints a small JSON blob such as `{"cpu":"4","memory":"16Gi","pods":"110"}`. Break it: change `[0]` to `[5]` in the third command. You should see an empty value, not an error; empty output usually means "that path does not exist".
+   The second command prints one tab-separated line per pod, such as `kube-system   coredns-6799fbcd5-x7k2p   myhost`. The third prints a three-column table of every Deployment and its first container's image. The last prints a small JSON blob such as `{"cpu":"4","memory":"16Gi","pods":"110"}`. Break it: change `[0]` to `[5]` in the third command. You should see `<none>` in the IMAGE column, not an error; `<none>` or empty output usually means "that path does not exist".
 
 6. **Time yourself.** Create a Deployment called `drill` with image `nginx:stable`, 2 replicas, a container port of 80, and a label `tier=front`, then expose it on port 8080. Target: under 90 seconds, verified with `k get deploy,svc,ep` (`ep` is short for endpoints). If you get stuck, the solution is below.
 
@@ -812,7 +816,7 @@ plain Kubernetes YAML  --apply-->  cluster
    ```bash
    kubectl apply --dry-run=server -f /tmp/practice.yaml
    ```
-   You should see something like `error: error parsing /tmp/practice.yaml: error converting YAML to JSON: yaml: line 12: found character that cannot start any token`. "Found character that cannot start any token" is YAML-speak for "there is a tab here". Fix with `:retab` in vim (it converts tabs to spaces) and re-run until you see `deployment.apps/web configured (server dry run)`.
+   You should see something like `error: error parsing /tmp/practice.yaml: error converting YAML to JSON: yaml: line 12: found character that cannot start any token`. "Found character that cannot start any token" is YAML-speak for "there is a tab here". Open the file in vim again, run `:retab` (it converts tabs to spaces), check the line is still indented correctly, `:wq`, and re-run until you see `deployment.apps/web unchanged (server dry run)` (or `configured`, if your copy differs from the live object).
 
 4. **Edit a live object.** `kubectl edit` fetches the object, opens it in your editor, and applies it when you save and quit:
    ```bash
@@ -822,7 +826,7 @@ plain Kubernetes YAML  --apply-->  cluster
    ```bash
    kubectl get deploy web
    ```
-   Now try an invalid edit: change `replicas: 2` to `replicas: two` and `:wq`. You should see the editor reopen with a comment at the top starting `# deployments.apps "web" was not valid:` and a line about `invalid type for io.k8s.api.apps.v1.DeploymentSpec.replicas`. If you `:q!` out, kubectl says `error: ... edit cancelled` and tells you where it kept a copy of your changes, a file such as `/tmp/kubectl-edit-1234.yaml`. That is the safety net: nothing is lost, nothing is applied. Remember to set `replicas` back (`kubectl edit` again, or apply your file).
+   Now try an invalid edit: change the `replicas` number to the word `two` and `:wq`. You should see the editor reopen with a comment at the top starting `# deployments.apps "web" was not valid:` and a line saying `replicas` has the wrong type (the exact wording varies between kubectl versions). If you `:q!` out, kubectl says `error: ... edit cancelled` and tells you where it kept a copy of your changes, a file such as `/tmp/kubectl-edit-1234.yaml`. That is the safety net: nothing is lost, nothing is applied. Remember to set `replicas` back (`kubectl edit` again, or apply your file).
 
 5. **Install Helm and look at a chart before installing it:**
    ```bash
@@ -913,7 +917,7 @@ Kustomize solves it by keeping **one shared copy** plus **small lists of differe
 
 #### The cookie-cutter analogy
 - The **base** is the plain cookie dough: ordinary, valid YAML that anyone could `kubectl apply` on its own.
-- An **overlay** is one decoration recipe for one occasion: "use this dough, add sprinkles (a namespace), make it bigger (2 replicas), use the 1.27 flavour (image tag)". It does not hold a copy of the dough. It points at the base.
+- An **overlay** is one decoration recipe for one occasion: "use this dough, add sprinkles (a namespace), make it a set size (2 replicas), use the stable flavour (image tag)". It does not hold a copy of the dough. It points at the base.
 
 ```text The folder layout you will build
 apps/web/
@@ -981,7 +985,7 @@ A "gate" is a test of your repo, not of your memory. You will delete K3s entirel
    cp phase-01-foundations/week-01/web/index.html apps/web/base/ 2>/dev/null || echo '<h1>web</h1>' > apps/web/base/index.html
    ls apps/web/base
    ```
-   You should see four files. If your week 1 manifests have a `namespace:` line under `metadata:`, delete it from the copies in `base/`, because the overlay will set the namespace for everything.
+   You should see four files. Two tidy-ups in the copies in `base/`: delete the `web2.lab.test` rule from `ingress.yaml` (web2 is not part of this app, and its Service will not exist in the new namespace), and if any file has a `namespace:` line under `metadata:`, delete it, because the overlay will set the namespace for everything.
 
 2. **Make the Deployment use the generated ConfigMap.** Open `apps/web/base/deployment.yaml` and make sure the pod serves your page from a ConfigMap named `web-html`. Under the container add a mount, and under the pod spec add a volume:
    ```yaml
@@ -1036,14 +1040,15 @@ A "gate" is a test of your repo, not of your memory. You will delete K3s entirel
    sudo /usr/local/bin/k3s-uninstall.sh
    curl -sfL https://get.k3s.io | sudo sh -
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config
+   kubectl config rename-context default lab-k3s
    kubectl get nodes
-   cd /tmp && git clone git@github.com:you/k8s-lab.git && cd k8s-lab
+   rm -rf /tmp/k8s-lab && cd /tmp && git clone git@github.com:you/k8s-lab.git && cd k8s-lab
    git switch phase-01/week-02-tools
    kubectl apply -k apps/web/overlays/lab-k3s
    kubectl -n web rollout status deploy/web
    curl -s -H 'Host: web.lab.test' http://127.0.0.1/ | head
    ```
-   Replace `you` with your GitHub name. `kubectl get nodes` should show `Ready` after about 30 seconds; if not, wait and re-run. Kustomize applies the Namespace before the objects that live in it, so `kubectl apply -k` should work the first time. If you do see `namespaces "web" not found`, check that `namespace.yaml` is listed under `resources:`, fix it, and run the apply again; note it in `notes/mistakes.md`. Success means the final `curl` prints your page.
+   Replace `you` with your GitHub name. The fresh `k3s.yaml` names its context `default` again, so the `rename-context` line gives it back the name `lab-k3s` from week 1. `kubectl get nodes` should show `Ready` after about 30 seconds; if not, wait and re-run. Kustomize applies the Namespace before the objects that live in it, so `kubectl apply -k` should work the first time. If you do see `namespaces "web" not found`, check that `namespace.yaml` is listed under `resources:`, fix it, and run the apply again; note it in `notes/mistakes.md`. Success means the final `curl` prints your page.
    The nginx image is downloaded from the internet again on the fresh cluster, so allow a minute for the pods to start.
 
 9. **If anything needed a manual fix**, write it down in `notes/mistakes.md`, fix the repo, and run the gate again. (Go back to `~/k8s-lab` for the work, not the `/tmp` clone.)
@@ -1114,7 +1119,7 @@ The base holds the plain shared manifests that are true everywhere. An overlay h
 :::
 
 :::details Your rebuild needed one manual `kubectl create secret`. Does the gate pass? What would you change?
-No, the gate fails: a rebuild must need no manual fixes. Secrets must not be committed in plain form, so add a documented step or a tool that creates them from a file or secret store (you will meet that later), and write the step in `README.md`, then re-run the gate.
+Not as it stands: a step you had to remember is a gap in the repo. Secrets must not be committed in plain form, so make creating them a documented part of the rebuild, like week 1's `create-secrets.sh`, and write that step in `README.md`, then re-run the gate. Phase 7 replaces the script with encrypted secrets you can commit.
 :::
 
 ### Extra reading (optional, not needed to finish today)

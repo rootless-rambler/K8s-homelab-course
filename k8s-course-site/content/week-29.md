@@ -14,7 +14,7 @@ Until now, `db-secret`, `notes-db`, the VM user data and the Argo CD repo key we
 Each day has the same shape as before: **Learn** explains the idea in plain words, **Do** walks you through it with what you should see, and **Check yourself** has answers hidden until you click. This week assumes you have Argo CD running on lab-k3s with the `root` Application and the `lab-infra` and `lab-apps` projects (weeks 27 and 28), and Flux bootstrapped on lab-kubeadm into `clusters/lab-kubeadm/flux/` with a `web` Kustomization (week 28). Nothing else is assumed: encryption, keys and CI are all explained from the beginning.
 
 ### This week's git habit
-- Work on the branch `phase-07/week-29-secrets-checks` and merge through one pull request on Day 6.
+- Work on the branch `phase-07/week-29-secrets-checks`. Merge through a pull request whenever a step needs a cluster to see the change (Days 1 to 3), and once more at the end of Day 6.
 - End every day with a commit.
 - From Day 2 on, a Secret only goes into git encrypted. From Day 5 on, the hook and CI enforce that for you.
 
@@ -41,7 +41,7 @@ You can't just commit the Secret YAML. A Kubernetes Secret is **base64-encoded, 
 cGFzc3dvcmQxMjM=   --base64 -d-->   password123
 ```
 
-So a Secret in git is the password in git, readable by anyone who can clone the repo, forever (git keeps history). gitleaks from week 2 catches some of these, but not all, because base64 hides the pattern it looks for.
+So a Secret in git is the password in git, readable by anyone who can clone the repo, forever (git keeps history). gitleaks from week 1 catches some of these, but not all, because base64 hides the pattern it looks for.
 
 #### The fix: commit a locked box, not the letter
 The idea behind both tools this week: encrypt the secret before it goes into git, so the repo only holds a locked box. Only something that has the right key can open it.
@@ -55,10 +55,10 @@ Think of a post box in the street. Anyone can drop a letter in through the slot 
 #### Option 1: Sealed Secrets (lab-k3s)
 Sealed Secrets has two parts:
 - a **controller**, a program running in the cluster, which creates a key pair on first start and keeps the private key in a Secret in `kube-system`;
-- the **`kubeseal`** command on your laptop, which fetches the controller's public key (a certificate) and uses it to lock a normal Secret into a **SealedSecret**.
+- the **`kubeseal`** command on the host, which fetches the controller's public key (a certificate) and uses it to lock a normal Secret into a **SealedSecret**.
 
 ```text
-your laptop                       git repo                     lab-k3s
+the host                          git repo                     lab-k3s
 plain Secret --kubeseal--> SealedSecret.yaml --Argo CD--> SealedSecret object
   (never committed)         (safe to commit)                   |
                                                     controller unlocks it with
@@ -66,7 +66,7 @@ plain Secret --kubeseal--> SealedSecret.yaml --Argo CD--> SealedSecret object
                                                     the normal Secret the app uses
 ```
 
-A **SealedSecret** is a **custom resource**: a new kind of Kubernetes object that the Sealed Secrets project adds. The project installs a **CustomResourceDefinition** (CRD), which teaches the API server the new kind `SealedSecret` in the API group `bitnami.com/v1alpha1`. After that, `kubectl get sealedsecrets` works like any built-in kind. Only *that* cluster's controller can open the box, which is exactly what you want.
+A **SealedSecret** is a **custom resource**: a new kind of Kubernetes object that the Sealed Secrets project adds. The project installs a **CustomResourceDefinition** (CRD), which teaches the API server the new kind `SealedSecret` in the API group `bitnami.com` (version `v1alpha1`). After that, `kubectl get sealedsecrets` works like any built-in kind. Only *that* cluster's controller can open the box, which is exactly what you want.
 
 #### Option 2: SOPS with age (lab-kubeadm, Day 3)
 SOPS encrypts just the *values* inside a YAML file and leaves the keys readable, using an age key pair. Whoever holds the age private key can decrypt: you, or Flux inside the cluster. You will compare both tools by Day 3.
@@ -125,8 +125,8 @@ Why `releaseName: sealed-secrets-controller`? `kubeseal` finds the controller by
    ```text Expected output, roughly
    NAMESPACE   NAME               TYPE     DATA   AGE
    db          db-secret          Opaque   1      3w
-   vms         fedora1-userdata   Opaque   1      2w
    vms         notes-db           Opaque   1      2w
+   vms         rocky1-userdata    Opaque   1      4w
    ```
    This is your to-do list for Day 2, plus `rocky1-tls` from week 25, which has type `kubernetes.io/tls` so this filter doesn't show it. Copy the list into `notes/week-29.md`. Your names may differ a little if earlier weeks used other names; use what you see.
 
@@ -148,7 +148,7 @@ Why `releaseName: sealed-secrets-controller`? `kubeseal` finds the controller by
    ```yaml Added to clusters/lab-k3s/argocd/projects/lab-infra.yaml under spec.sourceRepos
        - https://bitnami-labs.github.io/sealed-secrets
    ```
-   Commit, push and merge to `main` the way the root Application picks things up (a pull request, as in week 27). Then check:
+   Commit, push (the first time, `git push -u origin phase-07/week-29-secrets-checks`) and merge to `main` through a pull request, as in week 27, so the root Application picks it up. Then check:
    ```bash
    argocd app get sealed-secrets
    kubectl -n kube-system get pods -l app.kubernetes.io/name=sealed-secrets
@@ -325,27 +325,29 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    kubectl kustomize apps/db/overlays/lab-k3s | grep -A2 'kind: SealedSecret'
    ```
 
-2. **Seal `notes-db` and the VM user data** the same way. `notes-db` has one key, `PGPASSWORD` (week 26). The user data came from a file (week 23):
+2. **Seal `notes-db` and the VM user data** the same way. `notes-db` has one key, `PGPASSWORD` (week 26). rocky1's user data Secret `rocky1-userdata` came from the file `~/rocky1-userdata.yaml` (week 24):
    ```bash
    PW=$(kubectl -n vms get secret notes-db -o jsonpath='{.data.PGPASSWORD}' | base64 -d)
    kubectl create secret generic notes-db -n vms --from-literal=PGPASSWORD="$PW" \
      --dry-run=client -o yaml | kubeseal --format yaml > apps/vms/notes-db.sealed.yaml
    unset PW
-   kubectl create secret generic fedora1-userdata -n vms --from-file=userdata=$HOME/fedora1-userdata.yaml \
-     --dry-run=client -o yaml | kubeseal --format yaml > apps/vms/fedora1-userdata.sealed.yaml
+   kubectl create secret generic rocky1-userdata -n vms --from-file=userdata=$HOME/rocky1-userdata.yaml \
+     --dry-run=client -o yaml | kubeseal --format yaml > apps/vms/rocky1-userdata.sealed.yaml
    ```
-   Seal week 25's TLS Secret `rocky1-tls` the same way. Use the certificate and key files you made then (if they're gone, make a new pair as in week 25 Day 3 first):
+   Seal week 25's TLS Secret `rocky1-tls` the same way. Week 25 deleted the key file, so read the certificate and key back out of the live Secret; `<(...)` hands each to `kubectl` without writing it to disk (if the Secret is gone, make a new pair as in week 25 Day 3 first):
    ```bash
-   kubectl create secret tls rocky1-tls -n vms --cert=/tmp/rocky1.crt --key=/tmp/rocky1.key \
+   kubectl create secret tls rocky1-tls -n vms \
+     --cert=<(kubectl -n vms get secret rocky1-tls -o jsonpath='{.data.tls\.crt}' | base64 -d) \
+     --key=<(kubectl -n vms get secret rocky1-tls -o jsonpath='{.data.tls\.key}' | base64 -d) \
      --dry-run=client -o yaml | kubeseal --format yaml > apps/vms/rocky1-tls.sealed.yaml
    ```
-   Put each file in the kustomization of the folder you keep them in (the paths above assume `apps/vms/kustomization.yaml`; use yours). If a `.gitignore` entry kept the plain user data file out of git, leave it: the plain file still must never be committed. Only the `.sealed.yaml` goes in.
+   Put each file in the kustomization of the folder you keep them in (the paths above assume `apps/vms/kustomization.yaml`; use yours). If a `.gitignore` entry kept the plain user data file out of git, leave it: the plain file still must never be committed. Only the `.sealed.yaml` goes in. `apps/vms/rocky1/apply.sh` (week 24) no longer has a job: Argo CD applies the folder and the controller makes the Secret, so delete it. To change the user data from now on, edit `~/rocky1-userdata.yaml` and seal it again.
 
 3. **Let the controller take over the existing Secrets, then merge.**
    ```bash
    kubectl -n db  annotate secret db-secret        sealedsecrets.bitnami.com/managed=true
    kubectl -n vms annotate secret notes-db         sealedsecrets.bitnami.com/managed=true
-   kubectl -n vms annotate secret fedora1-userdata sealedsecrets.bitnami.com/managed=true
+   kubectl -n vms annotate secret rocky1-userdata  sealedsecrets.bitnami.com/managed=true
    kubectl -n vms annotate secret rocky1-tls       sealedsecrets.bitnami.com/managed=true
    ```
    Commit, push and merge through a pull request, then (after Argo CD syncs) check:
@@ -355,13 +357,15 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    ```
    You should see something like:
    ```text Expected output, roughly
-   NAME                                        STATUS   SYNCED   AGE
-   sealedsecret.bitnami.com/fedora1-userdata            True     1m
-   sealedsecret.bitnami.com/notes-db                    True     1m
+   NAME                                       STATUS   SYNCED   AGE
+   sealedsecret.bitnami.com/notes-db                   True     1m
+   sealedsecret.bitnami.com/rocky1-tls                 True     1m
+   sealedsecret.bitnami.com/rocky1-userdata            True     1m
 
-   NAME                      TYPE     DATA   AGE
-   secret/fedora1-userdata   Opaque   1      2w
-   secret/notes-db           Opaque   1      2w
+   NAME                     TYPE                DATA   AGE
+   secret/notes-db          Opaque              1      2w
+   secret/rocky1-tls        kubernetes.io/tls   2      2w
+   secret/rocky1-userdata   Opaque              1      4w
    ```
    `SYNCED True` means the controller unlocked it and wrote the Secret. The log should show lines like `Updating vms/notes-db`. If `SYNCED` is `False`, describe it and read the Events:
    ```bash
@@ -405,7 +409,7 @@ Today you seal the **current** values, so nothing breaks. Changing a password is
    kubectl -n db delete sealedsecret db-secret-copy && rm /tmp/copy.yaml
    ```
 
-6. **Scan for plain secrets and commit.** gitleaks has been in your pre-commit hooks since week 2:
+6. **Scan for plain secrets and commit.** gitleaks has been in your pre-commit hooks since week 1:
    ```bash
    pre-commit run gitleaks --all-files
    git add . && git commit -m "feat: sealed secrets for lab-k3s apps"
@@ -523,7 +527,7 @@ Flux's kustomize-controller reads your folder, builds it with Kustomize, and app
 git: web-token.enc.yaml (locked) --> kustomize-controller --(age key from Secret sops-age)--> plain Secret applied to the cluster
 ```
 
-The plain values exist only inside the cluster, never in git and never on the GitHub runner. Careful with names: a Flux **`Kustomization`** (kind, `kustomize.toolkit.fluxcd.io/v1`) is Flux's "apply this folder" object; a **`kustomization.yaml`** is Kustomize's file listing resources. Same word, two things.
+The plain values exist only inside the cluster, never in git and never in CI (Day 5). Careful with names: a Flux **`Kustomization`** (kind, `kustomize.toolkit.fluxcd.io/v1`) is Flux's "apply this folder" object; a **`kustomization.yaml`** is Kustomize's file listing resources. Same word, two things.
 
 #### Sealed Secrets and SOPS side by side
 
@@ -756,7 +760,7 @@ Neither check knows if a change is *wrong*. An image tag that doesn't exist, or 
    ```
    You should see something like:
    ```text Expected output, roughly
-   Summary: 4 resources found parsing stdin - Valid: 4, Invalid: 0, Errors: 0, Skipped: 0
+   Summary: 5 resources found parsing stdin - Valid: 5, Invalid: 0, Errors: 0, Skipped: 0
    ```
    Now a folder with custom resources:
    ```bash
@@ -808,15 +812,15 @@ Neither check knows if a change is *wrong*. An image tag that doesn't exist, or 
    ci/dry-run.sh lab-k3s apps/vms
    ci/dry-run.sh lab-kubeadm apps/bookinfo/overlays/lab-kubeadm
    ```
-   You should see one line per object ending in `(server dry run)`, such as `virtualmachine.kubevirt.io/rocky1 unchanged (server dry run)`. Nothing actually changes. Then check the Istio routing with Istio's own analyser, pointing it at the folder where your Bookinfo routing files live (Bookinfo runs in the `default` namespace):
+   You should see one line per object ending in `(server dry run)`, such as `virtualmachine.kubevirt.io/rocky1 unchanged (server dry run)`. Nothing actually changes. Then check the Istio routing with Istio's own analyser, pointing it at your Bookinfo routing files but not their `kustomization.yaml`, which isn't a Kubernetes object (Bookinfo runs in the `default` namespace):
    ```bash
-   istioctl --context lab-kubeadm analyze -n default apps/bookinfo/routing/*.yaml
+   istioctl --context lab-kubeadm analyze -n default $(ls apps/bookinfo/routing/*.yaml | grep -v kustomization.yaml)
    ```
    You should see `✔ No validation issues found when analyzing namespace: default.` or a list of warnings such as a VirtualService pointing at a subset that no DestinationRule defines.
 
 6. **Break it on purpose, on a throwaway branch.**
    ```bash
-   git stash -u 2>/dev/null; git switch -c test/validate-breaks
+   git switch -c test/validate-breaks          # your uncommitted ci/ scripts come along
    sed -i 's/^\(\s*\)replicas:/\1replica:/' apps/web/base/deployment.yaml
    sed -i 's/runStrategy: Always/runStrategy: Allways/' apps/vms/rocky1/vm.yaml
    ci/validate.sh; echo "exit code: $?"
@@ -830,7 +834,6 @@ Neither check knows if a change is *wrong*. An image tag that doesn't exist, or 
    Throw the branch away:
    ```bash
    git checkout -- . && git switch phase-07/week-29-secrets-checks && git branch -D test/validate-breaks
-   git stash pop 2>/dev/null || true
    ```
 
 7. **Commit.**
@@ -874,7 +877,7 @@ Goal: Run the checks before every commit and on every pull request, so a bad man
 You have `ci/validate.sh`. Now it has to run without you remembering. There are two places to run it, and they do different jobs.
 
 #### Place 1: a pre-commit hook, the smoke alarm in your kitchen
-**pre-commit** (the tool you've used since week 2 for gitleaks) runs checks on your machine every time you type `git commit`. If a check fails, the commit doesn't happen. It's fast feedback, seconds after the mistake.
+**pre-commit** (the tool you've used since week 1 for gitleaks) runs checks on your machine every time you type `git commit`. If a check fails, the commit doesn't happen. It's fast feedback, seconds after the mistake.
 
 But it's *your* smoke alarm: you can take the battery out. `git commit --no-verify` skips every hook. A fresh clone has no hooks until someone runs `pre-commit install`. So a hook is a **convenience**, not a **control**.
 

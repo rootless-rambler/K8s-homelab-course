@@ -14,7 +14,7 @@ This week is not about learning new Kubernetes. You already know the material fr
 Each day below teaches one habit, shows you a worked answer for every task, and explains *why* the answer works, so a task you miss is a lesson and not just a red mark. Every task starts with a `use-context` line, because the exam runs on several clusters. For the longer sets you can use the CKA practice timer on the phase 4 page: press Next task as you finish each one, and anything over about 7 minutes turns pink.
 
 :::note
-**Outside reading this week:** none of the days force you onto another website, except that practising the kubernetes.io docs search is part of the skill (Day 1 and Day 5 say so). Exam rules, prices and the exam's Kubernetes version change, so wherever this week quotes them, **check the current Linux Foundation pages** before relying on them.
+**Outside reading this week:** practising the kubernetes.io docs search is part of the skill (Day 5), and Day 6 has you check the Linux Foundation's exam pages. Nothing else needs another website. Exam rules, prices and the exam's Kubernetes version change, so wherever this week quotes them, **check the current Linux Foundation pages** before relying on them.
 :::
 
 ### How to use a set
@@ -103,23 +103,45 @@ Before typing, read the whole task once and pull out four things: **context** (w
    ```
    You should see a table with a `*` next to the current context, then `Switched to context "lab-kubeadm".`, `lab-kubeadm` and something like `node/cp1`. Then `lab-k3s` and your host's node name. Do it ten times. The point is that "switch, then confirm" becomes one thought.
 
-3. Task set A, workloads (35 minutes in total; the budget is beside each task). Work with the timer on and do not open the solutions yet. Make the namespaces you need first if they do not exist, with `k create ns NAME`.
+3. One-time lab fix before the set: K3s ships metrics-server but kubeadm does not, so A4's HPA has nothing to read on lab-kubeadm. Install it there, pinned to one release so that every rebuild gets the same thing (the extra flag accepts the kubelets' self-signed certificates, which is fine in a lab):
+   ```bash
+   kubectl --context lab-kubeadm apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.2/components.yaml
+   kubectl --context lab-kubeadm -n kube-system patch deploy metrics-server --type=json \
+     -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+   kubectl --context lab-kubeadm top nodes
+   ```
+   After a minute the last command should print CPU and memory for every node.
+
+   Then make the build script do the same, so the next rebuild doesn't lose it (this isn't part of the timed set). Put the version line with the other versions at the top of `infra/build-lab-kubeadm.sh`, and the rest at the end of the add-ons stage from week 9, above the final `echo`:
+   ```bash Add to infra/build-lab-kubeadm.sh
+   METRICS_SERVER=v0.9.2                   # at the top, beside K8S_MINOR
+
+   # metrics-server, with the lab's kubelet certificate flag (week 13 Day 1)
+   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/$METRICS_SERVER/components.yaml
+   ARGS=$(kubectl -n kube-system get deploy metrics-server -o jsonpath='{.spec.template.spec.containers[0].args}')
+   [[ $ARGS == *kubelet-insecure-tls* ]] || kubectl -n kube-system patch deploy metrics-server --type=json \
+     -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+   ```
+   `apply` is safe to repeat, but the patch is not: each run would add the flag again. So the script reads the container's arguments first and patches only if the flag isn't among them. There's no `--context` here because the stage sets `KUBECONFIG` to the new cluster's file. Check with `bash -n infra/build-lab-kubeadm.sh`; step 6 commits it.
+
+4. Task set A, workloads (35 minutes in total; the budget is beside each task). Work with the timer on and do not open the solutions yet. Make the namespaces you need first if they do not exist, with `k create ns NAME`.
    - A1 (4 min) `use-context lab-kubeadm`. In namespace `apps`, create a Deployment `nginx-app` with image `nginx:1.27` and 3 replicas. Scale it to 5 and then update the image to `nginx:1.28`.
    - A2 (5 min) `use-context lab-kubeadm`. Create a pod `multi` in `apps` with two containers: `web` (`nginx:stable`) and `sidecar` (`busybox:stable`, `sleep 3600`), sharing an `emptyDir` mounted at `/shared` in both.
    - A3 (5 min) `use-context lab-k3s`. Create a ConfigMap `settings` in namespace `cfg` from a file `/tmp/app.properties` (create it with two lines), and mount it at `/etc/settings` in a pod `reader` (`busybox:stable`, `sleep 3600`).
    - A4 (6 min) `use-context lab-kubeadm`. Create an HPA for `nginx-app` targeting 65% CPU, 2 to 8 replicas, and give the Deployment a CPU request of `100m` so it works.
    - A5 (5 min) `use-context lab-kubeadm`. Create a Job `countdown` (`busybox:stable`) that runs `seq 5 -1 1`, needs 3 completions with 2 in parallel, and is cleaned up 60 seconds after it finishes.
    - A6 (5 min) `use-context lab-kubeadm`. Install the `podinfo` chart as release `web` in namespace `helm-test` with 2 replicas, then upgrade it to 3 replicas and roll back to revision 1.
-   - A7 (5 min) `use-context lab-k3s`. A Deployment `api` in `cfg` must read environment variables `DB_USER` and `DB_PASS` from a Secret `db` (create both). Make the pod restart pick up a changed password.
-4. Now open the worked solutions below and compare. Read the "why" notes even for tasks you passed.
-5. Log your times and misses, and save the set to `drills/exam/set-a.md` with solutions in `drills/solutions/exam/set-a.md`. Leave the bare shell with `exit`, then commit:
+   - A7 (5 min) `use-context lab-k3s`. A Deployment `api` in `cfg` must read environment variables `DB_USER` and `DB_PASS` from a Secret `db` (create both). Then change the password in the Secret and make the running pods pick it up.
+5. Now open the worked solutions below and compare. Read the "why" notes even for tasks you passed.
+6. Log your times and misses, and save the set to `drills/exam/set-a.md` with solutions in `drills/solutions/exam/set-a.md`. Leave the bare shell with `exit`, then commit:
    ```bash
-   git add drills notes && git commit -m "drill: exam set A workloads"
+   git add drills notes infra && git commit -m "drill: exam set A workloads; build script installs metrics-server"
    ```
 
 :::details Worked solutions, set A, and why each works
 **A1: Deployment, scale, update.**
 ```bash
+k config use-context lab-kubeadm
 k create ns apps
 k -n apps create deploy nginx-app --image=nginx:1.27 --replicas=3
 k -n apps scale deploy nginx-app --replicas=5
@@ -179,11 +201,12 @@ k -n cfg exec reader -- ls /etc/settings
 
 **A4: HPA.** A HorizontalPodAutoscaler works out "65% of what?". The answer is 65% of the pod's CPU *request*, so without a request it cannot compute and shows `<unknown>`. That is why the task asks for one.
 ```bash
+k config use-context lab-kubeadm        # A3 left you on lab-k3s
 k -n apps set resources deploy nginx-app --requests=cpu=100m
 k -n apps autoscale deploy nginx-app --cpu-percent=65 --min=2 --max=8
 k -n apps get hpa
 ```
-Roughly `nginx-app Deployment/nginx-app cpu: 0%/65%  2  8  2`. If the left side stays `<unknown>`, run `k top nodes`; if that fails, metrics-server is not installed on your cluster (a lab issue, since the exam clusters have what the task needs).
+Roughly `nginx-app Deployment/nginx-app cpu: 0%/65%  2  8  5`; REPLICAS drops from 5 to 2 after about five minutes of low load. If the left side stays `<unknown>`, run `k top nodes`; if that fails, metrics-server is not running (step 3 above installs it; the exam clusters have what the task needs).
 
 **A5: Job.** 
 ```bash
@@ -211,11 +234,12 @@ helm show values CHART
 
 **A7: Secret to env vars, and picking up a change.**
 ```bash
+k config use-context lab-k3s
 k -n cfg create secret generic db --from-literal=DB_USER=app --from-literal=DB_PASS=one
 k -n cfg create deploy api --image=nginx:stable
 k -n cfg set env deploy/api --from=secret/db
 k -n cfg create secret generic db --from-literal=DB_USER=app --from-literal=DB_PASS=two $do | k apply -f -
-k -n cfg rollout restart deploy/api
+k -n cfg rollout restart deploy/api && k -n cfg rollout status deploy/api
 k -n cfg exec deploy/api -- printenv DB_PASS
 ```
 `set env --from=secret/db` adds an `envFrom` block for you. Environment variables are fixed when a container starts, so editing the Secret does nothing to running pods. `rollout restart` replaces them, and the last line should print `two`. The `$do | k apply -f -` trick updates an existing object from generated YAML.
@@ -285,13 +309,13 @@ Kubernetes has no user database. A "user" is whoever presents a certificate sign
 | Cordon / drain | Cordon: stop new pods landing on a node. Drain: cordon, plus move its pods away |
 
 ### Do
-1. Open the shell setup from Day 1 (type it again). Then Task set B, cluster architecture (45 minutes in total). Do not open the solutions yet.
+1. Type the Day 1 shell setup again from memory. Then Task set B, cluster architecture (45 minutes in total). Do not open the solutions yet.
    - B1 (7 min) `use-context lab-kubeadm`. On `cp1`, back up etcd to `/opt/etcd-backup.db` using the certificates in `/etc/kubernetes/pki/etcd`, and show the snapshot's revision and key count.
    - B2 (6 min) `use-context lab-kubeadm`. Create a ServiceAccount `ci-bot` in `ci` that can only `get`, `list` and `create` Deployments in `ci`. Show it can't delete them.
    - B3 (8 min) `use-context lab-kubeadm`. User `kim` (group `qa`) needs a certificate signed by the cluster: create the key and CSR, approve it through the API, and save the certificate to `/tmp/kim.crt`. Give group `qa` read access to pods in all namespaces.
    - B4 (6 min) `use-context lab-kubeadm`. Print the upgrade plan for the cluster and write the exact target version and the list of commands you'd run on a worker into `/tmp/upgrade-worker.txt`. Don't run the upgrade.
    - B5 (5 min) `use-context lab-kubeadm`. Which certificates on `cp1` expire first, and when? Write the answer to `/tmp/certs.txt`.
-   - B6 (6 min) `use-context lab-kubeadm`. Install the CRD in `/tmp/crd.yaml` (use your week 11 Backup CRD), create one custom resource `weekly` with schedule `0 3 * * 0`, and list resources of that kind across all namespaces.
+   - B6 (6 min) `use-context lab-kubeadm`. Install the CRD in `/tmp/crd.yaml` (copy your week 11 Backup CRD there first: `cp ~/k8s-lab/phase-03-cluster-admin/week-11/crd-backup.yaml /tmp/crd.yaml`), create one custom resource `weekly` with schedule `0 3 * * 0`, and list resources of that kind across all namespaces.
    - B7 (7 min) `use-context lab-kubeadm`. Using Kustomize, deploy `apps/web/overlays/lab-k3s` from your repo to lab-kubeadm in namespace `web-copy`, with the image tag overridden to `1.27`, without editing the overlay (write a new overlay that uses it as a base).
 2. Open the worked solutions below, compare, and read each "why".
 3. Break it on purpose: run B1 again **without** `--cacert` and read the error. You should see something like `x509: certificate signed by unknown authority` or `context deadline exceeded`. Both mean "the client cannot prove it is talking to the real etcd, or cannot connect". Add the flag back and it works. Then say out loud which file each of `--cacert`, `--cert` and `--key` points to (the CA that signed etcd, etcd's own badge, and the badge's secret half).
@@ -311,7 +335,7 @@ sudo ETCDCTL_API=3 etcdctl --endpoints=https://127.0.0.1:2379 \
 sudo etcdutl snapshot status /opt/etcd-backup.db -w table
 exit
 ```
-You should see `Snapshot saved at /opt/etcd-backup.db`, then a table with HASH, REVISION, TOTAL KEYS and TOTAL SIZE. (`etcdutl` is the newer tool for working on snapshot files; older `etcdctl snapshot status` still exists but is marked deprecated. If `etcdctl` or `etcdutl` is not installed on your lab node, that is a lab gap, not an exam one; check the task text and the etcd docs page.) Note that `snapshot save` talks to the live etcd (needs TLS flags), whereas `status` just reads a file (needs none).
+You should see `Snapshot saved at /opt/etcd-backup.db`, then a table with HASH, REVISION, TOTAL KEYS and TOTAL SIZE. (`etcdutl` is the newer tool for working on snapshot files; older `etcdctl snapshot status` still exists but is marked deprecated. If `etcdctl` or `etcdutl` is missing on your rebuilt `cp1`, that is a lab gap, not an exam one: install them as in week 9 Day 1.) Note that `snapshot save` talks to the live etcd (needs TLS flags), whereas `status` just reads a file (needs none).
 
 **B2: ServiceAccount with limited rights.**
 ```bash
@@ -500,6 +524,7 @@ An **Ingress** is "route web requests by host name and path to Services", served
 :::details Worked solutions, set C, and why each works
 **C1: NodePort.**
 ```bash
+k config use-context lab-kubeadm
 k -n apps expose deploy nginx-app --name=nginx-np --type=NodePort --port=80 $do > np.yaml
 ```
 Edit `np.yaml` so the port entry reads `- port: 80`, `targetPort: 80`, `nodePort: 30808`, then apply it (`expose` cannot set the node port, so you edit):
@@ -530,7 +555,7 @@ k -n secure expose pod api --port=8080
 k -n web run frontend --image=busybox:stable --labels=app=frontend -- sleep 3600
 k -n web run other --image=busybox:stable -- sleep 3600
 ```
-```yaml C3
+```yaml c3.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: api-from-frontend, namespace: secure}
@@ -543,7 +568,7 @@ spec:
           podSelector: {matchLabels: {app: frontend}}
       ports: [{protocol: TCP, port: 8080}]
 ```
-Test from the allowed pod; it should print something (even `wget: server returned error: HTTP/1.1 404 File not found` counts: that is a connection):
+Apply it with `k apply -f c3.yaml`. Test from the allowed pod; it should print something (even `wget: server returned error: HTTP/1.1 404 File not found` counts: that is a connection):
 ```bash
 k -n web exec frontend -- wget -qO- -T2 http://api.secure:8080
 ```
@@ -554,6 +579,7 @@ k -n web exec other -- wget -qO- -T2 http://api.secure:8080
 
 **C4: Ingress.**
 ```bash
+k config use-context lab-k3s
 k create ns shop
 k -n shop create deploy api --image=nginx:stable && k -n shop expose deploy api --port=80
 k -n shop create deploy front --image=nginx:stable && k -n shop expose deploy front --port=80
@@ -563,15 +589,14 @@ curl -s -H "Host: shop.lab.test" http://localhost/api | head -3
 ```
 In `--rule`, a trailing `*` means a Prefix path match. K3s ships Traefik, class name `traefik` (`k get ingressclass` lists the classes). The `/api` request reaching nginx and returning its 404 page is a *pass*: it proves routing worked, because nginx has no `/api` page.
 
-**C5: weighted HTTPRoute.** Test backends (each answers with its own colour):
+**C5: weighted HTTPRoute.** Week 5 Day 4 left the `lab-gw` Gateway and the `blue` and `green` Services in namespace `net`, each answering with its own colour; check with `k -n net get gateway,svc`. Only if `blue` and `green` are gone, recreate quick test backends:
 ```bash
-k create ns net
 for c in blue green; do
   k -n net create deploy $c --image=busybox:stable -- sh -c "mkdir -p /www && echo $c > /www/index.html && httpd -f -p 80 -h /www"
   k -n net expose deploy $c --port=80
 done
 ```
-```yaml C5
+```yaml c5.yaml
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: {name: canary, namespace: net}
@@ -583,18 +608,18 @@ spec:
         - {name: blue, port: 80, weight: 70}
         - {name: green, port: 80, weight: 30}
 ```
-Prove the split by sending 20 requests and counting the answers (replace `GATEWAY_ADDRESS:PORT` with the address and port you used for the Gateway in week 5; the first command shows them, and yours may differ):
+Apply it with `k apply -f c5.yaml`, then prove the split by sending 20 requests to the Gateway's port 8080 on the host, as in week 5, and counting the answers:
 ```bash
-k get gateway -A
-for i in $(seq 20); do curl -s -H "Host: canary.lab.test" http://GATEWAY_ADDRESS:PORT/; done | sort | uniq -c
+for i in $(seq 20); do curl -s -H "Host: canary.lab.test" http://127.0.0.1:8080/; done | sort | uniq -c
 ```
-You should see roughly `14 blue` and `6 green` (random, so not exact). If nothing answers, read the `Accepted` and `ResolvedRefs` conditions:
+You should see roughly 14 blue answers and 6 green ones (random, so not exact). If nothing answers, read the `Accepted` and `ResolvedRefs` conditions:
 ```bash
 k -n net describe httproute canary
 ```
 
 **C6: DNS blocked by a deny-all egress.** First the problem, then the fix:
 ```bash
+k config use-context lab-kubeadm
 k apply -f - <<'YAML'
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -605,7 +630,7 @@ k -n secure run t --image=busybox:stable -- sleep 3600
 k -n secure exec t -- nslookup kubernetes.default      # hangs / "timed out": DNS is blocked
 ```
 The fix is an *additional* policy (policies add up; they never subtract). It allows port 53 to CoreDNS:
-```yaml C6 allow-dns
+```yaml allow-dns.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: allow-dns, namespace: secure}
@@ -618,10 +643,10 @@ spec:
           podSelector: {matchLabels: {k8s-app: kube-dns}}
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
 ```
-Then `nslookup kubernetes.default` answers again, but `wget` to anything else still times out, which is correct: only DNS was asked for. DNS needs UDP **and** TCP 53.
+After `k apply -f allow-dns.yaml`, `nslookup kubernetes.default` answers again, but `wget` to anything else still times out, which is correct: only DNS was asked for. DNS needs UDP **and** TCP 53.
 
 **C7: headless Service and StatefulSet.**
-```yaml C7
+```yaml c7.yaml
 apiVersion: v1
 kind: Service
 metadata: {name: db, namespace: apps}
@@ -713,7 +738,7 @@ A **PV** is a piece of storage, a **PVC** is a request for some, and Kubernetes 
 | CrashLoopBackOff | The container keeps dying; Kubernetes waits longer between restarts |
 
 ### Do
-1. Prepare the breaks for D1 to D3 with `drills/breakfix/break.sh` (or ask someone), without looking at which ones it picked. Start the timer. **Do the troubleshooting tasks first.**
+1. Prepare the breaks: run `drills/breakfix/break.sh` twice for D1 and D2, without looking at which ones it picked, and for D3 have someone break `worker2` (or stop its kubelet yourself with `ssh lab@worker2 'sudo systemctl stop kubelet'`). Start the timer. **Do the troubleshooting tasks first.**
 2. Task set D, troubleshooting and storage (50 minutes in total):
    - D1 (8 min) `use-context lab-kubeadm`. Something is wrong with the cluster. Find it and fix it.
    - D2 (8 min) `use-context lab-kubeadm`. Something else is wrong. Find it and fix it.
@@ -743,7 +768,7 @@ ssh lab@worker2 'sudo systemctl enable --now kubelet'
 ```
 
 **D4: manual PV, claim and pod.**
-```yaml D4
+```yaml d4.yaml
 apiVersion: v1
 kind: PersistentVolume
 metadata: {name: pv-archive}
@@ -775,13 +800,13 @@ spec:
     - name: data
       persistentVolumeClaim: {claimName: archive}
 ```
-Verify with the command below: the PVC says `Bound` and the PV `Bound` with CLAIM `apps/archive`.
+Apply it with `k apply -f d4.yaml`, then verify with the command below: the PVC says `Bound` and the PV `Bound` with CLAIM `apps/archive`.
 ```bash
 k get pv,pvc -n apps
 ```
 This one is easy to copy from the "Configure a Pod to Use a PersistentVolume for Storage" page, then change names. If the claim sits in `Pending`, compare class, size and mode with the PV. (`hostPath` is for single-node testing: the data lives on whichever node the pod landed on.)
 
-**D5: expand a claim in use.**
+**D5: expand a claim in use.** Set-up first: a claim `shared` (1Gi, `ReadWriteMany`, `storageClassName: nfs-csi`) and a pod that mounts it, shaped like D4's claim and pod. Then:
 ```bash
 k get sc nfs-csi -o jsonpath='{.allowVolumeExpansion}'     # must print true
 k -n apps patch pvc shared -p '{"spec":{"resources":{"requests":{"storage":"3Gi"}}}}'
@@ -914,7 +939,7 @@ Docs: kdocs qref tips
 Goal: Sit a two-hour mock exam of 17 mixed tasks under exam conditions, then review every miss. Allow about 3.5 hours.
 
 :::note
-**Outside reading needed today: one quick check on another website.** Before you start, open the Linux Foundation's CKA exam page and its "Important Instructions: CKA and CKAD" page (links at the bottom) and confirm the number of tasks, the pass mark, the duration and the Kubernetes version the exam uses. This course quotes them (15 to 20 tasks, 66%, 2 hours), but exam details can change, so **check the current Linux Foundation pages** and adjust today's mock if they differ. The rest is on this page.
+**Outside reading needed today: one quick check on another website.** Before you start, open the CKA exam page and the Linux Foundation's "Important Instructions: CKA and CKAD" page (links at the bottom) and confirm the number of tasks, the pass mark, the duration and the Kubernetes version the exam uses. This course quotes them (15 to 20 tasks, 66%, 2 hours), but exam details can change, so **check the current Linux Foundation pages** and adjust today's mock if they differ. The rest is on this page.
 :::
 
 ### Learn (20 min)

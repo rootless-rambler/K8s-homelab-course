@@ -11,7 +11,7 @@ links: ogo argo auto boot
 ---
 This week starts the GitOps phase. Until now *you* have been the thing that makes the cluster match the repo: you edit a file, then run `kubectl apply`. GitOps hands that job to a program running inside the cluster. You commit; it notices, applies, and keeps applying, so the cluster can't quietly drift away from git. This week the program is **Argo CD**, on lab-k3s. Next week you add **Flux** on lab-kubeadm and compare.
 
-From this week, changes to apps on lab-k3s go through git, not `kubectl apply`. Argo CD's own objects use the API version `argoproj.io/v1alpha1`. That looks alarming, but it has been the stable, production API for years; the project simply never renamed it. Each day explains the idea before you touch anything; what you need from earlier weeks is the repo layout from week 2 (`apps/web`, `apps/shop`, `apps/podinfo`) and the apps on lab-k3s.
+From this week, changes to apps on lab-k3s go through git, not `kubectl apply`. Argo CD's own objects use the API version `argoproj.io/v1alpha1`. That looks alarming, but it has been the stable, production API for years; the project simply never renamed it. Each day explains the idea before you touch anything; what you need from earlier weeks is the repo layout (`apps/web` and `apps/podinfo` from week 2, `apps/shop` from week 3, `apps/db` from week 6) and the apps on lab-k3s.
 
 :::note
 **Outside reading this week: none.** Every day is self-contained, including how to find the current Argo CD release without leaving the terminal. The links at the bottom of each day are extras.
@@ -347,7 +347,7 @@ argocd app get web --refresh
           Service     web        web   OutOfSync  Missing
    apps   Deployment  web        web   OutOfSync  Missing
    ```
-   How to read it: `OutOfSync from main (3e1a9c2)` means "git at commit 3e1a9c2 says these should exist and they don't". `Missing` health means "not in the cluster at all". `app diff` then prints the whole objects as additions. After `sync` and `wait`, `kubectl` shows the Deployment and its pods `Running`, and `argocd app get web` says `Synced` and `Healthy`. Also open the UI: the `web` tile shows the same, and clicking it draws the tree Deployment → ReplicaSet → Pods.
+   Your list also has the Namespace, ConfigMap and Ingress from week 2. How to read it: `OutOfSync from main (3e1a9c2)` means "git at commit 3e1a9c2 says these should exist and they don't". `Missing` health means "not in the cluster at all". `app diff` then prints the whole objects as additions. After `sync` and `wait`, `kubectl` shows the Deployment and its pods `Running`, and `argocd app get web` says `Synced` and `Healthy`. Also open the UI: the `web` tile shows the same, and clicking it draws the tree Deployment → ReplicaSet → Pods.
 
    If `app get` shows `ComparisonError` with `repository not accessible`, the `repoURL` doesn't exactly match the repo you added (check `git@` vs `https://` and the user name).
 
@@ -686,7 +686,11 @@ spec:
    ```
    You should see `release "demo" uninstalled`, then the newest chart versions, for example `podinfo/podinfo  6.x.y  6.x.y  Podinfo Helm chart for Kubernetes`. Use the top `CHART VERSION` in `targetRevision`. Write `clusters/lab-k3s/argocd/apps/podinfo.yaml` from the annotated part above plus the destination (`namespace: demo`) and the same `syncPolicy` as `web`; the full file is in the reference solution.
 
-2. **Write `shop.yaml`** for `apps/shop/overlays/lab-k3s` into namespace `shop`, with the same sync policy as `web`. It's `web.yaml` with three words changed.
+2. **Write `shop.yaml`** for `apps/shop/overlays/lab-k3s` into namespace `shop`, with the same sync policy as `web`. It's `web.yaml` with three words changed. The week 3 overlay sets no namespace, so the copy you applied by hand then went into whatever namespace your context pointed at, usually `default`. Remove it, so the only `shop` is the one Argo CD creates in `shop`:
+   ```bash
+   kubectl get deploy -A | grep shop
+   kubectl -n default delete deploy shop --ignore-not-found   # use the namespace the first command showed
+   ```
 
 3. **Write the AppProject `lab-apps`** in `clusters/lab-k3s/argocd/projects/lab-apps.yaml`: your repo and the podinfo chart repo as sources; the local cluster with namespaces `web`, `shop` and `demo`; only Namespaces as cluster-scoped kinds. Then change `project: default` to `project: lab-apps` in all three Applications.
 
@@ -719,7 +723,7 @@ spec:
    ```
    You should see a condition like `InvalidSpecError: application destination server 'https://kubernetes.default.svc' and namespace 'kube-system' do not match any of the allowed destinations in project 'lab-apps'`. Nothing was deployed there. Put `shop` back and apply.
 
-   Then break health instead of sync: in the shop overlay on your branch, change the Deployment image to a tag that doesn't exist, push it through a pull request, and watch `argocd app get shop` go `Synced` but `Progressing`, then `Degraded` once the rollout deadline (10 minutes by default) passes. Revert it with another pull request. Synced and Healthy really are two different questions.
+   Then break health instead of sync: in the shop overlay on your branch, change the Deployment image to a tag that doesn't exist, push it through a pull request, and watch `argocd app get shop` go `Synced` but `Progressing`, then `Degraded` once the Deployment's progress deadline passes (`shop` sets `progressDeadlineSeconds: 60` from week 3, so about a minute; the default is 10 minutes). Revert it with another pull request. Synced and Healthy really are two different questions.
 
 6. **Commit.**
    ```bash
@@ -925,8 +929,9 @@ The one rule: **one owner per Application**. If both the root and an Application
    ```
    You should see `root` `Synced`/`Healthy`, with its resource list showing one `AppProject` and three `Application` objects, all `Synced`. Nothing restarted: the children already existed with the same spec, so the root simply took ownership. In the UI, the `root` tile's tree shows the three Applications as its children.
 
-3. **Add an app by commit.** Create the database Secret by hand first, as you did in week 6 (use your own password; create the namespace first if it's gone):
+3. **Add an app by commit.** The db app needs its Secret, created by hand as in week 6. If week 6's `db` is still running, the namespace and Secret already exist; check, and only run the two `create` commands if it says `NotFound`:
    ```bash
+   kubectl -n db get secret db-secret
    kubectl create ns db
    kubectl -n db create secret generic db-secret --from-literal=POSTGRES_PASSWORD=change-me
    ```
@@ -940,7 +945,7 @@ The one rule: **one owner per Application**. If both the root and an Application
    argocd app list
    kubectl -n db get pods
    ```
-   You should see a new `db` Application appear, sync, and its pods come up. You applied nothing by hand except the Secret.
+   You should see a new `db` Application appear and sync, and the `db-0` pod Running (if week 6's copy was still there, Argo CD adopts it without a restart). You applied nothing by hand except, perhaps, the Secret.
 
 4. **Preview an ApplicationSet, without letting it create anything.** Save the annotated ApplicationSet as `scratch/appset.yaml` at the repo root (outside the root's folder, so the root never applies it), then ask Argo CD what it would generate:
    ```bash
@@ -1112,6 +1117,7 @@ Since Day 3, merging to `main` changes the cluster within minutes. That deserves
    argocd admin initial-password -n argocd
    argocd login --port-forward --insecure --username admin
    argocd account update-password
+   kubectl -n argocd delete secret argocd-initial-admin-secret
    argocd repo add git@github.com:$(gh api user -q .login)/k8s-lab.git --ssh-private-key-path ~/.ssh/argocd-k8s-lab
    kubectl apply -f clusters/lab-k3s/argocd/root.yaml
    ```
@@ -1154,6 +1160,7 @@ kubectl -n argocd rollout status deploy/argocd-server
 argocd admin initial-password -n argocd
 argocd login --port-forward --insecure --username admin
 argocd account update-password
+kubectl -n argocd delete secret argocd-initial-admin-secret
 # manual until week 29: repo credential and db-secret
 argocd repo add git@github.com:<you>/k8s-lab.git --ssh-private-key-path ~/.ssh/argocd-k8s-lab
 kubectl create namespace db

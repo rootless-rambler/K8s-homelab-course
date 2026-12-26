@@ -158,7 +158,7 @@ Older guides (and many exam tips online) use `etcdctl snapshot restore`. In etcd
    sudo -E etcdctl get /registry --prefix --keys-only | grep -v '^$' | head -20
    sudo -E etcdctl get /registry --prefix --keys-only | grep -v '^$' | cut -d/ -f3 | sort | uniq -c | sort -rn | head
    ```
-   `--prefix` means "every key starting with this", `--keys-only` hides the values, and `grep -v '^$'` drops the blank lines etcdctl prints between keys. The first command shows lines like `/registry/deployments/default/spread` and `/registry/pods/kube-system/etcd-cp1`. The second counts keys by resource type, something like `45 pods`, `40 events`, `38 clusterroles`... Spot your own Deployment from last week in the first list.
+   `--prefix` means "every key starting with this", `--keys-only` hides the values, and `grep -v '^$'` drops the blank lines etcdctl prints between keys. The first command shows the first 20 keys in alphabetical order, probably Calico's CRDs under `/registry/apiextensions.k8s.io/...`; every key has the shape `/registry/<resource>/<namespace>/<name>`, such as `/registry/pods/kube-system/etcd-cp1`. The second counts keys by resource type, something like `45 pods`, `40 events`, `38 clusterroles`...
 
 5. **See for yourself that a Secret is readable in etcd:**
    ```bash
@@ -179,6 +179,26 @@ Older guides (and many exam tips online) use `etcdctl snapshot restore`. In etcd
    mkdir -p infra/etcd && scp lab@cp1:etcd.env infra/etcd/etcd.env
    git add infra && git commit -m "feat: etcdctl environment for lab-kubeadm"
    ```
+
+8. **Teach the build script to put the tools back.** The next time `infra/build-lab-kubeadm.sh` builds `cp1`, it comes up without `etcdctl`, `etcdutl` or `~/etcd.env`, and you'd be repeating steps 2 and 3 by hand. A rebuild script should give you back the whole working cluster in one go, so add an "add-ons" stage. Paste it just above the script's last line (the `echo "Now merge ..."`), so it runs after stage 6 has copied the kubeconfig and the reminder still prints last:
+   ```bash Add to infra/build-lab-kubeadm.sh, above the last line
+   echo "== 7. add-ons"
+   export KUBECONFIG=$HOME/.kube/lab-kubeadm.conf   # the file stage 6 just copied; only this script sees it
+   # etcd tools on cp1, matching the etcd the cluster runs (week 9 Day 1)
+   ETCD_VER=v$(kubectl -n kube-system get pod etcd-cp1 -o jsonpath='{.spec.containers[0].image}' | sed 's/.*://; s/-.*//')
+   scp -q etcd/etcd.env lab@cp1:
+   ssh lab@cp1 "set -e
+     if ! etcdutl version 2>/dev/null | grep -q ${ETCD_VER#v}; then
+       curl -sfL https://github.com/etcd-io/etcd/releases/download/$ETCD_VER/etcd-$ETCD_VER-linux-amd64.tar.gz | tar xz -C /tmp
+       sudo install -m 755 /tmp/etcd-$ETCD_VER-linux-amd64/{etcdctl,etcdutl} /usr/bin/
+     fi
+     etcdutl version"
+   ```
+   How to read it: the version comes from the cluster's own etcd image, exactly as in step 1, so after an upgrade the next rebuild fetches matching tools without you editing anything. The `if` skips the download when the right version is already there, so running the stage twice does no harm (the word for that is *idempotent*, and every add-on you put here should be). `set -e` inside the quotes stops the commands on `cp1` at the first failure; the `ssh` then fails too, and the script's own `set -e` stops the build. The `sed` turns `registry.k8s.io/etcd:3.6.5-0` into `3.6.5`. Check the syntax and commit:
+   ```bash
+   bash -n infra/build-lab-kubeadm.sh && git add infra && git commit -m "feat: build script restores the etcd tools"
+   ```
+   `bash -n` reads the script for syntax errors without running it, so no output means no errors. The real test is the next rebuild (Day 6 or week 10): `cp1` should have both tools and `~/etcd.env` without you typing anything.
 
 :::details Reference: the same command with flags, and encryption at rest
 ```bash
@@ -330,8 +350,9 @@ Only the node-side folder of the volume named `etcd-data` changes. Inside the co
    ssh lab@cp1
    source ~/etcd.env
    sudo mkdir -p /var/backups/etcd
-   sudo -E etcdctl snapshot save /var/backups/etcd/snap-$(date +%F-%H%M).db
-   sudo etcdutl snapshot status /var/backups/etcd/snap-*.db -w table
+   SNAP=/var/backups/etcd/snap-$(date +%F-%H%M).db
+   sudo -E etcdctl snapshot save $SNAP
+   sudo etcdutl snapshot status $SNAP -w table
    exit
    kubectl create deploy after --image=nginx:stable
    kubectl get deploy
@@ -344,7 +365,7 @@ Only the node-side folder of the volume named `etcd-data` changes. Inside the co
    | 7ef8a1c2 |    52344 |       1123 |     4.3 MB |
    +----------+----------+------------+------------+
    ```
-   How to read it: the hash proves the file is intact; the revision is the moment the photo was taken; a size of a few MB and a thousand-odd keys is right for a small cluster. A snapshot of a few KB is suspicious. `get deploy` lists `before`, `after` and `spread`.
+   How to read it: the hash proves the file is intact; the revision is the moment the photo was taken; a size of a few MB and a thousand-odd keys is right for a small cluster. A snapshot of a few KB is suspicious. `get deploy` lists `before` and `after` (plus anything else you have running in `default`).
 
 3. **Restore on `cp1`.** Read each comment as you type:
    ```bash
@@ -381,7 +402,6 @@ Only the node-side folder of the volume named `etcd-data` changes. Inside the co
    ```text Expected output, roughly
    NAME     READY   UP-TO-DATE   AVAILABLE   AGE
    before   1/1     1            1           12m
-   spread   6/6     6            6           2d
    ```
    `before` is there and `after` is gone: the cluster is back at the moment of the snapshot. All nodes should be `Ready`, and the last command should print only its header line once things settle (a pod or two restarting for a minute is normal).
 
@@ -749,9 +769,9 @@ Every kubeconfig and kubelet in the cluster points at `https://cp.lab:6443`. Non
    ```bash
    ssh lab@cp1 kubeadm version -o short
    ```
-   If cp2 and cp3 got a newer patch, install the matching one on each of them (replace `1.36.x` with your numbers):
+   If cp2 and cp3 got a newer patch, install `cp1`'s patch on both from the host (replace `1.36.x` with `cp1`'s number):
    ```bash
-   sudo dnf install -y kubeadm-1.36.x kubelet-1.36.x kubectl-1.36.x --disableexcludes=kubernetes
+   for h in cp2 cp3; do ssh lab@$h "sudo dnf install -y kubeadm-1.36.x kubelet-1.36.x kubectl-1.36.x --disableexcludes=kubernetes"; done
    ```
 
 2. **Move `cp.lab` to the load balancer everywhere:** in `infra/hosts`, on the host, and on every VM:
@@ -1176,7 +1196,24 @@ What must be **the same** on every node: the snapshot, `--initial-cluster` and `
 
 6. **Extend the build script with an HA mode.** Add `HA=1` to `infra/build-lab-kubeadm.sh` so that it also creates `lb1`, `cp2` and `cp3`, installs HAProxy, writes `cp.lab` pointing at `lb1` **from the start** (so no move is needed), and joins the extra control planes with `join-control-plane.sh`. Try it yourself first; the outline below shows one way. You don't have to destroy and rebuild today, but if you have an hour left, it's the best test there is.
 
-7. **Write `notes/week-09.md`** (your restore steps, the failure timeline, the backup design and where the files go), then commit, push, open a pull request and merge it:
+7. **Add the backup timer to the build script's add-ons stage,** so a rebuilt `cp1` starts taking backups straight away instead of waiting for you to remember step 3. Paste this at the end of stage 7 (still above the final `echo`):
+   ```bash Add to infra/build-lab-kubeadm.sh, at the end of stage 7
+   # etcd backup timer on cp1, copying to the host's NFS share (week 9 Day 6)
+   scp -q etcd/etcd-backup.{sh,service,timer} etcd/etcd.env lab@cp1:/tmp/
+   ssh lab@cp1 'set -e
+     sudo mkdir -p /mnt/backups
+     grep -q " /mnt/backups " /etc/fstab ||
+       echo "192.168.122.1:/srv/nfs/backups /mnt/backups nfs defaults,_netdev 0 0" | sudo tee -a /etc/fstab >/dev/null
+     sudo systemctl daemon-reload
+     mountpoint -q /mnt/backups || sudo mount /mnt/backups
+     sudo install -m755 /tmp/etcd-backup.sh /usr/local/bin/
+     sudo install -m600 /tmp/etcd.env /etc/etcd-backup.env
+     sudo cp /tmp/etcd-backup.service /tmp/etcd-backup.timer /etc/systemd/system/
+     sudo systemctl daemon-reload && sudo systemctl enable --now etcd-backup.timer'
+   ```
+   It's step 3 with two guards, so it stays safe to run twice: the `grep` adds the `fstab` line only if it isn't there, and `mountpoint -q` mounts only if nothing is mounted yet. The host side (the export from step 2 and its firewall rule) isn't in the script because the host isn't rebuilt; add those two commands to `infra/host-nfs.md`, beside the lab-k3s export from week 6. Run `bash -n infra/build-lab-kubeadm.sh` again: no output means no syntax errors.
+
+8. **Write `notes/week-09.md`** (your restore steps, the failure timeline, the backup design and where the files go), then commit, push, open a pull request and merge it:
    ```bash
    git status            # no *.db files should be listed
    git add . && git commit -m "feat: etcd backup timer and HA build mode" && git push -u origin phase-03/week-09-etcd-ha
@@ -1211,6 +1248,7 @@ fi
 # stage 2: push /tmp/hosts.ha instead of hosts when HA=1 (and to the host's /etc/hosts)
 # stage 3: kubeadm init on cp1 as before (cp.lab already points at lb1, which forwards to cp1)
 # stage 5b (HA only): ./join-control-plane.sh cp2 cp3, after the workers
+# stage 7 (add-ons): unchanged, it runs once every node has joined
 ```
 The order matters: HAProxy must be running before `kubeadm init`, because from that moment everything that uses `cp.lab` (the kubeconfigs `init` writes, `kubectl` on `cp1`, the joins) goes through `lb1`.
 :::

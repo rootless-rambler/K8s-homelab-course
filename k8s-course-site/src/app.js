@@ -91,13 +91,13 @@ const ART = {
   ${arrow('M200 300C240 300 250 260 300 214','m6')}
   ${box(242,290,268,52,'virtctl','start · console · ssh · migrate')}
  </svg>`,
- p7: `<svg viewBox="0 0 520 360" role="img" aria-label="You push to git, Argo CD pulls the repo and syncs both clusters, and self-heal reverts drift">${mk('m7')}
+ p7: `<svg viewBox="0 0 520 360" role="img" aria-label="You push to git, Argo CD pulls the repo and syncs lab-k3s (Flux does the same on lab-kubeadm), and self-heal reverts drift">${mk('m7')}
   ${box(14,24,130,52,'You','commit + PR')}
   ${arrow('M144 50H186','m7')}
   <rect x="190" y="10" width="160" height="82" rx="12" fill="#e0115f"/>
   <text x="206" y="38" fill="#fff" font-size="15" font-weight="700">git: k8s-lab</text>
   <text x="206" y="58" fill="#fff" font-size="12">main = source of truth</text>
-  <text x="206" y="76" fill="#fff" font-size="12">SOPS-encrypted secrets</text>
+  <text x="206" y="76" fill="#fff" font-size="12">encrypted secrets</text>
   ${arrow('M270 92V140','m7')}
   <text x="282" y="122" fill="#cdd8f5" font-size="12">pull + compare</text>
   <rect x="170" y="144" width="200" height="56" rx="10" fill="#8fb3ff"/>
@@ -221,7 +221,7 @@ function refresh() {
     cb.href = '#phase-' + gate.n + '';
     cb.textContent = `Phase ${gate.n} gate`;
   } else {
-    nu.textContent = 'Every phase is complete. Tag iac-done and add the lab-iac rebuild to the README.';
+    nu.textContent = 'Every phase is complete. Tag phase-08-complete and add the lab-iac rebuild to the README.';
     cb.href = '#phase-8'; cb.textContent = 'Review phase 8';
   }
   drawRoadmap(); drawTimeline();
