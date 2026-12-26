@@ -100,7 +100,7 @@ kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-ke
 
 2. **Write a "Rebuild" section in `README.md`** with two numbered procedures, every step a command plus a check (see the skeleton in the reference below).
    - lab-k3s: host firewall and NFS (from `infra/host-nfs.md`), K3s install, kubeconfig and context name, restore the Sealed Secrets key and start the controller, install Argo CD from the pinned manifest, apply the sealed repo credential, apply the root Application, restore data.
-   - lab-kubeadm: `infra/build-lab-kubeadm.sh` with `HA=1`, MetalLB, the NFS CSI driver, Gateway API CRDs and Istio `install.sh`, KubeVirt `install.sh` (if `notes/ownership.md` keeps it, as week 28 did), the `sops-age` Secret, `flux bootstrap`, restore data.
+   - lab-kubeadm: `infra/build-lab-kubeadm.sh` with `HA=1` (its add-ons stage already restores the etcd tools and backup timer on `cp1`, the NFS CSI driver with its StorageClass, and metrics-server), MetalLB, Gateway API CRDs and Istio `install.sh`, KubeVirt `install.sh` (if `notes/ownership.md` keeps it, as week 28 did), the `sops-age` Secret, `flux bootstrap`, restore data.
 
    Copy commands from your notes, not from memory. Where you can't find the command you used, that's a gap: write `TODO` and find it today.
 
@@ -391,14 +391,16 @@ lab-k3s was one command away from a cluster. lab-kubeadm starts from nothing at 
 1. VMs (lb1, cp1-3, worker1-2) from cloud-init      infra/build-lab-kubeadm.sh
 2. node prep, kubeadm init behind HAProxy, joins    (same script, HA=1)
 3. Calico (pod network)                             (same script)
-4. pre-GitOps add-ons: NFS CSI + StorageClass, MetalLB + pool, Gateway API CRDs, Istio charts
-5. the age key: Secret sops-age in flux-system
-6. flux bootstrap                                   -> Flux pulls Bookinfo, mesh config, web, podinfo
-7. checks: drills, gateway, decrypted web-token
+4. add-ons: etcd tools + backup timer, NFS CSI      (same script)
+   + StorageClass, metrics-server
+5. pre-GitOps layer: MetalLB + pool, Gateway API CRDs, Istio charts
+6. the age key: Secret sops-age in flux-system
+7. flux bootstrap                                   -> Flux pulls Bookinfo, mesh config, web, podinfo
+8. checks: drills, gateway, decrypted web-token
 ```
 
 #### Why some things stay outside Flux
-In week 28 you kept Istio's charts outside Flux on purpose and install them with `clusters/lab-kubeadm/istio/install.sh`. The mesh is the floor that Bookinfo and the routing rules stand on, and Istio's own objects (`VirtualService`, `DestinationRule`) can't even be applied until Istio's CRDs exist. So the floor goes in first, by script, and Flux handles everything standing on it. The same goes for MetalLB and the storage driver: the procedure installs them before Flux.
+In week 28 you kept Istio's charts outside Flux on purpose and install them with `clusters/lab-kubeadm/istio/install.sh`. The mesh is the floor that Bookinfo and the routing rules stand on, and Istio's own objects (`VirtualService`, `DestinationRule`) can't even be applied until Istio's CRDs exist. So the floor goes in first, by script, and Flux handles everything standing on it. The same goes for MetalLB and the storage driver: the procedure installs them before Flux (the storage driver as part of the build script).
 
 #### Running `flux bootstrap` again is safe
 `flux bootstrap github` is **idempotent**: running it twice gives the same result as running it once. On a fresh cluster pointed at the same repo and path, it:
@@ -439,7 +441,7 @@ Time each step in `notes/week-30.md`. Follow the README.
    ```
    You should see the script create six VMs, then `verify.sh` report all nodes `Ready`. The cluster has a new certificate authority, so your old lab-kubeadm kubeconfig entries are useless. If the build script doesn't refresh them for you, replace them the same way as yesterday: delete the `lab-kubeadm` context, cluster and user, then fetch `/etc/kubernetes/admin.conf` from cp1, rename its context to `lab-kubeadm`, and merge (week 8 Day 3 has the merge commands). Check with `kubectl --context lab-kubeadm get nodes`.
 
-3. **Add the pre-GitOps layer** in the README's order. Each one as in the week where you first installed it. First switch context, then install the NFS CSI driver with its default StorageClass (week 11) and MetalLB (week 16), using the commands from your notes:
+3. **Add the pre-GitOps layer** in the README's order. Each one as in the week where you first installed it. The build script has already restored the NFS CSI driver with its default StorageClass, metrics-server and the etcd tools and backup timer, so first switch context, then install MetalLB (week 16), using the commands from your notes:
    ```bash
    kubectl config use-context lab-kubeadm
    ```
@@ -495,7 +497,7 @@ Time each step in `notes/week-30.md`. Follow the README.
    ```
 
 :::details Stuck? Reference timing record
-Record the same columns as Day 2 for: VM creation, `kubeadm init`, joins, Calico, kubeconfig, add-ons, Istio, `flux bootstrap`, all Kustomizations Ready, drills. The slowest parts are usually node preparation and image pulls. Scripting the add-on order (one `infra/addons-lab-kubeadm.sh`) is the obvious next improvement.
+Record the same columns as Day 2 for: VM creation, `kubeadm init`, joins, Calico, kubeconfig, add-ons, Istio, `flux bootstrap`, all Kustomizations Ready, drills. The slowest parts are usually node preparation and image pulls. Moving the rest of the pre-GitOps layer (MetalLB, Gateway API CRDs, Istio) into the build script's add-ons stage, or into one `infra/addons-lab-kubeadm.sh`, is the obvious next improvement.
 :::
 
 ### Check yourself

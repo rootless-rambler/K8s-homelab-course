@@ -74,16 +74,32 @@ sudo grep staticPodPath /var/lib/kubelet/config.yaml
    printf '| scenario | domain | budget | time | pass | lesson |\n|---|---|---|---|---|---|\n' > notes/scenarios.md
    ```
 2. Rebuild so you start clean.
-   - **lab-kubeadm:** rebuild it as in week 12 Day 6: destroy the VMs with the loop from step 1, then follow step 4 (`cp.lab` pointing at `lb1`, old kubeconfig entries cleared, the `HA=1 infra/build-lab-kubeadm.sh` command, the new kubeconfig merged). Then put back what the build script does not install: the NFS CSI driver and `nfs-csi` StorageClass (week 11 Day 5), `etcdctl` and `etcdutl` on `cp1` (week 9 Day 1) and metrics-server (week 13 Day 1).
-   - **lab-k3s:** the quick way is to delete every namespace your drills created (keep the system ones, `envoy-gateway-system`, and `net`, where `lab-gw` lives). For a full reinstall, follow week 2's gate, but **do not** copy `k3s.yaml` over `~/.kube/config`, which now also holds lab-kubeadm: merge it in as in week 8 Day 3 step 5 and rename its context to `lab-k3s`. Then reinstall Envoy Gateway and `lab-gw` from week 5 Day 4, which Day 3 needs.
+   - **lab-kubeadm:** rebuild it as in week 12 Day 6: destroy the VMs with the loop from step 1, then follow step 4 (`cp.lab` pointing at `lb1`, old kubeconfig entries cleared, the `HA=1 infra/build-lab-kubeadm.sh` command, the new kubeconfig merged). The script's add-ons stage restores everything else the cluster had: `etcdctl`, `etcdutl` and the backup timer on `cp1`, the NFS CSI driver and `nfs-csi` StorageClass, and metrics-server. If one of them is missing, fix the script, not just the cluster.
+   - **lab-k3s:** the quick way is to delete every namespace your drills created (keep the system ones, `envoy-gateway-system`, and `net`, where `lab-gw` lives). For a full reinstall, uninstall and reinstall K3s as in week 2's gate, but **do not** copy `k3s.yaml` over `~/.kube/config`, which now also holds lab-kubeadm. Merging isn't enough on its own either: the old lab-k3s cluster and user entries (both usually named `default`) stay in `~/.kube/config` with the old certificates, the entry already there wins a merge, and `kubectl` fails with `x509: certificate signed by unknown authority`. So remove the old entries, rename the new context, then merge:
+     ```bash
+     sudo /usr/local/bin/k3s-uninstall.sh
+     curl -sfL https://get.k3s.io | sudo sh -           # add INSTALL_K3S_VERSION=... after sudo if your notes pin one
+     sudo cat /etc/rancher/k3s/k3s.yaml > /tmp/k3s.yaml && chmod 600 /tmp/k3s.yaml
+     cp ~/.kube/config ~/.kube/config.bak
+     kubectl config get-contexts lab-k3s                # note its CLUSTER and AUTHINFO (usually both "default")
+     kubectl config delete-context lab-k3s
+     kubectl config delete-cluster default               # use the CLUSTER name you noted
+     kubectl config delete-user default                  # use the AUTHINFO name you noted
+     KUBECONFIG=/tmp/k3s.yaml kubectl config rename-context default lab-k3s
+     KUBECONFIG=/tmp/k3s.yaml:$HOME/.kube/config kubectl config view --flatten > /tmp/merged \
+       && mv /tmp/merged ~/.kube/config && chmod 600 ~/.kube/config && rm /tmp/k3s.yaml
+     ```
+     `kubectl config get-contexts` should list both `lab-k3s` and `lab-kubeadm`. If you get lost, put the old file back with `cp ~/.kube/config.bak ~/.kube/config`. Then reinstall Envoy Gateway and `lab-gw` from week 5 Day 4, which Day 3 needs.
 
    Check both clusters:
    ```bash
    infra/verify.sh
+   kubectl --context lab-kubeadm get storageclass
+   kubectl --context lab-kubeadm top nodes
    kubectl --context lab-k3s get nodes
    kubectl --context lab-k3s get ns
    ```
-   You should see all nodes `Ready` and only the namespaces you meant to keep. If a rebuild fails, that is itself a useful drill: read the error and fix it, but budget your time, since the point of today is the tasks.
+   You should see all nodes `Ready`, `nfs-csi (default)`, CPU and memory for every lab-kubeadm node (metrics-server needs a minute after a build), and only the lab-k3s namespaces you meant to keep. If a rebuild fails, that is itself a useful drill: read the error and fix it, but budget your time, since the point of today is the tasks.
 3. Pick six workload and scheduling tasks from your `drills/` bank (Deployments, rollouts, ConfigMaps, Secrets, resources, scheduling, taints, DaemonSets, static pods). Reword each in `drills/exam/week-14-workloads.md` using the recipe above, and give each a budget of about 6 minutes. Do them with the shell setup typed fresh each time (alias, completion, `$do`, `$now`, vimrc).
 4. Log each in `notes/scenarios.md`: budget, your time, pass or fail, and one lesson.
 5. Back on lab-kubeadm, do this short set from memory:

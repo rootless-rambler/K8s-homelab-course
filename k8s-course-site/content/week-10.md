@@ -559,7 +559,7 @@ Run everything from the Rocky host, in `~/k8s-lab`. Keep the `watch kubectl get 
    ```
    Calico pods sometimes restart once while nodes change and settle by themselves within a minute or two.
 
-6. **Make new nodes default to the new minor.** In `infra/node-prep.sh` change `K8S_MINOR=${K8S_MINOR:-v1.36}` to `v1.37`, and do the same in `infra/build-lab-kubeadm.sh`. Otherwise the next rebuild or replacement node would come up a minor behind. Record in `notes/week-10.md` how long each node took.
+6. **Make new nodes default to the new minor.** In `infra/node-prep.sh` change `K8S_MINOR=${K8S_MINOR:-v1.36}` to `v1.37`, and do the same in `infra/build-lab-kubeadm.sh`. Otherwise the next rebuild or replacement node would come up a minor behind. The add-ons stage needs no change: it reads the etcd version from the cluster. Record in `notes/week-10.md` how long each node took.
 
 7. **Commit.**
    ```bash
@@ -1032,7 +1032,7 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
    ```
    The script reads the Calico version from `infra/kubeadm/calico-version`. Merge the kubeconfig as the script tells you (week 8 Day 3 step 5), then `infra/verify.sh`. Stop the timer when `verify.sh` passes. You should see three nodes `Ready` on v1.36. If the build stops part way, the last lines say which stage failed; fix the script, not just the cluster, then destroy and start again. That's the whole point.
 
-3. **Stage 2: snapshot and restore** (start the timer). A fresh `cp1` has no `etcdctl` or `etcdutl` yet, so install them first as in week 9 Day 1 step 2 (better still, add that step to `infra/build-lab-kubeadm.sh` so the next rebuild has them). `~/etcd.env` won't exist either, so the snapshot command types the four flags out in full, exactly as an exam would make you. Set up the markers:
+3. **Stage 2: snapshot and restore** (start the timer). The build script's add-ons stage (week 9 Day 1 step 8) has already put `etcdctl`, `etcdutl` and `~/etcd.env` on the fresh `cp1`; if `ssh lab@cp1 etcdutl version` says "command not found", that's a script gap to fix before you go on. Don't source `~/etcd.env` today, though: the snapshot command types the four flags out in full, exactly as an exam would make you. Set up the markers:
    ```bash
    kubectl create deploy gate-before --image=nginx:stable
    ssh lab@cp1 'sudo mkdir -p /var/backups/etcd; sudo etcdctl --endpoints=https://127.0.0.1:2379 --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key snapshot save /var/backups/etcd/gate.db && sudo etcdutl snapshot status /var/backups/etcd/gate.db -w table'
@@ -1060,7 +1060,10 @@ Start a stopwatch for each stage and write the times in `notes/week-10.md`. Also
    ```bash
    K8S_MINOR=v1.37 HA=1 infra/build-lab-kubeadm.sh
    ```
-   Delete the old context, user and cluster entries as in step 1, merge the new kubeconfig, run `infra/verify.sh`, and reinstall the etcd backup timer on `cp1` from week 9 Day 6.
+   Delete the old context, user and cluster entries as in step 1, merge the new kubeconfig and run `infra/verify.sh`. There's nothing to reinstall: the add-ons stage has already put back the etcd tools and the backup timer on `cp1`. Check the timer has a `NEXT` run time:
+   ```bash
+   ssh lab@cp1 systemctl list-timers etcd-backup.timer
+   ```
 
 7. **Write up, commit, push, open a pull request and merge.** In `notes/week-10.md`: the three stage times, the tally of lookups, and for each lookup the line you added to a runbook. Then:
    ```bash

@@ -1047,7 +1047,12 @@ Set a timer for each part and write the time down. Every time you reach for some
    ```bash
    K8S_MINOR=v1.37 HA=1 infra/build-lab-kubeadm.sh
    ```
-   Point `cp.lab` back at `lb1` first, clear the old kubeconfig entries again, merge the new one, run `infra/verify.sh`, reinstall the NFS CSI driver and `clusters/lab-kubeadm/storageclass-nfs.yaml`, and reinstall the etcd backup timer on `cp1`.
+   Point `cp.lab` back at `lb1` first, clear the old kubeconfig entries again, merge the new one and run `infra/verify.sh`. The script's add-ons stage restores the rest: `etcdctl`, `etcdutl` and the backup timer on `cp1` (week 9), and the NFS CSI driver with the `nfs-csi` StorageClass (week 11 Day 5). Check that they're back:
+   ```bash
+   kubectl get storageclass
+   ssh lab@cp1 'etcdutl version; systemctl list-timers etcd-backup.timer'
+   ```
+   You should see `nfs-csi (default)`, an etcdutl version and the timer with a `NEXT` run time. Anything missing is a script gap: add it to the script, not just the cluster.
 
 5. **Three unseen faults.** Have a friend break the cluster three times, or set up the `shop` app and watcher (Day 5 step 1) and run `drills/breakfix/break.sh` three times. If you've already seen every break in the script, add three new ones first (ideas: a wrong `--service-cluster-ip-range` on one API server, a `ResourceQuota` of zero pods in `default`, a kube-proxy DaemonSet with a bad image). Fix each with the funnel, no notes. Record each diagnosis time, and only then check `~/.lastbreak`.
 
@@ -1063,7 +1068,7 @@ Set a timer for each part and write the time down. Every time you reach for some
    A **tag** is a permanent name for one commit; `-a` makes an annotated tag with a message. You should see `phase-03-complete` listed with its message, and it appears under Tags on GitHub after the push.
 
 :::details Worked answer: what each part should look like
-- **Build**: `infra/build-lab-kubeadm.sh` runs unattended to the end and `infra/verify.sh` is green. If you had to type anything in the middle, that's a script gap to fix.
+- **Build**: `infra/build-lab-kubeadm.sh` runs unattended to the end and `infra/verify.sh` is green. If you had to type anything in the middle, or reinstall anything afterwards apart from merging the kubeconfig, that's a script gap to fix.
 - **Backup**: `etcdctl snapshot save` with `--endpoints`, `--cacert`, `--cert` and `--key`; `etcdutl snapshot status -w table` shows a hash and key count; the restore goes to a *new* data directory, the `etcd-data` `hostPath` points at it, the API server is stopped during the swap; the second marker is gone afterwards.
 - **Upgrade**: repo file first, kubeadm, `plan`, `apply` on `cp1` only, `upgrade node` on the workers, drain before each kubelet upgrade and uncordon after; `kubeadm upgrade plan` shows nothing left to do; `keepup` never dropped below 3.
 - **Faults**: each found by going state, events, logs, node, with a recorded time.

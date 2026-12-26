@@ -103,14 +103,26 @@ Before typing, read the whole task once and pull out four things: **context** (w
    ```
    You should see a table with a `*` next to the current context, then `Switched to context "lab-kubeadm".`, `lab-kubeadm` and something like `node/cp1`. Then `lab-k3s` and your host's node name. Do it ten times. The point is that "switch, then confirm" becomes one thought.
 
-3. One-time lab fix before the set: K3s ships metrics-server but kubeadm does not, so A4's HPA has nothing to read on lab-kubeadm. Install it there (the extra flag accepts the kubelets' self-signed certificates, which is fine in a lab):
+3. One-time lab fix before the set: K3s ships metrics-server but kubeadm does not, so A4's HPA has nothing to read on lab-kubeadm. Install it there, pinned to one release so that every rebuild gets the same thing (the extra flag accepts the kubelets' self-signed certificates, which is fine in a lab):
    ```bash
-   kubectl --context lab-kubeadm apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+   kubectl --context lab-kubeadm apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.2/components.yaml
    kubectl --context lab-kubeadm -n kube-system patch deploy metrics-server --type=json \
      -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
    kubectl --context lab-kubeadm top nodes
    ```
    After a minute the last command should print CPU and memory for every node.
+
+   Then make the build script do the same, so the next rebuild doesn't lose it (this isn't part of the timed set). Put the version line with the other versions at the top of `infra/build-lab-kubeadm.sh`, and the rest at the end of the add-ons stage from week 9, above the final `echo`:
+   ```bash Add to infra/build-lab-kubeadm.sh
+   METRICS_SERVER=v0.9.2                   # at the top, beside K8S_MINOR
+
+   # metrics-server, with the lab's kubelet certificate flag (week 13 Day 1)
+   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/$METRICS_SERVER/components.yaml
+   ARGS=$(kubectl -n kube-system get deploy metrics-server -o jsonpath='{.spec.template.spec.containers[0].args}')
+   [[ $ARGS == *kubelet-insecure-tls* ]] || kubectl -n kube-system patch deploy metrics-server --type=json \
+     -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+   ```
+   `apply` is safe to repeat, but the patch is not: each run would add the flag again. So the script reads the container's arguments first and patches only if the flag isn't among them. There's no `--context` here because the stage sets `KUBECONFIG` to the new cluster's file. Check with `bash -n infra/build-lab-kubeadm.sh`; step 6 commits it.
 
 4. Task set A, workloads (35 minutes in total; the budget is beside each task). Work with the timer on and do not open the solutions yet. Make the namespaces you need first if they do not exist, with `k create ns NAME`.
    - A1 (4 min) `use-context lab-kubeadm`. In namespace `apps`, create a Deployment `nginx-app` with image `nginx:1.27` and 3 replicas. Scale it to 5 and then update the image to `nginx:1.28`.
@@ -123,7 +135,7 @@ Before typing, read the whole task once and pull out four things: **context** (w
 5. Now open the worked solutions below and compare. Read the "why" notes even for tasks you passed.
 6. Log your times and misses, and save the set to `drills/exam/set-a.md` with solutions in `drills/solutions/exam/set-a.md`. Leave the bare shell with `exit`, then commit:
    ```bash
-   git add drills notes && git commit -m "drill: exam set A workloads"
+   git add drills notes infra && git commit -m "drill: exam set A workloads; build script installs metrics-server"
    ```
 
 :::details Worked solutions, set A, and why each works

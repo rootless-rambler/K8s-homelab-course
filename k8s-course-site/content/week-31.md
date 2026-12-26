@@ -33,7 +33,7 @@ Goal: Install Terraform on the Rocky host, understand what it's for, and take on
 ### Learn (25 min)
 
 #### The problem: scripts don't remember
-So far you've built machines and clusters with shell scripts (`infra/build-lab-kubeadm.sh`) and YAML. Scripts are a list of steps: "create this VM, then that one". Run a script twice and it tries to create everything twice. Change one VM's memory and you have to write new steps to change it. Delete a line from the script and the VM it made stays forever, because the script has no idea it ever made it.
+So far you've built machines and clusters with shell scripts (`infra/build-lab-kubeadm.sh`) and YAML. Scripts are a list of steps: "create this VM, then that one". Run a script twice and it tries to create everything twice, unless you guard each step by hand, as the add-ons stage of `build-lab-kubeadm.sh` does. Change one VM's memory and you have to write new steps to change it. Delete a line from the script and the VM it made stays forever, because the script has no idea it ever made it.
 
 Kubernetes solved this for things *inside* a cluster with a controller loop: you declare what you want, it works out the steps. **Terraform** brings the same idea to things *outside* any cluster: VMs, networks, DNS records, cloud accounts, and (as you'll see on Day 4) even Kubernetes objects.
 
