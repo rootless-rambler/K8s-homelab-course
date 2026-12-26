@@ -606,7 +606,30 @@ const prog = (() => {
   const sb = el('button', {class: 'hbtn', type: 'button', 'aria-label': 'Search the course', 'aria-keyshortcuts': '/ Control+K Meta+K'}, ico('<circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2"/>'), el('span', {class: 'hl', text: 'Search'}), el('kbd', {text: '/'}));
   const pb = el('button', {class: 'hbtn', type: 'button', 'aria-label': 'Progress backup: export, import or reset', 'aria-haspopup': 'dialog'}, ico('<path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M3 15h14" fill="none" stroke="currentColor" stroke-width="2"/>'), el('span', {class: 'hl', text: 'Backup'}));
   sb.addEventListener('click', () => srch.open()); pb.addEventListener('click', () => prog.open());
-  hdr.querySelector('.wrap').insertBefore(el('div', {class: 'hbtns'}, sb, pb), pick);
+  /* theme: system (follow the OS) -> light -> dark. The choice is saved in localStorage and
+     applied before first paint by the small script in <head>, so there is no flash. */
+  const TKEY = 'k8s-course-theme', root = document.documentElement, order = ['system', 'light', 'dark'];
+  const ticons = {
+    system: '<circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/>',
+    light: '<circle cx="10" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4" stroke="currentColor" stroke-width="2"/>',
+    dark: '<path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'};
+  const tname = {system: 'System', light: 'Light', dark: 'Dark'};
+  const tb = el('button', {class: 'hbtn', type: 'button'});
+  const showTheme = t => {
+    const next = order[(order.indexOf(t) + 1) % order.length];
+    tb.replaceChildren(ico(ticons[t]), el('span', {class: 'hl', text: tname[t]}));
+    tb.setAttribute('aria-label', `Colour theme: ${tname[t].toLowerCase()}. Switch to ${tname[next].toLowerCase()}`);
+    tb.title = `Theme: ${tname[t]} (click for ${tname[next]})`;
+  };
+  const setTheme = (t, keep) => {
+    if (t === 'system') delete root.dataset.theme; else root.dataset.theme = t;
+    if (keep) { try { if (t === 'system') localStorage.removeItem(TKEY); else localStorage.setItem(TKEY, t); } catch (e) {} }
+    showTheme(t);
+  };
+  tb.addEventListener('click', () => setTheme(order[(order.indexOf(root.dataset.theme || 'system') + 1) % order.length], true));
+  window.addEventListener('storage', e => { if (e.key === TKEY) setTheme(e.newValue === 'light' || e.newValue === 'dark' ? e.newValue : 'system'); });
+  showTheme(root.dataset.theme || 'system');
+  hdr.querySelector('.wrap').insertBefore(el('div', {class: 'hbtns'}, sb, pb, tb), pick);
   const btns = document.querySelector('[data-view="home"] .hero .btns');
   if (btns) { const b = el('button', {class: 'btn ghost', type: 'button'}, 'Back up progress'); b.addEventListener('click', () => prog.open()); btns.append(b); }
   const main = document.querySelector('main'), skip = el('a', {class: 'skip', href: '#home'}, 'Skip to content');
