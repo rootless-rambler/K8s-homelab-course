@@ -1040,6 +1040,7 @@ A "gate" is a test of your repo, not of your memory. You will delete K3s entirel
    sudo /usr/local/bin/k3s-uninstall.sh
    curl -sfL https://get.k3s.io | sudo sh -
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config
+   kubectl config rename-context default lab-k3s
    kubectl get nodes
    rm -rf /tmp/k8s-lab && cd /tmp && git clone git@github.com:you/k8s-lab.git && cd k8s-lab
    git switch phase-01/week-02-tools
@@ -1047,7 +1048,7 @@ A "gate" is a test of your repo, not of your memory. You will delete K3s entirel
    kubectl -n web rollout status deploy/web
    curl -s -H 'Host: web.lab.test' http://127.0.0.1/ | head
    ```
-   Replace `you` with your GitHub name. `kubectl get nodes` should show `Ready` after about 30 seconds; if not, wait and re-run. Kustomize applies the Namespace before the objects that live in it, so `kubectl apply -k` should work the first time. If you do see `namespaces "web" not found`, check that `namespace.yaml` is listed under `resources:`, fix it, and run the apply again; note it in `notes/mistakes.md`. Success means the final `curl` prints your page.
+   Replace `you` with your GitHub name. The fresh `k3s.yaml` names its context `default` again, so the `rename-context` line gives it back the name `lab-k3s` from week 1. `kubectl get nodes` should show `Ready` after about 30 seconds; if not, wait and re-run. Kustomize applies the Namespace before the objects that live in it, so `kubectl apply -k` should work the first time. If you do see `namespaces "web" not found`, check that `namespace.yaml` is listed under `resources:`, fix it, and run the apply again; note it in `notes/mistakes.md`. Success means the final `curl` prints your page.
    The nginx image is downloaded from the internet again on the fresh cluster, so allow a minute for the pods to start.
 
 9. **If anything needed a manual fix**, write it down in `notes/mistakes.md`, fix the repo, and run the gate again. (Go back to `~/k8s-lab` for the work, not the `/tmp` clone.)

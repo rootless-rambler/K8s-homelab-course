@@ -80,7 +80,7 @@ Each blueprint version is a **revision** kept as an old ReplicaSet scaled to 0. 
    kubectl create namespace wl
    kubectl config set-context --current --namespace=wl
    ```
-   A **namespace** is a folder inside the cluster that groups objects, so this week's experiments stay apart from week 1's. The last command makes `wl` your default, so you do not need `-n wl` each time. You should see `namespace/wl created` and `Context "default" modified.` (the name may differ).
+   A **namespace** is a folder inside the cluster that groups objects, so this week's experiments stay apart from week 1's. The last command makes `wl` your default, so you do not need `-n wl` each time. You should see `namespace/wl created` and `Context "lab-k3s" modified.` (the context you named in week 1).
 
 2. **Write `rollout.yaml`**: a Deployment `shop` with 4 replicas of `nginx:1.27`, strategy `RollingUpdate` with `maxSurge: 1` and `maxUnavailable: 0`, `progressDeadlineSeconds: 60`, `minReadySeconds: 5`, and a readiness probe on `/`. Type it yourself (the reference solution is below). Apply and check:
    ```bash

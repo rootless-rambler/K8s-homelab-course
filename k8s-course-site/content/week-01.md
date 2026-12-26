@@ -290,6 +290,18 @@ K3s uses its own containerd, not Podman. Your Podman setup is separate and untou
    ```
    The last line should show the same node as before. If it says `permission denied` or asks for a username, the copy or the `chown` did not run.
 
+   Now give the connection a proper name. Inside the kubeconfig, a **context** is a saved pairing of a cluster and a login, and K3s calls its context `default`. Every cluster in this course gets a context named after it, the way each exam task starts with a `kubectl config use-context ...` line, and a second cluster arrives in week 8, so rename it now:
+   ```bash
+   kubectl config rename-context default lab-k3s
+   kubectl config get-contexts
+   ```
+   You should see `Context "default" renamed to "lab-k3s".` and then:
+   ```text Expected output
+   CURRENT   NAME      CLUSTER   AUTHINFO   NAMESPACE
+   *         lab-k3s   default   default
+   ```
+   Only the context's name changes; the cluster and user entries inside it keep the name `default`. If you run the rename again, it says `cannot rename the context "default", it's not in ...`. That is fine: the context is already called `lab-k3s`, which `get-contexts` confirms. Copying `k3s.yaml` over `~/.kube/config` again (for example after a reinstall) brings back `default`, so run the rename after every copy.
+
 4. **Add a shortcut and tab-completion.** You will type `kubectl` hundreds of times; `k` is quicker, and pressing Tab will finish names for you:
    ```bash
    sudo dnf install -y bash-completion
@@ -1630,12 +1642,13 @@ Build this in two halves, checking each works before you start the next. That is
    sudo /usr/local/bin/k3s-uninstall.sh
    curl -sfL https://get.k3s.io | sudo sh -
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config
+   kubectl config rename-context default lab-k3s
    kubectl get nodes
    ~/k8s-lab/phase-01-foundations/week-01/project/create-secrets.sh
    kubectl apply -k /tmp/k8s-lab-check/phase-01-foundations/week-01/project
    kubectl get pods -w
    ```
-   (You do not need to repeat the firewall step from Day 1, because the firewall rules live on the host and survived.) Wait for both pods to be `1/1 Running` and reload the site; the setup wizard appears again. Stop the timer. Everything you did by hand since the wipe, other than reinstalling K3s, the secrets script and the `apply`, is a gap in your repo.
+   (You do not need to repeat the firewall step from Day 1, because the firewall rules live on the host and survived. You do need the rename, because the fresh `k3s.yaml` names its context `default` again.) Wait for both pods to be `1/1 Running` and reload the site; the setup wizard appears again. Stop the timer. Everything you did by hand since the wipe, other than reinstalling K3s, the secrets script and the `apply`, is a gap in your repo.
 
 9. **Write it up and commit.** In `notes/week-01.md` write the rebuild time and every manual step you needed. In `notes/mistakes.md` list anything that was not in git, since each is a gap to fix:
    ```bash

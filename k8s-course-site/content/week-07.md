@@ -41,7 +41,7 @@ The CKA is a list of independent tasks. Each says which **cluster** to use (a `k
 
 #### Your drill kit
 Four tools make practice realistic:
-1. **A context named like an exam cluster.** K3s names its context `default`. You rename it to `lab-k3s`, so the first line of every task matches the real exam's style.
+1. **A context named like an exam cluster.** You renamed K3s's `default` context to `lab-k3s` in week 1, so the first line of every task, `kubectl config use-context lab-k3s`, matches the real exam's style. Today you check that the name is still in place.
 2. **A reset script** that deletes and recreates a clean namespace for each task, so leftovers never help you.
 3. **A timer**, so "over budget" is a fact, not a feeling.
 4. **A drill file format** with four parts: the task text, the time budget, how to check it, and your solution. Keep the solution in a **separate file** so you cannot glance at it while practising.
@@ -72,15 +72,19 @@ Check:    kubectl -n t1 rollout history deploy/frontend    (revision 2, cause "u
 | Gate | A final timed run that decides whether you move on (day 6) |
 
 ### Do
-1. **Start the branch, name the context, and create the drill folders.**
+1. **Start the branch, check the context name, and create the drill folders.**
    ```bash
    cd ~/k8s-lab && git switch main && git pull
    git switch -c phase-02/week-07-drills
-   kubectl config rename-context default lab-k3s
    kubectl config get-contexts
    mkdir -p drills/cka-core drills/solutions/cka-core drills/gates
    ```
-   You should see a context table with `lab-k3s` marked `*` (current). If `rename-context` says `cannot rename the context "default", it's not in ...`, you have renamed it already or your K3s context has another name: read the table from `get-contexts` and use that name instead. If `git pull` complains about no tracking information, set the upstream once and pull again:
+   You should see a context table with `lab-k3s` marked `*` (current). If it shows `default` instead (you skipped the rename in week 1, or copied `k3s.yaml` over your kubeconfig again since), rename it now and check again:
+   ```bash
+   kubectl config rename-context default lab-k3s
+   kubectl config get-contexts
+   ```
+   If your K3s context has some other name, use that name in place of `default`. If `git pull` complains about no tracking information, set the upstream once and pull again:
    ```bash
    git push -u origin main
    ```

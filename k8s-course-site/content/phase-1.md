@@ -109,6 +109,7 @@ helm rollback demo 1 -n demo
 sudo /usr/local/bin/k3s-uninstall.sh
 curl -sfL https://get.k3s.io | sudo sh -
 mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config
+kubectl config rename-context default lab-k3s
 rm -rf /tmp/k8s-lab && git clone git@github.com:you/k8s-lab.git /tmp/k8s-lab && cd /tmp/k8s-lab
 git switch phase-01/week-02-tools   # until the week 2 pull request is merged
 kubectl apply -k apps/web/overlays/lab-k3s
