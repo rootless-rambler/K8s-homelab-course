@@ -134,10 +134,11 @@ spec:
 
 3. **Add the lab-kubeadm overlay for web.**
    - If `apps/web/base/kustomization.yaml` lists the Ingress, move the Ingress file into `apps/web/overlays/lab-k3s/` and list it there instead.
-   - Create `apps/web/overlays/lab-kubeadm/` with a `kustomization.yaml` that uses `../../base`, sets `namespace: web`, sets one replica, changes the page message (a patch on the ConfigMap or environment variable your web app uses for its text), and adds `gateway.yaml` (annotated above).
+   - Create `apps/web/overlays/lab-kubeadm/` with a `kustomization.yaml` that uses `../../base`, sets `namespace: web`, sets one replica, changes the page message, and adds `gateway.yaml` (annotated above) and a copy of the lab-k3s overlay's `namespace.yaml` (Flux, unlike Argo CD, has no "create namespace" option). For the message: the week 2 base generates the `web-html` ConfigMap from `index.html`, so give the overlay its own `index.html` and a `configMapGenerator` entry for `web-html` with `behavior: replace`.
 
-4. **Check both overlays render and are valid against each cluster.**
+4. **Check both overlays render and are valid against each cluster.** A server dry run doesn't create the Namespace it's given, so objects for a namespace that doesn't exist yet fail with `namespaces "web" not found`. Create `web` on lab-kubeadm first; Flux adopts it on Day 5:
    ```bash
+   kubectl --context lab-kubeadm create namespace web
    kubectl kustomize apps/web/overlays/lab-k3s | kubectl --context lab-k3s apply --dry-run=server -f -
    kubectl kustomize apps/web/overlays/lab-kubeadm | kubectl --context lab-kubeadm apply --dry-run=server -f -
    diff <(kubectl kustomize apps/web/overlays/lab-k3s) <(kubectl kustomize apps/web/overlays/lab-kubeadm)
@@ -284,7 +285,7 @@ spec:
 | `runStrategy` | The VM field that says whether it should run; `virtctl start`/`stop` edit it |
 
 ### Do
-1. **Give each infrastructure folder a `kustomization.yaml`** and write the Applications. Argo CD renders a folder with a `kustomization.yaml` through Kustomize; without one it would also read `install.sh` and `VERSION`, and choke on them.
+1. **Give each infrastructure folder a `kustomization.yaml`** and write the Applications. Argo CD renders a folder with a `kustomization.yaml` through Kustomize, so only the files you list are applied; without one it applies every YAML file it finds in the folder, wanted or not.
    ```bash
    ls clusters/lab-k3s/kubevirt clusters/lab-k3s/cdi clusters/lab-k3s/storage
    ```
@@ -292,7 +293,7 @@ spec:
    ```bash
    for d in kubevirt cdi storage; do echo "== $d"; kubectl kustomize clusters/lab-k3s/$d | grep -c '^kind:'; done
    ```
-   You should see a count for each, dozens for the two operators. Then write four Applications in `clusters/lab-k3s/argocd/apps/`: `kubevirt` (annotated above, wave `-3`), `cdi` (path `clusters/lab-k3s/cdi`, namespace `cdi`, wave `-2`), `storage` (path `clusters/lab-k3s/storage`, wave `-2`), all in project `lab-infra` with `prune: false` and the two sync options; and `vms` (path `apps/vms`, namespace `vms`, wave `0`, project `lab-apps`, with a `retry` block and `SkipDryRunOnMissingResource=true`). Full files are in the reference solution.
+   You should see a count for each, dozens for the two operators. Then write four Applications in `clusters/lab-k3s/argocd/apps/`: `kubevirt` (annotated above, wave `-3`), `cdi` (path `clusters/lab-k3s/cdi`, namespace `cdi`, wave `-2`), `storage` (path `clusters/lab-k3s/storage`, wave `-2`), all in project `lab-infra` with `prune: false` and the two sync options; and `vms` (path `apps/vms`, namespace `vms`, wave `0`, project `lab-apps`, with a `retry` block, `SkipDryRunOnMissingResource=true` and `CreateNamespace=true`, so a rebuild in week 30 doesn't need the namespace made by hand). Full files are in the reference solution.
 
 2. **Write the `lab-infra` project and widen `lab-apps` for `vms`.** `clusters/lab-k3s/argocd/projects/lab-infra.yaml`: your repo as the only source, the local cluster with namespaces `kubevirt` and `cdi`, and all cluster-scoped kinds allowed. In `lab-apps`, add `vms` to the destinations (its Namespace permission is already there). Add `kube-system` to `lab-infra` too, as the `storage` Application's destination; its objects are cluster-scoped, so the namespace is only a formality.
 
@@ -300,7 +301,7 @@ spec:
    ```bash
    kubectl -n vms get vmi
    git add clusters && git commit -m "feat: kubevirt, cdi, storage and vms under argo cd"
-   git push && gh pr create --fill --base main && gh pr merge --merge
+   git push -u origin phase-07/week-28-gitops-all && gh pr create --fill --base main && gh pr merge --merge
    argocd app get root --refresh >/dev/null; sleep 30
    argocd app list
    argocd app get kubevirt | head -20
@@ -391,6 +392,7 @@ spec:
     automated: {prune: true, selfHeal: true}
     syncOptions:
       - SkipDryRunOnMissingResource=true
+      - CreateNamespace=true
     retry:
       limit: 10
       backoff: {duration: 30s, factor: 2, maxDuration: 10m}
@@ -698,7 +700,7 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
 
 ### Do
 1. **Write the Flux Kustomizations.** Create `clusters/lab-kubeadm/flux/istio-config.yaml` with four objects, all from the `flux-system` GitRepository, interval `10m`, `prune: true`:
-   - `istio-addons`: path `./clusters/lab-kubeadm/istio/addons` (week 20's addons plus the Telemetry file);
+   - `istio-addons`: path `./clusters/lab-kubeadm/istio/addons` (week 20's addons plus the Telemetry file: move it in with `git mv clusters/lab-kubeadm/istio/telemetry.yaml clusters/lab-kubeadm/istio/addons/` and list it in that folder's `kustomization.yaml`);
    - `bookinfo`: path `./apps/bookinfo/overlays/lab-kubeadm`, `wait: true`, `timeout: 5m`;
    - `bookinfo-policies`: path `./apps/bookinfo/policies`, `dependsOn: bookinfo`;
    - `bookinfo-routing`: path `./apps/bookinfo/routing`, `dependsOn: bookinfo`.
@@ -712,11 +714,16 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
    done
    grep -rn 'kubectl apply' clusters/lab-kubeadm/istio/*.sh drills/istio/ 2>/dev/null | head
    ```
-   You should see each folder has a `kustomization.yaml` and builds (a count for each). Flux would generate one if missing, but an explicit file is clearer and lets you test locally. The `grep` shows any script that still applies these folders by hand: change those scripts so they only *test* (or remove the apply lines), and note it in `notes/ownership.md`. Otherwise you and Flux both own them.
+   You should see each folder has a `kustomization.yaml` and builds (a count for each). Flux would generate one if missing, but an explicit file is clearer and lets you test locally. The `grep` shows any script that still applies these folders by hand, such as the two lines week 20 added to the end of `install.sh` for the Telemetry file and the addons: change those scripts so they only *test* (or remove the apply lines), and note it in `notes/ownership.md`. Otherwise you and Flux both own them.
+
+   One more double owner: week 17 added `../../policies` to the Bookinfo overlay, so `bookinfo` would apply the policies as well as `bookinfo-policies`. Remove that line from `apps/bookinfo/overlays/lab-kubeadm/kustomization.yaml`, and check the overlay no longer renders any policies (this should print `0`):
+   ```bash
+   kubectl kustomize apps/bookinfo/overlays/lab-kubeadm | grep -c 'kind: AuthorizationPolicy'
+   ```
 
 3. **Merge and watch Flux adopt the running objects.**
    ```bash
-   git add clusters/lab-kubeadm/flux apps/bookinfo && git commit -m "feat: bookinfo and istio config under flux"
+   git add clusters/lab-kubeadm apps/bookinfo drills && git commit -m "feat: bookinfo and istio config under flux"
    git push && gh pr create --fill --base main && gh pr merge --merge
    flux reconcile source git flux-system
    flux get kustomizations --watch
@@ -724,9 +731,9 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
    You should see the four new names appear. `istio-addons` and `bookinfo` reconcile first; `bookinfo-policies` and `bookinfo-routing` show a message like `dependency 'flux-system/bookinfo' is not ready` until `bookinfo` is Ready, then apply. All end `READY True` with `Applied revision: main@sha1:...`. `Ctrl+C`. Then:
    ```bash
    flux tree kustomization bookinfo
-   drills/istio/matrix.sh && drills/istio/split.sh
+   drills/istio/matrix.sh
    ```
-   `flux tree` lists every object Flux now manages for Bookinfo. The two drill scripts from weeks 17 to 21 should pass exactly as before: adoption changed ownership, not behaviour. Pods weren't restarted (`kubectl get pods` ages unchanged).
+   `flux tree` lists every object Flux now manages for Bookinfo. `matrix.sh` should print the same matrix as at the end of week 21: adoption changed ownership, not behaviour. (Skip `split.sh`: as in week 21, the week 17 policies block its direct calls to `reviews`.) Pods weren't restarted (`kubectl get pods` ages unchanged).
 
 4. **Test drift and correction.**
    ```bash
@@ -736,7 +743,11 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
    flux reconcile kustomization bookinfo-routing
    kubectl -n default get httproute reviews
    ```
-   You should see `NotFound` after the delete, then the route back after the reconcile. Without the manual reconcile it would have come back at the next 10-minute interval. Now change a weight in `apps/bookinfo/routing` through a pull request, **don't** run reconcile, and time how long until `split.sh` shows the new split: up to a minute for the source to notice the commit (the `flux-system` GitRepository interval), plus up to 10 minutes for `bookinfo-routing`. Write both times in `notes/week-28.md`.
+   You should see `NotFound` after the delete, then the route back after the reconcile. Without the manual reconcile it would have come back at the next 10-minute interval. Now change a weight in `apps/bookinfo/routing/reviews-canary.yaml` through a pull request, **don't** run reconcile, and time how long until the cluster has the new weights (`Ctrl+C` once they change):
+   ```bash
+   while sleep 15; do echo "$(date +%T) $(kubectl -n default get httproute reviews -o jsonpath='{.spec.rules[*].backendRefs[*].weight}')"; done
+   ```
+   Expect up to a minute for the source to notice the commit (the `flux-system` GitRepository interval), plus up to 10 minutes for `bookinfo-routing`. Write both times in `notes/week-28.md`.
 
 5. **Break it on purpose: a valid mistake.** Reintroduce the `wronghost` fault from week 21 through git: in an HTTPRoute in `apps/bookinfo/routing`, change a `parentRefs` name to `review` (missing `s`). Pull request, merge, reconcile:
    ```bash
@@ -744,9 +755,16 @@ Like Argo CD, Flux only prunes what it manages: it labels every object it applie
    flux get kustomizations bookinfo-routing
    istioctl analyze -A
    ```
-   You should see `READY True` (it applied fine: it's valid YAML) and then `istioctl analyze` report something like `Error [...] (HTTPRoute default/reviews) Referenced parent ... not found` (the exact code varies by Istio version). Traffic to reviews misbehaves exactly as in week 21. Fix it with a revert of the merge, through a pull request (put the merge commit's hash in place of `<merge-sha>`), then reconcile:
+   You should see `READY True` (it applied fine: it's valid YAML). As in week 21, the evidence is the route's status, which shows the parent `review` not `Accepted` (or no status at all); `istioctl analyze` may also report the missing parent, depending on your Istio version:
    ```bash
-   git revert -m 1 <merge-sha>
+   kubectl -n default get httproute reviews -o jsonpath='{range .status.parents[*]}{.parentRef.name}: {range .conditions[*]}{.type}={.status} {end}{"\n"}{end}'
+   ```
+   The canary silently stops applying, exactly as in week 21. Fix it with a revert of the merge, through a pull request (put the merge commit's hash in place of `<merge-sha>`):
+   ```bash
+   git fetch && git log --oneline -3 origin/main    # find the merge commit of the bad pull request
+   git revert -m 1 --no-edit <merge-sha>            # on your week branch
+   git push && gh pr create --fill --base main && gh pr merge --merge
+   flux reconcile kustomization bookinfo-routing --with-source
    ```
    The lesson: **GitOps rolls out mistakes as reliably as fixes.** Ready means "applied", not "correct". Next week adds checks that run before merge.
 
@@ -930,7 +948,7 @@ By now you can line the tools up:
 | Suspend / resume | Pause / restart reconciliation of one Flux object |
 
 ### Do
-1. **Deploy `web` to lab-kubeadm with Flux.** Write `clusters/lab-kubeadm/flux/web.yaml`: a Flux Kustomization `web` for `./apps/web/overlays/lab-kubeadm`, interval `10m`, `prune: true`, `wait: true`, no `targetNamespace` (the overlay sets the namespace). Flux has no "create namespace" option, so make sure the overlay includes a `Namespace` object for `web` (add `namespace.yaml` to the lab-kubeadm overlay if the base doesn't have one). Merge through a pull request, then:
+1. **Deploy `web` to lab-kubeadm with Flux.** Write `clusters/lab-kubeadm/flux/web.yaml`: a Flux Kustomization `web` for `./apps/web/overlays/lab-kubeadm`, interval `10m`, `prune: true`, `wait: true`, no `targetNamespace` (the overlay sets the namespace). The overlay's `namespace.yaml` from Day 1 gives Flux the `web` Namespace to own. Merge through a pull request, then:
    ```bash
    kubectl config use-context lab-kubeadm
    flux reconcile source git flux-system && flux get kustomizations web
@@ -967,6 +985,7 @@ By now you can line the tools up:
 
 4. **Practise an emergency change.** Flux first:
    ```bash
+   kubectl config use-context lab-kubeadm
    flux suspend kustomization web
    kubectl -n web scale deploy/web --replicas=3
    flux reconcile kustomization web 2>&1 | tail -1; kubectl -n web get deploy web
@@ -1144,7 +1163,7 @@ An object with no sticker was made by something else: Kubernetes itself, K3s, an
           and .metadata.labels["helm.toolkit.fluxcd.io/name"] == null)
      | "\(.metadata.namespace)/\(.kind)/\(.metadata.name)"' | sort
    ```
-   Expect `kube-system` (Calico, CoreDNS, the NFS CSI driver), `istio-system` (Istio's charts, owned by `install.sh`), `metallb-system`, `kubevirt` and `cdi` (owned by scripts), `flux-system`'s own controllers (these *do* carry the label, because Flux manages itself), and `vms/VirtualMachine/mig1` (its manifest is in `clusters/lab-kubeadm/vms/` but nothing applies it automatically). Classify each line.
+   Expect `kube-system` (CoreDNS, the NFS CSI driver), `calico-system` and `tigera-operator` (Calico), `istio-system` (Istio's charts, owned by `install.sh`), `metallb-system`, `kubevirt` and `cdi` (owned by scripts), and `vms/VirtualMachine/mig1` (its manifest is in `clusters/lab-kubeadm/vms/` but nothing applies it automatically). `flux-system`'s own controllers don't appear: they carry the label, because Flux manages itself. Classify each line.
 
 3. **Act on the piles.** For each "adopt" item, move its manifest into the right folder so its owner applies it (for `mig1`, either a Flux Kustomization for `./clusters/lab-kubeadm/vms`, or keep it script-owned and say so). For each "delete" item, delete it and note it. Update `notes/ownership.md` so every non-system line from steps 1 and 2 has an owner. Merge through a pull request.
 
@@ -1152,7 +1171,7 @@ An object with no sticker was made by something else: Kubernetes itself, K3s, an
    - build the cluster (your scripts from earlier phases);
    - infrastructure by script (lab-kubeadm: Calico, MetalLB, NFS CSI, Istio `install.sh`, KubeVirt `install.sh`);
    - the GitOps tool (lab-k3s: Argo CD install, repo key, root; lab-kubeadm: `flux bootstrap`, which needs a new short-lived token);
-   - manual Secrets (repo key, `db-secret`, `notes-db`, `rocky1-tls`), marked "until week 29";
+   - manual Secrets (repo key, `db-secret`, `notes-db`, `rocky1-userdata`, `rocky1-tls`), marked "until week 29";
    - checks that prove it worked (`argocd app list`, `flux get kustomizations`, the drill scripts).
 
 5. **Break it on purpose: a stray object.**
@@ -1196,7 +1215,7 @@ Your own list. Typically: the GitOps installs and seeds, script-installed infras
 :::
 
 :::details Which secrets does the rebuild still need you to create by hand?
-The Argo CD repo key (and Flux's bootstrap token, which creates its own deploy key), `db-secret`, `notes-db` and `rocky1-tls`. Week 29 puts encrypted versions in git.
+The Argo CD repo key (and Flux's bootstrap token, which creates its own deploy key), `db-secret`, `notes-db`, `rocky1-userdata` (made by `apps/vms/rocky1/apply.sh`) and `rocky1-tls`. Week 29 puts encrypted versions in git.
 :::
 
 :::details What would happen if both tools were pointed at the same folder?

@@ -100,7 +100,7 @@ kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-ke
 
 2. **Write a "Rebuild" section in `README.md`** with two numbered procedures, every step a command plus a check (see the skeleton in the reference below).
    - lab-k3s: host firewall and NFS (from `infra/host-nfs.md`), K3s install, kubeconfig and context name, restore the Sealed Secrets key and start the controller, install Argo CD from the pinned manifest, apply the sealed repo credential, apply the root Application, restore data.
-   - lab-kubeadm: `infra/build-lab-kubeadm.sh` with `HA=1`, MetalLB, the NFS CSI driver, Gateway API CRDs and Istio `install.sh`, the `sops-age` Secret, `flux bootstrap`, restore data.
+   - lab-kubeadm: `infra/build-lab-kubeadm.sh` with `HA=1`, MetalLB, the NFS CSI driver, Gateway API CRDs and Istio `install.sh`, KubeVirt `install.sh` (if `notes/ownership.md` keeps it, as week 28 did), the `sops-age` Secret, `flux bootstrap`, restore data.
 
    Copy commands from your notes, not from memory. Where you can't find the command you used, that's a gap: write `TODO` and find it today.
 
@@ -265,6 +265,20 @@ Start a timer, or write the clock time, before each step in `notes/week-30.md`. 
    cp ~/.kube/config.bak ~/.kube/config
    ```
 
+   **Before Argo CD arrives, make rocky1's disks buildable from nothing.** Since week 24 Day 6, `apps/vms/rocky1/root-dv.yaml` and `data-dv.yaml` clone from `restore-…` PVCs that died with the old cluster, so as they stand the DataVolumes would never finish. Point the root disk back at the Rocky image week 24 first imported, and make the data disk blank (Day 1's tarball refills it):
+   ```bash
+   git switch main && git pull && git switch -c fix/rocky1-disks-from-scratch
+   # root-dv.yaml: replace the "pvc: {...}" source line with
+   #   http: {url: https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2}
+   # data-dv.yaml: replace the "pvc: {...}" source line with
+   #   blank: {}
+   grep -A1 'source:' apps/vms/rocky1/root-dv.yaml apps/vms/rocky1/data-dv.yaml
+   git commit -am "fix: rocky1 disks rebuildable from nothing" && git push -u origin fix/rocky1-disks-from-scratch
+   gh pr create --fill --base main && gh pr checks --watch && gh pr merge --merge --delete-branch
+   git switch phase-07/week-30-dr && git merge main
+   ```
+   It has to be on `main` before step 3, because that's what Argo CD reads. Note it in the README: from now on, a rebuild re-imports the image and restores `/data` from the backup.
+
 3. **Break the bootstrap loop by hand, and see what happens in the wrong order.** Restore the key and start the controller (use the chart version pinned in your `sealed-secrets` Application):
    ```bash
    kubectl apply -f ~/sealed-secrets-key-backup.yaml
@@ -309,16 +323,27 @@ Start a timer, or write the clock time, before each step in `notes/week-30.md`. 
    ```bash
    watch -n 10 'argocd app list; kubectl get vm -A'
    ```
-   (`Ctrl+C` leaves `watch`.) Wait until every Application is `Synced` and `Healthy` and rocky1 shows `Running`. KubeVirt, CDI and the VM disk import are the slow part; 10 to 20 minutes is normal. Then restore the database:
+   (`Ctrl+C` leaves `watch`.) Wait until every Application is `Synced` and `Healthy` and rocky1 shows `Running`. KubeVirt, CDI and the VM disk import are the slow part; 10 to 20 minutes is normal.
+
+   rocky1 now has a fresh root disk and a blank data disk, so it needs week 24's `/data` mount and week 26's `pg-setup.sh` before the restore. `pg-setup.sh` installs PostgreSQL with `dnf`, but since week 25 rocky1's only egress is the `allow-dns` policy; in week 26 you deleted it for the install. Argo CD would now put it straight back, so pause the root and `vms` first, as you practised in week 28 Day 5:
    ```bash
+   argocd app set root --sync-policy none && argocd app set vms --sync-policy none
+   kubectl -n vms delete networkpolicy allow-dns
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c "sudo mkfs.xfs /dev/disk/by-id/virtio-data1 && sudo mkdir -p /data && echo '/dev/disk/by-id/virtio-data1 /data xfs defaults,nofail 0 0' | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a && df -h /data"
+   APP_PW=$(kubectl -n vms get secret notes-db -o jsonpath='{.data.PGPASSWORD}' | base64 -d)
+   virtctl -n vms scp -i ~/.ssh/id_ed25519 apps/vms/rocky1/pg-setup.sh lab@vm/rocky1:/tmp/
    virtctl -n vms scp -i ~/.ssh/id_ed25519 ~/dr-backup/app.sql lab@vm/rocky1:/tmp/
-   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo -u postgres psql app < /tmp/app.sql'
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c "sudo APP_PW='$APP_PW' bash /tmp/pg-setup.sh"
+   unset APP_PW
    ```
-   The VM's root disk is fresh, so if `psql` says the database or role doesn't exist, run your `pg-setup.sh` from week 26 first, then the restore. Restore `/data` the same way from `rocky1-data.tgz`:
+   You should see `df` show `/data`, then the same `pg-setup.sh` output as in week 26 (`Initializing database in '/data/pgsql'`, `CREATE ROLE`). The password comes from the unsealed `notes-db` Secret, so the notes app and the database agree. Now restore the dump and the files, then switch Argo CD back on; the root restores `vms`'s sync policy, which puts `allow-dns` back:
    ```bash
+   virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo -u postgres psql app < /tmp/app.sql'
    virtctl -n vms ssh lab@vm/rocky1 -i ~/.ssh/id_ed25519 -c 'sudo tar -C /data -xzf -' < ~/dr-backup/rocky1-data.tgz
+   argocd app set root --sync-policy automated --self-heal --auto-prune
+   sleep 30; kubectl -n vms get networkpolicy allow-dns
    ```
-   If `virtctl ssh` says host key verification failed, the VM has a new host key: remove the old entry with the `ssh-keygen -R` command it suggests.
+   If `virtctl ssh` says host key verification failed, the VM has a new host key: remove the old entry with the `ssh-keygen -R` command it suggests. Also check `systemctl is-active nginx` in the guest: if cloud-init's package install at first boot hit the same egress block, nginx is missing, so install it in the same paused window. Every one of these commands goes in the README.
 
 5. **Compare with the "before" picture.** Run the step 1 commands again and compare with `~/dr-backup/before-k3s.txt`: same Applications, same VMs, same Ingress hostnames. Open the apps in a browser and check the `notes` app shows its rows. Write in `notes/week-30.md` each step's time, and every place you improvised.
 
@@ -428,7 +453,7 @@ Time each step in `notes/week-30.md`. Follow the README.
    istioctl version && kubectl -n istio-system get pods
    kubectl get storageclass
    ```
-   You should see Istio's control plane and data plane versions match, `istiod` and the gateway pods `Running`, and one StorageClass marked `(default)`. If `pool.yaml` fails with `no matches for kind "IPAddressPool"`, MetalLB's CRDs aren't ready yet: wait for its pods, then apply again.
+   You should see Istio's control plane and data plane versions match, `istiod` and the gateway pods `Running`, and one StorageClass marked `(default)`. If your ownership notes keep KubeVirt on lab-kubeadm, run `clusters/lab-kubeadm/kubevirt/install.sh` now too (nested virtualisation is a VM setting, so the build script should already have it; week 26 has the check). If `pool.yaml` fails with `no matches for kind "IPAddressPool"`, MetalLB's CRDs aren't ready yet: wait for its pods, then apply again.
 
 4. **Restore the age key and bootstrap Flux.**
    ```bash
@@ -445,11 +470,10 @@ Time each step in `notes/week-30.md`. Follow the README.
 5. **Check the result** against `~/dr-backup/before-kubeadm.txt`:
    ```bash
    drills/istio/matrix.sh
-   drills/istio/split.sh
    kubectl -n web get secret web-token -o jsonpath='{.data.TOKEN}' | base64 -d; echo
    sops --decrypt --extract '["data"]["TOKEN"]' apps/web/overlays/lab-kubeadm/web-token.enc.yaml | base64 -d; echo
    ```
-   You should see the drills pass as they did in week 28, and the same token printed twice. Open Bookinfo and the web page through their gateways. Record the times.
+   You should see the same matrix as in week 28, and the same token printed twice. Open Bookinfo and the web page through their gateways. Record the times.
 
 6. **Break it on purpose: take the key away.** Simulate "forgot `sops-age`" without another rebuild:
    ```bash
@@ -466,8 +490,8 @@ Time each step in `notes/week-30.md`. Follow the README.
 
 7. **Fix the README and scripts, then commit.**
    ```bash
-   git pull --rebase origin main 2>/dev/null || true    # bootstrap may have committed to main
    git add . && git commit -m "fix: lab-kubeadm rebuild procedure"
+   git fetch origin && git merge origin/main            # bootstrap may have committed to main
    ```
 
 :::details Stuck? Reference timing record
@@ -576,7 +600,7 @@ Keep `notes/week-30.md` open and write the clock time at each marked moment.
    kubectl --context lab-kubeadm -n web get pods
    curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: web.lab.test' http://<lab-k3s host IP>/
    ```
-   You should see the old pods `Running` plus one new pod in `ImagePullBackOff` on each cluster, Argo CD reporting `Progressing` (later `Degraded`), and Flux reporting `Ready True` (Flux applied the files successfully; it's the pods that are unhappy. Flux's `wait` or health checks would change that, if you turned them on). The `curl` should give `502` or `503` or hang: the Service now points to port 8081, which the old pods don't listen on. Write the time you saw it (**detected**).
+   You should see the old pods `Running` plus one new pod in `ImagePullBackOff` on each cluster, Argo CD reporting `Progressing` (later `Degraded`), and Flux reporting `Ready False` with a health-check failure. Week 28 gave the `web` Kustomization `wait: true` and a 5-minute `timeout`, so Flux waits for the Deployment to become healthy, and `flux reconcile` itself sits there until that timeout runs out. Without `wait`, Flux would say `Ready True`: it applied the files, and only the pods are unhappy. The `curl` should give `502` or `503` or hang: the Service now points to port 8081, which the old pods don't listen on. Write the time you saw it (**detected**).
 
 3. **Roll back with `git revert`, through a pull request.**
    ```bash
