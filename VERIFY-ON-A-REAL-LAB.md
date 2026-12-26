@@ -203,3 +203,15 @@ could not be settled without running them.
 - Week 33 day 5: whether Terragrunt merges `after_hook`s by name when the unit
   has its own `terraform` block.
 - Weeks 1, 34: K3s node roles may no longer include `master`.
+- Weeks 9-14: a full `HA=1` rebuild runs the new add-ons stage unattended
+  (the host resolves `cp.lab`, `etcd-cp1` exists by stage 7, the etcd tarball
+  URL works for the version read from the image, `/mnt/backups` mounts on a
+  fresh `cp1`). metrics-server v0.9.2 works on v1.36 and v1.37 with
+  `--kubelet-insecure-tls`. csi-driver-nfs chart 4.13.6 installs cleanly.
+- Week 14 day 1: the lab-k3s reinstall's kubeconfig clean-up and merge.
+- Week 21 `wronghost`, week 28 day 4: what Istio 1.32 writes to
+  `status.parents` for a parentRef to a missing Service, whether patching the
+  parentRef in place leaves a stale entry, and the `color="red"`/`"black"`
+  patterns in your Bookinfo version. Weeks 28 and 29 rely on `istioctl
+  analyze` catching a missing parent; weeks 20 and 21 only say it may. If it
+  doesn't, week 29's pre-merge check needs another way to catch it.
