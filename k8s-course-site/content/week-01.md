@@ -416,7 +416,7 @@ Nobody types a manifest from a blank page. You ask `kubectl` to write a draft: `
 
 #### Labels and namespaces
 - A **label** is a sticky note on an object, such as `app: web`. You can filter by it: `kubectl get pods -l app=web`. Day 3 shows why labels matter so much.
-- A **namespace** is a folder inside the cluster. Names only need to be unique within one, and you can delete a whole folder at once. Everything so far has lived in the namespace `default`. Pass `-n lab` to work in a namespace called `lab`.
+- A **namespace** is a folder inside the cluster. Names only need to be unique within one, and you can delete a whole folder at once. K3s's own pods live in `kube-system`; anything you create without saying otherwise goes into `default`. Pass `-n lab` to work in a namespace called `lab`.
 
 #### `create` versus `apply`
 `kubectl create -f file.yaml` says "make this new thing" and fails if it already exists. `kubectl apply -f file.yaml` says "make the cluster match this file", creating it if it is missing and updating it if it is not. You will nearly always use `apply`.
@@ -483,7 +483,7 @@ Nobody types a manifest from a blank page. You ask `kubectl` to write a draft: `
    ```
    You should get an error ending `pods "web2" already exists`. That is the difference between the two commands.
 
-3. **The Podman bridge.** Kubernetes can read YAML that Podman writes. Start a container with Podman, ask Podman to describe it as Kubernetes YAML, and look at what you get:
+3. **The Podman bridge.** Kubernetes can read YAML that Podman writes. (If `podman` is not installed, run `sudo dnf install -y podman` first.) Start a container with Podman, ask Podman to describe it as Kubernetes YAML, and look at what you get:
    ```bash
    podman run -d --name pm-nginx docker.io/library/nginx:stable
    podman kube generate pm-nginx > phase-01-foundations/week-01/pods/from-podman.yaml
@@ -556,7 +556,7 @@ Nobody types a manifest from a blank page. You ask `kubectl` to write a draft: `
    ```
    (The Podman-generated pod has whatever name Podman gave it. If it is still there, `kubectl get pods` shows its name; delete it with `kubectl delete pod <name>`.) `get pods -A` should show only the `kube-system` pods from Day 1. Then:
    ```bash
-   git add phase-01-foundations/week-01/ && git commit -m "feat(week-01): first pods from generated yaml" && git push
+   git add phase-01-foundations/week-01/ notes && git commit -m "feat(week-01): first pods from generated yaml" && git push
    ```
 
 :::note
@@ -702,12 +702,12 @@ Each step says what to type, what you should see, and what it means. Your pod na
 
 You will want **two terminals** open on the server for a few steps. Call them Terminal A and Terminal B.
 
-1. **Clear out Day 2.** A ReplicaSet counts *any* pod with its sticky note, including leftover bare pods you made yesterday, and would adopt them. Remove them first so the numbers today make sense:
+1. **Clear out Day 2.** A ReplicaSet counts *any* pod with its sticky note, including leftover bare pods you made yesterday, and would adopt them. Make sure they are gone so the numbers today make sense:
    ```bash
    kubectl delete pod web web2 --ignore-not-found
    kubectl get pods
    ```
-   You should see `No resources found in default namespace.` (Pods you made in the `lab` namespace are separate and can stay.)
+   You should see `No resources found in default namespace.` If you cleaned up at the end of Day 2, the `delete` finds nothing, and that is fine.
 
 2. **Type the Deployment from the annotated version above.** Do not paste it. The typing is what teaches you where the indentation goes. Save it as `~/k8s-lab/phase-01-foundations/week-01/web/deployment.yaml` (create the folder first with `mkdir -p`), leave out the comments if you like, then apply it:
    ```bash
@@ -775,7 +775,7 @@ You will want **two terminals** open on the server for a few steps. Call them Te
    ```
    You should see two: a new one with 3 pods, and the old one with `DESIRED 0`. The old supervisor is sitting idle, kept so you can roll back.
 
-   Notice what just happened: the cluster now runs `1.27` but your file still says `stable`. The cluster has **drifted** from the file. Step 9 fixes that.
+   Notice what just happened: the cluster now runs `1.27` but your file still says `stable`. The cluster has **drifted** from the file. Step 10 fixes that.
 
 7. **Break it: roll out a bad version.** This is the experiment that shows why rolling updates are safe.
    ```bash
@@ -817,16 +817,16 @@ You will want **two terminals** open on the server for a few steps. Call them Te
    ```
    You should get an error similar to ``The Deployment "web" is invalid: spec.template.metadata.labels: Invalid value ... `selector` does not match template `labels` ``. This is the "supervisor can't see the cooks they hire" problem from earlier, caught before anything runs. Change `webb` back to `web`.
 
-10. **Commit: make the file tell the truth.** Right now the cluster runs `1.27` with 3 replicas, but you want the repo to say `replicas: 2` and the plain `stable` image. Edit the file so it says exactly that, apply it, check it, and commit:
+10. **Commit: make the file tell the truth.** Right now the cluster runs `1.27` with 3 replicas, but you want the repo to say `replicas: 2` and the plain `stable` image. Edit the file so it says exactly that, and add two lines to `notes/mistakes.md`: anything that surprised you, and whether you were tempted to use `kubectl scale` instead of editing the file. Then apply, check and commit:
     ```bash
     cd ~/k8s-lab
     kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
     kubectl get deploy web
-    git add phase-01-foundations/week-01/web
+    git add phase-01-foundations/week-01/web notes
     git commit -m "feat(week-01): web deployment with rolling update"
     git push
     ```
-    `kubectl get deploy web` should show `2/2`. Also add two lines to `notes/mistakes.md`: anything that surprised you, and whether you were tempted to use `kubectl scale` instead of editing the file.
+    `kubectl get deploy web` should show `2/2`.
 
 ### Check yourself
 Try to answer each one out loud before opening the answer.
@@ -1053,11 +1053,12 @@ If not, apply it again from `phase-01-foundations/week-01/web/deployment.yaml`.
 
    A second, different failure: put the selector back to `app: web`, then change `targetPort` to `8080` and apply. The endpoints are listed again, but now they point at port 8080, where nothing is listening, so you will usually get `502 Bad Gateway` from Traefik, or a refused connection. Compare the three symptoms: 404 (no Ingress rule matched the hostname), 503 (no endpoints), 502 (endpoints exist but the pod is not answering). Write each symptom and the step it pointed at in `notes/mistakes.md`.
 
-8. **Fix it and commit.** Set the selector back to `app: web`, `targetPort` back to `80`, and the type to ClusterIP, re-apply, and check that the endpoints show two addresses again. Then commit:
+8. **Fix it and commit.** Set the selector back to `app: web` and `targetPort` back to `80` (the type should still be plain ClusterIP from step 4), re-apply, and check that the endpoints show two addresses again. Then commit:
    ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/service.yaml
    kubectl get endpoints web
    cd ~/k8s-lab
-   git add phase-01-foundations/week-01 && git commit -m "feat(week-01): nginx deployment and service with ingress" && git push
+   git add phase-01-foundations/week-01 notes && git commit -m "feat(week-01): nginx deployment and service with ingress" && git push
    ```
 
 ### Check yourself
@@ -1278,14 +1279,15 @@ spec:
    kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
    kubectl get pods -w
    ```
-   Watch for a minute (stop with Ctrl+C). nginx answers `404` for `/nope`, which counts as a failed probe. After a few failures in a row the RESTARTS column for the new pod climbs from 0 to 1, then 2. Look at why:
+   Watch for a minute (stop with Ctrl+C). nginx answers `404` for `/nope`, which counts as a failed probe. After a few failures in a row the RESTARTS column for the new pods climbs from 0 to 1, then 2. Look at why:
    ```bash
    kubectl describe pod -l app=web | grep -E "Liveness|Killing|Unhealthy"
    ```
    You should see `Liveness probe failed: HTTP probe failed with statuscode: 404` and `Container nginx failed liveness probe, will be restarted`. **Liveness restarts.**
 
-   Now the contrast: put liveness back to `/`, and change the **readiness** path to `/nope`. Apply, and watch the pod:
+   Now the contrast. Put liveness back to `/`, apply, and wait for `kubectl rollout status deploy/web` to finish, so you start from healthy pods. Then change the **readiness** path to `/nope`, apply again, and look:
    ```bash
+   kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
    kubectl get pods
    kubectl get endpoints web
    ```
@@ -1297,15 +1299,15 @@ spec:
    ```
    You should see CPU and memory for each pod, such as `web-xxxx  1m  3Mi`. If you get `Metrics API not available`, wait a minute and retry.
 
-8. **Clean up and commit.** Make sure `web/deployment.yaml` matches the final version at the top (both probes on `/`, `replicas: 2`) and apply it. Save the ConfigMap as a manifest. Do **not** save the Secret; it was created with `kubectl` on purpose, and `*-secret.yaml` is in `.gitignore` as a second guard.
+8. **Clean up and commit.** Make sure `web/deployment.yaml` matches the final version at the top (both probes on `/`, `replicas: 2`) and apply it. Save the ConfigMap as a manifest. Do **not** save the Secret; it was created with `kubectl` on purpose, and `*-secret.yaml` is in `.gitignore` as a second guard. Log each failure in `notes/mistakes.md`: its status word and the one field that caused it (`OOMKilled`: memory limit; `Pending`: cpu request; restart loop: liveness path). Then:
    ```bash
    cd ~/k8s-lab
    kubectl apply -f phase-01-foundations/week-01/web/deployment.yaml
    kubectl create configmap web-html --from-file=phase-01-foundations/week-01/web/index.html --dry-run=client -o yaml > phase-01-foundations/week-01/web/configmap.yaml
-   git add phase-01-foundations/week-01 && git status
+   git add phase-01-foundations/week-01 notes && git status
    git commit -m "feat(week-01): web config, limits and probes" && git push
    ```
-   Check that `git status` lists no password before you commit. Log each failure in `notes/mistakes.md`: its status word and the one field that caused it (`OOMKilled`: memory limit; `Pending`: cpu request; restart loop: liveness path).
+   Check that `git status` lists no password before you commit.
 
 ### Check yourself
 :::details Why can editing a Secret or ConfigMap not update an environment variable in a running pod?
@@ -1633,7 +1635,7 @@ Build this in two halves, checking each works before you start the next. That is
    kubectl apply -k /tmp/k8s-lab-check/phase-01-foundations/week-01/project
    kubectl get pods -w
    ```
-   (You do not need to repeat the firewall step from Day 1, because the firewall rules live on the host and survived.) Wait for both pods to be `1/1 Running` and reload the site; the setup wizard appears again. Stop the timer. Everything you did by hand since the wipe, other than the secrets script and the `apply`, is a gap in your repo.
+   (You do not need to repeat the firewall step from Day 1, because the firewall rules live on the host and survived.) Wait for both pods to be `1/1 Running` and reload the site; the setup wizard appears again. Stop the timer. Everything you did by hand since the wipe, other than reinstalling K3s, the secrets script and the `apply`, is a gap in your repo.
 
 9. **Write it up and commit.** In `notes/week-01.md` write the rebuild time and every manual step you needed. In `notes/mistakes.md` list anything that was not in git, since each is a gap to fix:
    ```bash
@@ -1818,11 +1820,9 @@ Notice that nobody commands anyone: every component watches the API server and r
 :::
 
 ### What comes next
-- Week 2 starts with everyday git on the commits you have just made, then branches, bisect and the tools that speed you up.
-- Helm for packaging and installing third-party apps.
-- A second node, so you can see scheduling, node failure and drains for real.
-- Monitoring with Prometheus and Grafana, then GitOps with Argo CD or Flux.
-- When all that feels natural, the multi-node kubeadm lab.
+- Week 2 starts with everyday git on the commits you have just made, then branches, bisect, `kubectl` speed, a terminal editor, Helm and Kustomize, and ends with the phase 1 gate: rebuilding lab-k3s from git.
+- Phase 2 (weeks 3 to 7) goes deeper into workloads, scheduling, networking and storage on the same lab-k3s.
+- Week 8 builds the multi-node `lab-kubeadm` cluster by hand.
 
 Docs: kust k3sun gbook
 

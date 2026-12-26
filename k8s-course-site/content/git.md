@@ -114,7 +114,7 @@ git bisect bad HEAD
 git bisect good phase-02-complete
 ```
 
-Git checks out a midpoint. Test it (for example `kubectl apply -k apps/shop/overlays/lab-k3s`, then `kubectl rollout status deploy/web`) and tell git what you saw:
+Git checks out a midpoint. Test it (for example `kubectl apply -k apps/web/overlays/lab-k3s`, then `kubectl -n web rollout status deploy/web`) and tell git what you saw:
 
 ```bash
 git bisect good
@@ -194,7 +194,7 @@ Docs: gleaks precommit
 ## Rules: House rules for k8s-lab
 
 ### Branches and tags
-- One short-lived branch per week, such as `phase-02/week-05-networking`, merged into `main` through a pull request to yourself. Write what you learned in the description.
+- One short-lived branch per week, such as `phase-02/week-05-networking`, merged into `main` through a pull request to yourself. Write what you learned in the description. (Week 1 and week 2 day 1 commit straight to `main` while you learn git; the weekly branch starts on week 2 day 2.)
 - Tag the commit at the end of each phase gate: `phase-02-complete`, then `cka-passed` after the exam.
 - Never leave `main` in a state you couldn't rebuild a cluster from.
 
@@ -222,8 +222,10 @@ Docs: gleaks precommit
 The full set in one place, so you can copy from here once each idea makes sense.
 
 ```bash Create the repo with secrets kept out
-mkdir k8s-lab && cd k8s-lab && git init -b main
-mkdir -p notes clusters/lab-k3s clusters/lab-kubeadm apps infra drills/breakfix drills/solutions phase-01-foundations
+mkdir ~/k8s-lab && cd ~/k8s-lab && git init -b main
+mkdir -p notes clusters/lab-k3s clusters/lab-kubeadm apps infra drills/breakfix drills/solutions \
+  phase-01-foundations/week-01 phase-01-foundations/week-02
+find . -type d -empty -not -path './.git*' -exec touch {}/.gitkeep \;
 
 cat > .gitignore <<'EOF'
 kubeconfig*
@@ -237,6 +239,7 @@ secrets/
 *-secret.yaml
 !*-sealed-secret.yaml
 *.tfstate
+*.tfstate.*
 EOF
 
 cat > .pre-commit-config.yaml <<'EOF'
@@ -246,14 +249,13 @@ repos:
     hooks:
       - id: gitleaks
 EOF
-
-git add -A && git commit -m "feat: repo skeleton"
 ```
 
-Then install the hook once:
+Install the hook before the first commit, so that commit is scanned too:
 
 ```bash
-pip install pre-commit && pre-commit install
+pip install --user pre-commit && pre-commit install
+git add -A && git commit -m "feat: repo skeleton"
 ```
 
 ```bash One week, one branch, one PR
@@ -287,7 +289,7 @@ The first block makes a new commit that undoes `3f2a9c1`, which is safe on `main
 git bisect start
 git bisect bad HEAD
 git bisect good phase-02-complete
-kubectl apply -k apps/shop/overlays/lab-k3s && kubectl rollout status deploy/web
+kubectl apply -k apps/web/overlays/lab-k3s && kubectl -n web rollout status deploy/web
 git bisect good
 ```
 
