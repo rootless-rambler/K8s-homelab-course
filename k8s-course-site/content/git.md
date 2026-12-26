@@ -251,10 +251,11 @@ repos:
 EOF
 ```
 
-Install the hook before the first commit, so that commit is scanned too:
+Install the hook before the first commit, so that commit is scanned too. `GOFIPS140=off` avoids a gitleaks build error when Go is set to use its FIPS module:
 
 ```bash
 pip install --user pre-commit && pre-commit install
+GOFIPS140=off pre-commit install-hooks
 git add -A && git commit -m "feat: repo skeleton"
 ```
 
