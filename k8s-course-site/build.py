@@ -498,7 +498,7 @@ def render_phase(p, weeks_in_phase, phases):
     where = p['where']
     sec = p['sec']
     cka = m.get('cka') == 'yes'
-    tag_cka = '<span class="tag" style="background:var(--acc);border-color:var(--acc)">Exam gate</span>' if cka else ''
+    tag_cka = '<span class="tag" style="background:var(--accbg);border-color:var(--accbg);color:var(--onacc)">Exam gate</span>' if cka else ''
     intro = ''
     if 'Intro' in sec:
         intro = (f'<div class="band" style="padding-bottom:0"><div class="wrap">'
@@ -553,7 +553,7 @@ def render_phase(p, weeks_in_phase, phases):
     <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))">{code}</div>
   </div></div>
   <div class="band" style="padding-top:0" id="{k}-gate"><div class="wrap">
-    <div class="gate" data-row="{k}-gate"><div><div class="small" style="color:#fff">Gate · don't move on until you pass it without notes</div><h2>{inline(gate_t)}</h2><p>{inline(" ".join(gate_b.split()))}</p></div><label class="chk"><input type="checkbox" data-k="{k}-gate"> Passed</label></div>
+    <div class="gate" data-row="{k}-gate"><div><div class="small">Gate · don't move on until you pass it without notes</div><h2>{inline(gate_t)}</h2><p>{inline(" ".join(gate_b.split()))}</p></div><label class="chk"><input type="checkbox" data-k="{k}-gate"> Passed</label></div>
   </div></div>
   <div class="band alt" id="{k}-quiz"><div class="wrap">
     <h2>{inline(sec["Quiz"][0])}</h2>
@@ -585,7 +585,7 @@ def render_week(w, weeks, phases):
     gate = ''
     if phase_weeks and phase_weeks[-1] == n:
         gt, gb = ph['sec']['Gate']
-        gate = (f'<div class="gate" data-row="{pk}-gate"><div><div class="small" style="color:#fff">'
+        gate = (f'<div class="gate" data-row="{pk}-gate"><div><div class="small">'
                 f'Phase {ph["n"]} gate · pass it without notes before you move on</div><h2>{inline(gt)}</h2>'
                 f'<p>{inline(" ".join(gb.split()))}</p><p style="margin-top:12px"><a href="#phase-{ph["n"]}">'
                 f'Phase {ph["n"]} overview and quiz →</a></p></div>'

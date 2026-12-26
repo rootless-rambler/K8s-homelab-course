@@ -28,6 +28,8 @@ The site also has:
 
 Progress is saved in the browser's localStorage only.
 
+The site has light and dark themes. It follows the system setting by default; the theme button in the header switches between system, light and dark, and the choice is saved in localStorage under `k8s-course-theme`.
+
 ## Project layout
 
 ```
