@@ -141,10 +141,10 @@ Each blueprint version is a **revision** kept as an old ReplicaSet scaled to 0. 
    ```bash
    kubectl edit deploy/shop
    ```
-   Change `type: RollingUpdate` to `type: Recreate` and **delete the whole `rollingUpdate:` block**, then save. Break it first if you like: leave the block in and read the rejection, `spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy `type` is 'Recreate'`. Once it is accepted, change the image again and watch with a second terminal:
+   Change `type: RollingUpdate` to `type: Recreate` and **delete the whole `rollingUpdate:` block**, then save. Break it first if you like: leave the block in and read the rejection, ``spec.strategy.rollingUpdate: Forbidden: may not be specified when strategy `type` is 'Recreate'``. Once it is accepted, start a watch in a second terminal, then change the image again in the first:
    ```bash
-   kubectl set image deploy/shop nginx=nginx:1.27
-   kubectl get pods -w
+   kubectl get pods -w                              # second terminal
+   kubectl set image deploy/shop nginx=nginx:1.27   # first terminal
    ```
    You should see all four old pods go `Terminating` first, then four new pods start, with a short gap when no pod is Ready.
 
@@ -314,7 +314,7 @@ A Secret works like a ConfigMap, but its values are stored **base64-encoded**. B
    kubectl describe pod cfg
    ```
 
-4. **Change both ConfigMaps and see who notices.** Edit each one. In `app-cfg` change `LOG_LEVEL: debug` to `warn`; in `app-file` change `workers 2;` to `workers 4;`:
+4. **Change both ConfigMaps and see who notices.** Edit each one. In `app-cfg` change `MODE: lab` to `prod` and `LOG_LEVEL: debug` to `warn`; in `app-file` change `workers 2;` to `workers 4;`:
    ```bash
    kubectl edit cm app-cfg
    kubectl edit cm app-file
@@ -324,7 +324,7 @@ A Secret works like a ConfigMap, but its values are stored **base64-encoded**. B
    kubectl exec cfg -- cat /etc/app/app.conf /etc/level
    kubectl exec cfg -- env | grep MODE
    ```
-   `/etc/app/app.conf` now shows `workers 4;`. `/etc/level` still says `debug` (the `subPath` copy never refreshes) and env vars are unchanged. Write this in `notes/week-03.md` as your own rule of thumb.
+   `/etc/app/app.conf` now shows `workers 4;`. `/etc/level` still says `debug` (the `subPath` copy never refreshes) and the env var still says `MODE=lab` (fixed when the container started). Write this in `~/k8s-lab/notes/week-03.md` as your own rule of thumb.
 
 5. **Decode a Secret the way an attacker would**, to see why RBAC matters:
    ```bash
@@ -341,7 +341,7 @@ A Secret works like a ConfigMap, but its values are stored **base64-encoded**. B
    kubectl patch cm frozen -p '{"data":{"A":"2"}}'     # refused
    rm tls.key tls.crt
    ```
-   `openssl req -x509` makes a self-signed certificate for 30 days. The `sed` command inserts the line `immutable: true` before the `data:` line (`i` means "insert before"). The patch should be refused with something like `data: Forbidden: field is immutable when `immutable` is set`. Delete the key and cert files afterwards so they cannot be committed by accident.
+   `openssl req -x509` makes a self-signed certificate for 30 days. The `sed` command inserts the line `immutable: true` before the `data:` line (`i` means "insert before"). The patch should be refused with something like ``data: Forbidden: field is immutable when `immutable` is set``. Delete the key and cert files afterwards so they cannot be committed by accident.
 
 7. **Break it on purpose: a missing key.** Make a copy `cfg-bad.yaml` of your pod, rename it `cfg-bad`, and change `key: MODE` to `key: NOPE`. Apply it:
    ```bash
@@ -349,7 +349,7 @@ A Secret works like a ConfigMap, but its values are stored **base64-encoded**. B
    kubectl get pod cfg-bad
    kubectl describe pod cfg-bad | tail -8
    ```
-   You should see `CreateContainerConfigError`, and an event like `Error: couldn't find key NOPE in ConfigMap wl/app-cfg`. That is the status you get when a referenced key is absent. Add `optional: true` under `configMapKeyRef` and re-apply. You may need to delete and recreate the pod first. The pod then starts, with `NOPE` simply unset.
+   You should see `CreateContainerConfigError`, and an event like `Error: couldn't find key NOPE in ConfigMap wl/app-cfg`. That is the status you get when a referenced key is absent. Add `optional: true` under `configMapKeyRef`. A pod's env cannot be changed in place, so delete the pod and apply the file again. The pod then starts, with `MODE` simply unset.
    ```bash
    kubectl delete pod cfg-bad
    kubectl apply -f cfg-bad.yaml
@@ -451,7 +451,7 @@ Kubernetes gives every pod a **Quality of Service class**, worked out from its n
 - **Burstable:** at least one request or limit is set, but not the Guaranteed pattern. Middle.
 - **BestEffort:** no requests or limits anywhere. Evicted first.
 
-If you set only limits and no requests, Kubernetes copies the limits into the requests, so you get Guaranteed.
+If you set only limits and no requests, Kubernetes copies the limits into the requests, so a pod whose every container has both a CPU and a memory limit is Guaranteed.
 
 #### Namespace guard rails: LimitRange and ResourceQuota
 - A **LimitRange** is a rule for each container in a namespace: default requests and limits (applied to pods that do not set their own), plus a minimum and maximum. It is checked **when a pod is created**; pods already running are not changed.
@@ -574,7 +574,7 @@ A subtle point: when a quota is exceeded by a **Deployment**, the Deployment's R
 
 7. **Break it again: a container bigger than the max.** Create a pod in `capped` with `requests` and `limits` of `cpu: "2"` (for example using the `burn` YAML with `namespace: capped` and `cpu: "2"`). You should see a rejection like `maximum cpu usage per Container is 1, but limit is 2` and no pod at all.
 
-8. **Add a break/fix scenario to `drills/` and commit.** Create the file shown below, then:
+8. **Add a break/fix scenario to `drills/` and commit.** The `cat` command writes the drill file; the `Setup` lines let you rebuild the scenario later if the namespace is gone:
    ```bash
    cd ~/k8s-lab && mkdir -p drills/breakfix
    cat > drills/breakfix/01-quota.md <<'EOF'
@@ -583,6 +583,11 @@ A subtle point: when a quota is exceeded by a **Deployment**, the Deployment's R
    Find why and make all 8 run without deleting the quota.
    # Check
    kubectl -n capped get deploy many shows 8/8
+   # Setup (run from ~/k8s-lab, only if the namespace is gone)
+   kubectl create ns capped
+   kubectl apply -n capped -f phase-02-cka-core/week-03/limits.yaml
+   kubectl -n capped run p1 --image=nginx:stable
+   kubectl -n capped create deploy many --image=nginx:stable --replicas=8
    EOF
    git add . && git commit -m "feat: QoS, LimitRange and ResourceQuota lab"
    ```
@@ -964,7 +969,7 @@ Containers in a pod share volumes. An `emptyDir` volume is a scratch folder that
 
 7. **Clean up and commit.** Delete the CronJob so it stops creating Jobs, then commit:
    ```bash
-   kubectl delete cronjob tick; kubectl delete job --all; kubectl delete pod order stuck
+   kubectl delete cronjob tick; kubectl delete job --all; kubectl delete pod order
    git add . && git commit -m "feat: jobs, cronjobs, init and sidecar containers"
    ```
 
@@ -1151,7 +1156,7 @@ Rule of thumb: strategic merge when you are adding or overriding fields; JSON 69
    ```
    The preview should show your Deployment with the resources block added and `image: nginx:1.28`. The last command prints `nginx:1.28`. Break it: change the patch's `name: nginx` to `name: ngnix`. Strategic merge matches containers by name, so you will see the preview contain a *second* container named `ngnix` with no image, and `apply` is refused. Fix it.
 
-6. **Timed review (45 minutes, docs only).** Do each in a fresh namespace `review`, and verify each one. Write your time for each. Worked answers are in the box below, so only open them after you try.
+6. **Timed review (45 minutes, docs only).** First create a namespace `review` and make it your default (the first line of the worked answers does both). Do every task there, verify each one, and write down your time for each. Worked answers are in the box below, so only open them after you try.
    - Create a Deployment `api` with `nginx:1.27`, 3 replicas, `maxUnavailable: 0`, then update it to `nginx:1.28` and roll back. (6 min)
    - Create a ConfigMap from two literals and mount it as files at `/config` in a pod. (5 min)
    - Give the namespace a LimitRange with default memory limit `256Mi` and prove a new pod gets it. (5 min)
@@ -1165,10 +1170,10 @@ Rule of thumb: strategic merge when you are adding or overriding fields; JSON 69
    gh pr create --fill --base main && gh pr merge --merge
    git switch main && git pull
    ```
-   Clean up the cluster, and point your default namespace back at `default` (the review ran in `review`, which you are about to delete):
+   Clean up the cluster, and point your default namespace back at `default` (the review ran in `review`, which you are about to delete). `wl` holds the rest of this week's practice objects, which are all in git now:
    ```bash
    helm uninstall hello -n charts
-   kubectl delete ns charts review
+   kubectl delete ns charts review wl
    kubectl config set-context --current --namespace=default
    ```
    Keep the `capped` namespace and its `many` Deployment: next week you fix the break/fix scenario you wrote on Day 3 against it.

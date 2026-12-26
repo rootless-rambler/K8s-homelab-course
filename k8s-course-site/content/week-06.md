@@ -134,12 +134,16 @@ spec:
    ```
    You should see `colour`, `token` and `labels` files, and `app="demo"`. The pod knows its own label without calling the API. If the pod stays `ContainerCreating`, `kubectl describe pod info` will name a missing ConfigMap or Secret.
 
-6. **Break it on purpose, two ways.** First, in a copy of `shared.yaml` change one `volumeMounts` name to `nope` (a volume that is not declared) and apply:
+6. **Break it on purpose, two ways.** First, copy `shared.yaml` to `shared2.yaml`, rename the pod `shared2`, change the writer's `volumeMounts` name to `nope` (a volume that is not declared) and apply it:
+   ```bash
+   kubectl apply -f shared2.yaml
+   ```
    ```text Expected error, roughly
    The Pod "shared2" is invalid: spec.containers[0].volumeMounts[0].name: Not found: "nope"
    ```
-   The API server checks the YAML itself and rejects it before anything runs. Second, make a pod that mounts a ConfigMap that does not exist (`configMap: {name: missing}`). This one is accepted, then stuck:
+   The API server checks the YAML itself and rejects it before anything runs. Second, copy `cap.yaml` to `ghost.yaml`, rename the pod `ghost`, and change its volume (and the matching `volumeMounts` entry) to one named `cfg` that comes from a ConfigMap that does not exist (`configMap: {name: missing}`). This one is accepted, then stuck:
    ```bash
+   kubectl apply -f ghost.yaml
    kubectl get pod ghost
    kubectl describe pod ghost | tail -n 8
    ```
@@ -350,13 +354,13 @@ spec:
 
 3. **Use it from a pod, then delete the pod and the claim.** Generate a pod skeleton and add the volume (use the excerpt in the Learn section):
    ```bash
-   kubectl run writer --image=busybox:stable $do -- sh -c 'echo kept > /data/proof; sleep 3600' > writer.yaml
+   kubectl run writer --image=busybox:stable $do -- sh -c 'echo kept >> /data/proof; sleep 3600' > writer.yaml
    # edit writer.yaml: add the volumeMounts entry under the container and the volumes block under spec
    kubectl apply -f writer.yaml && sleep 5
    kubectl get pod writer
    sudo cat /srv/k8s-pv/manual-1g/proof
    ```
-   You should see `kept`: the file the pod wrote is on the host, in the PV's folder. If the pod is `Error` with `Permission denied` in `kubectl logs writer`, redo the `chcon` in step 1. Now remove the pod and the claim:
+   You should see `kept`: the file the pod wrote is on the host, in the PV's folder. (`>>` appends, so each run of this pod adds one more line.) If the pod is `Error` with `Permission denied` in `kubectl logs writer`, redo the `chcon` in step 1. Now remove the pod and the claim:
    ```bash
    kubectl delete pod writer && kubectl delete pvc data
    kubectl get pv manual-1g
@@ -378,10 +382,12 @@ spec:
    kubectl patch pv manual-1g --type=json -p='[{"op":"remove","path":"/spec/claimRef"}]'
    kubectl get pv,pvc
    ```
-   Within a few seconds the PV goes `Available` and then `Bound` to the new claim. Run your `writer.yaml` pod again and check that the old file is still there:
+   Within a few seconds the PV goes `Available` and then `Bound` to the new claim. Run your `writer.yaml` pod again and read the file:
    ```bash
+   kubectl apply -f writer.yaml && sleep 5
    kubectl exec writer -- cat /data/proof
    ```
+   You should see `kept` twice: the first line was written by the old pod through the old claim, the second by this one.
    In real life this "clear the claimRef" step is a deliberate administrator decision, because it hands someone else's leftover data to a new claim.
 
 6. **Ask for something no PV can satisfy.** Create a second claim `big` asking for `ReadWriteMany` and `5Gi`, class `manual`, and read its events:
@@ -437,7 +443,7 @@ spec:
   containers:
     - name: writer
       image: busybox:stable
-      command: ["sh", "-c", "echo kept > /data/proof; sleep 3600"]
+      command: ["sh", "-c", "echo kept >> /data/proof; sleep 3600"]
       volumeMounts: [{name: store, mountPath: /data}]
   volumes:
     - name: store
@@ -770,8 +776,9 @@ One honest warning about NFS: an NFS share has no per-folder size limit built in
    ```
    Every pod's lines appear, even though you only ran the command in one of them: all three share the same files. If a pod is stuck in `ContainerCreating`, `kubectl describe pod` shows the mount error (an NFS or SELinux problem, as in Day 3). If you only see one pod's name, the pods are not all using the same claim.
 
-2. **RWO on one node.** Make a `local-path` claim `rwo` (RWO, 1Gi, no class so the default applies) and a 2-replica Deployment `rwo-demo` that mounts it. Apply both and look:
+2. **RWO on one node.** Make a `local-path` claim `rwo` (RWO, 1Gi, no class so the default applies; the reference is at the end) and a 2-replica Deployment `rwo-demo` that mounts it (copy `share.yaml`, change the name, label, replicas and `claimName`). Apply both and look:
    ```bash
+   kubectl apply -f rwo-pvc.yaml -f rwo-demo.yaml
    kubectl get pods -l app=rwo-demo -o wide
    ```
    You should see both pods `Running`, on the same node. RWO means one *node*, and you have only one, so both pods may share it. Write down in `notes/week-06.md` what would happen on lab-kubeadm with two workers: for `local-path` the volume is tied to one node, so the second pod could only run there; for a network disk the second pod, on another node, would be stuck with a `Multi-Attach` error.
@@ -1025,7 +1032,7 @@ spec:
    kubectl delete -f sts.yaml
    sleep 10; kubectl get pvc
    ```
-   You should see `No resources found`: the claims were removed together with the StatefulSet, and since the class reclaim policy is `Delete`, the data is gone too. Use this only for data you can recreate. If the claims are still listed, the policy was not applied before the delete: apply it, wait a few seconds, and delete again; if they remain, remove them by hand:
+   You should see only `shared`, the claim you kept from Day 4: the `data-db-*` claims were removed together with the StatefulSet, and since the class reclaim policy is `Delete`, the data is gone too. Use this only for data you can recreate. If the claims are still listed, the policy was not applied before the delete: apply it, wait a few seconds, and delete again; if they remain, remove them by hand:
    ```bash
    kubectl delete pvc data-db-0 data-db-1 data-db-2
    ```
@@ -1128,7 +1135,7 @@ Most Kubernetes objects have a `kubectl create` shortcut that writes the YAML fo
 Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wrong access mode means deleting and re-creating the claim.
 
 ### Do
-1. **Timed drills.** Docs only, a fresh namespace each, a timer for each. Write your answer first, then compare with the worked answers at the end. Make a fresh namespace for each drill like this (change `d1` each time):
+1. **Timed drills.** Docs only, a fresh namespace each (drill 2 stays in drill 1's namespace, because it uses that claim), a timer for each. Write your answer first, then compare with the worked answers at the end. Make a fresh namespace for a drill like this (change `d1` each time):
    ```bash
    kubectl create ns d1 && kubectl config set-context --current --namespace=d1
    ```
@@ -1138,7 +1145,18 @@ Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wro
    - Drill 4 (3 min): Expand a claim on the `nfs-csi` class from 1Gi to 3Gi and show the claim's status. (As on Day 4, whether the capacity really changes depends on the driver. Do the steps and report what you see.)
    - Drill 5 (5 min): A claim is Pending. Find out why and fix it. Set one up yourself first: a PV `pv-x` (1Gi, `ReadWriteOnce`, class `manual`, hostPath `/srv/k8s-pv/x`) and a claim `stuck` asking for 500Mi of `ReadWriteMany` in class `manual`. (`pv-log` is already bound, so `pv-x` is the only candidate and it cannot satisfy the mode.)
 
-2. **Put the week 1 database into the app structure, as a StatefulSet.** In week 1 you ran PostgreSQL as a Deployment with `Recreate`. A StatefulSet is the better home: stable name, its own claim per replica, and no tricks needed to avoid two copies writing at once. Build this layout in the repo:
+2. **Undo drill 3 before you go on.** Restore `local-path` as the only default now, because the database in step 3 takes the default class, and check:
+   ```bash
+   kubectl patch sc local-path -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
+   kubectl delete sc fast-local
+   kubectl get sc
+   ```
+   You should see `(default)` next to `local-path` only. K3s may re-apply its own default annotation when the K3s service restarts, so check before you rely on it:
+   ```bash
+   kubectl get sc
+   ```
+
+3. **Put the week 1 database into the app structure, as a StatefulSet.** In week 1 you ran PostgreSQL as a Deployment with `Recreate`. A StatefulSet is the better home: stable name, its own claim per replica, and no tricks needed to avoid two copies writing at once. Build this layout in the repo:
    ```text Folder layout
    apps/db/
      base/
@@ -1151,6 +1169,7 @@ Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wro
    ```
    The password comes from a Secret named `db-secret`, created with `kubectl` and **never committed**. Write the files yourself from Day 5's pattern, using the reference at the end for the Postgres settings (it keeps the `PGDATA` subfolder trick from week 1). Then:
    ```bash
+   cd ~/k8s-lab
    kubectl create ns db
    kubectl -n db create secret generic db-secret --from-literal=POSTGRES_PASSWORD=change-me
    kubectl kustomize apps/db/overlays/lab-k3s | head -n 20
@@ -1167,7 +1186,7 @@ Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wro
    ```
    A missing Secret or a `PGDATA` problem are the usual causes.
 
-3. **Prove the data survives.** Create a table and a row, delete the pod, and read the row from the replacement:
+4. **Prove the data survives.** Create a table and a row, delete the pod, and read the row from the replacement:
    ```bash
    kubectl -n db exec db-0 -- psql -U postgres -c "create table notes (id int, txt text); insert into notes values (1, 'still here');"
    kubectl -n db delete pod db-0
@@ -1176,18 +1195,7 @@ Then fix the smallest thing. Note a claim's `spec` is mostly immutable, so a wro
    ```
    You should see `INSERT 0 1` and then, after the new pod is up, a table with `1 | still here`. If the table is gone, the data directory is not on the volume: check the `volumeMounts` path and `PGDATA`.
 
-4. **Make the default-class change reversible.** After drill 3, restore `local-path` as the only default and check:
-   ```bash
-   kubectl patch sc local-path -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
-   kubectl delete sc fast-local
-   kubectl get sc
-   ```
-   You should see `(default)` next to `local-path` only. K3s may re-apply its own default annotation when the K3s service restarts, so check before you rely on it:
-   ```bash
-   kubectl get sc
-   ```
-
-5. **Write the drills into the repo.** Tasks go in `drills/storage/` (one file each, in the same four-part format as before) and your solutions in `drills/solutions/storage/`. Add a break/fix scenario for next week: `drills/breakfix/04-released-pv.md` (a PV is `Released` and a new claim stays Pending; the fixer must find the stale `claimRef`). Fix last week's scenario from memory first.
+5. **Write the drills into the repo.** Tasks go in `drills/storage/` (one file each, in the same format as your earlier drill files) and your solutions in `drills/solutions/storage/`. Add a break/fix scenario for next week: `drills/breakfix/04-released-pv.md` (a PV is `Released` and a new claim stays Pending; the fixer must find the stale `claimRef`). Fix last week's scenario from memory first.
 
 6. **Write `notes/week-06.md`, commit, push and merge.**
    ```bash
@@ -1325,7 +1333,7 @@ namespace: db
 resources:
   - ../../base
 ```
-The claim names no `storageClassName`, so it gets the default class (`local-path`). That is why restoring the default in step 4 matters.
+The claim names no `storageClassName`, so it gets the default class (`local-path`). That is why restoring the default in step 2 matters.
 :::
 
 ### Check yourself

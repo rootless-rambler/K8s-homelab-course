@@ -294,7 +294,11 @@ topologySpreadConstraints:
    kubectl get pods -l app=api
    kubectl describe pod -l app=api | grep -A2 FailedScheduling
    ```
-   The new `api` pod stays `Pending` with `node(s) didn't match pod affinity rules`, because there is no `cache` pod to be near. Scale `cache` back to 1 and watch it start.
+   The new `api` pod stays `Pending` with `node(s) didn't match pod affinity rules`, because there is no `cache` pod to be near. Scale `cache` back to 1 and watch `api` start:
+   ```bash
+   kubectl scale deploy cache --replicas=1
+   kubectl get pods -l app=api -w
+   ```
 
 5. **Spread.** Add a `topologySpreadConstraints` entry to `front` with `maxSkew: 1`, `topologyKey: kubernetes.io/hostname` and `whenUnsatisfiable: DoNotSchedule` (and a `labelSelector` for `app: front`). Apply it. On one node all pods still run, because skew is measured between nodes and there is only one. Write in `notes/week-04.md` that you will revisit this on three nodes in phase 3.
 
@@ -461,7 +465,7 @@ Kubernetes adds taints itself: `node.kubernetes.io/not-ready`, `unreachable`, `d
    kubectl taint nodes $NODE maint=now:NoExecute-
    kubectl get pods -A          # system pods are recreated; bare pods are gone for good
    ```
-   You should see pods go `Terminating`. After you remove the taint (the trailing dash means "remove"), the system pods return within a minute. Note which pods survived and why: some system pods tolerate everything, and controllers recreate the rest. Your bare pods `t0` and `db` had no controller, so they are **gone for good**. Check what is left. If something in kube-system is still `Pending` a minute later, look at that namespace and wait; the pods usually recover on their own:
+   You should see pods go `Terminating`. After you remove the taint (the trailing dash means "remove"), the controllers recreate the system pods, but most of them stay `Pending` for now: the `dedicated=db:NoSchedule` taint from step 2 is still on the node and they do not tolerate it. Step 5 removes it. Note which pods survived and why: some system pods tolerate everything, and controllers recreate the rest. Your bare pods `t0` and `db` had no controller, so they are **gone for good**. Check what is left:
    ```bash
    kubectl get pods
    kubectl -n kube-system get pods
@@ -472,7 +476,7 @@ Kubernetes adds taints itself: `node.kubernetes.io/not-ready`, `unreachable`, `d
    kubectl taint nodes $NODE dedicated=db:NoSchedule-
    kubectl get pods
    ```
-   `t1` moves from `Pending` to `Running` within a few seconds, because removing a taint makes the scheduler look at waiting pods again. If you mistyped and get `taint "dedicated=db:NoSchedule" not found`, list the real taints:
+   `t1` moves from `Pending` to `Running` within a few seconds, because removing a taint makes the scheduler look at waiting pods again. The Pending system pods from step 4 start too; check with `kubectl get pods -A` that nothing is left `Pending`. If you mistyped and get `taint "dedicated=db:NoSchedule" not found`, list the real taints:
    ```bash
    kubectl describe node $NODE | grep -A3 Taints
    ```
@@ -589,11 +593,12 @@ spec:                    # delete: replicas, strategy, and the "status: {}" line
 2. **Taint and watch.** Taint the node `NoSchedule` and delete the DaemonSet pod:
    ```bash
    kubectl taint nodes $NODE dedicated=db:NoSchedule
+   kubectl get ds nodeinfo
    kubectl get pods -l app=nodeinfo
    kubectl delete pod -l app=nodeinfo
    kubectl get pods -l app=nodeinfo
    ```
-   The running pod survives the taint (NoSchedule does not evict), but after you delete it the DaemonSet cannot recreate it: the DESIRED count is 1 while the pod is gone, and `kubectl describe ds nodeinfo` shows no new pod. Now fix it by adding a toleration to the pod template (`spec.template.spec`) in `ds.yaml`:
+   As soon as the node is tainted, `get ds` shows `DESIRED 0`: the DaemonSet no longer counts a node whose taint it does not tolerate. The running pod survives the taint (NoSchedule does not evict), but after you delete it nothing replaces it. Now fix it by adding a toleration to the pod template (`spec.template.spec`) in `ds.yaml`:
    ```yaml
          tolerations:
            - operator: Exists
@@ -762,13 +767,14 @@ spec:
 | `preemptionPolicy: Never` | Queue priority without the right to evict |
 
 ### Do
-1. **Read the node's numbers.**
+1. **Park last week's leftovers, then read the node's numbers.** Pods without a priority class have priority 0, which is *below* the `low` class you make in step 2, so the scheduler would evict them before a filler pod. Scale week 3's `many` Deployment to zero for today (Day 6 brings it back):
    ```bash
    cd ~/k8s-lab/phase-02-cka-core/week-04
+   kubectl -n capped scale deploy many --replicas=0
    kubectl describe node $NODE | sed -n '/Allocatable/,/System Info/p;/Allocated resources/,/Events/p'
    kubectl get node $NODE -o jsonpath='{.status.allocatable.cpu}{"\n"}'
    ```
-   You should see an Allocatable block with `cpu: 4` (cores) and `memory`, and an Allocated resources table such as `cpu 400m (10%)  0 (0%)`. If allocatable is `4` and 400m is requested, about 3600m is free. Write your own free number down.
+   You should see an Allocatable block with `cpu: 4` (cores) and `memory`, and an Allocated resources table such as `cpu 400m (10%)  0 (0%)`. If allocatable is `4` and 400m is requested, about 3600m is free. Write your own free number down. (If `capped` no longer exists, the first command just says so; carry on.)
 
 2. **Create the priority classes first**, so that the filler pods carry the low one from the start:
    ```bash
@@ -778,12 +784,12 @@ spec:
    ```
    You should see `low`, `high` and the two built-in `system-...` classes.
 
-3. **Fill the node.** Create a Deployment `filler` with a CPU request that is about 40% of allocatable (for a 4-core node, `1600m`; for 8 cores, `3200m`), 3 replicas, priority class `low`:
+3. **Fill the node.** Create a Deployment `filler` with a CPU request that is about 40% of the free CPU you wrote down (for 3600m free, `1400m`; for 7600m free, `3000m`), 3 replicas, priority class `low`. Two pods then fit and the third does not:
    ```bash
    kubectl create deploy filler --image=nginx:stable --replicas=3 $do > filler.yaml
    vim filler.yaml
    ```
-   Under the container add `resources: {requests: {cpu: 1600m}}` and under the pod `spec:` add `priorityClassName: low` (use your own number instead of 1600m). Apply and look:
+   Under the container add `resources: {requests: {cpu: 1400m}}` and under the pod `spec:` add `priorityClassName: low` (use your own number instead of 1400m). Apply and look:
    ```bash
    kubectl apply -f filler.yaml
    kubectl get pods -l app=filler
@@ -834,7 +840,9 @@ spec:
    ```bash
    kubectl delete deploy filler; kubectl delete pod important bigmem --ignore-not-found
    kubectl delete priorityclass low high high-polite
+   kubectl -n capped scale deploy many --replicas=8
    ```
+   The last line puts week 3's break/fix scenario back for Day 6.
 
 7. **Commit.**
    ```bash
@@ -854,7 +862,7 @@ spec:
       image: nginx:stable
       resources:
         requests:
-          cpu: 1600m
+          cpu: 1400m
 ```
 ```yaml filler.yaml (the parts you add to the generated file)
 spec:
@@ -866,7 +874,7 @@ spec:
           image: nginx:stable
           resources:
             requests:
-              cpu: 1600m
+              cpu: 1400m
 ```
 :::
 
@@ -958,23 +966,32 @@ nodeName:                             # bypasses the scheduler
    # Check
    kubectl get pod gold -o wide shows Running on the node
    ```
-   Then write a break/fix scenario for next week, `drills/breakfix/02-pending.md`: someone else's pod is Pending for two stacked reasons, a taint and a selector. To make it concrete, create a pod with `nodeSelector: {zone: mars}` and taint the node, and write the task as "find both reasons and make it run":
+   Then write a break/fix scenario for next week, `drills/breakfix/02-pending.md`: someone else's pod is Pending for two stacked reasons, a taint and a selector. Put the commands that create the fault in a `Setup` section, and do **not** run them now: a taint left on your only node would block every new pod next week until the drill is fixed.
    ```markdown drills/breakfix/02-pending.md
    # Task (6 min)
    Pod "ghost" in namespace drills is Pending. Find every reason and make it run, without deleting the pod.
    # Check
    kubectl get pod ghost shows Running
+   # Setup (run just before you start the timer)
+   kubectl create ns drills
+   kubectl -n drills run ghost --image=nginx:stable --overrides='{"spec":{"nodeSelector":{"zone":"mars"}}}'
+   kubectl taint nodes $NODE team=red:NoSchedule
    ```
 
 9. **Fix last week's break/fix scenario from memory** (`drills/breakfix/01-quota.md`: namespace `capped`, Deployment `many` stuck at 4 of 8). If you cleaned `capped` up, recreate it first:
    ```bash
    kubectl create ns capped
    kubectl apply -n capped -f ~/k8s-lab/phase-02-cka-core/week-03/limits.yaml
+   kubectl -n capped run p1 --image=nginx:stable
    kubectl -n capped create deploy many --image=nginx:stable --replicas=8
    ```
    The fix is to raise `pods` in the quota to `"9"`. Time yourself:
    ```bash
    kubectl -n capped edit quota capped
+   ```
+   Once `kubectl -n capped get deploy many` shows `8/8`, delete the namespace so its pods stop holding CPU requests on the node (the drill file's `Setup` lines rebuild it):
+   ```bash
+   kubectl delete ns capped
    ```
 
 10. **Write `notes/week-04.md`** with your times, commit, push, open a pull request with what you learned, and merge it:
@@ -1041,9 +1058,9 @@ k get pod gold stuck -o wide
 k get pods -o wide
 k get pod blue plain
 k get ds agent
-k get pods | grep audit
+k get pods -n default | grep audit       # static pods without a namespace land in default
 ```
-A and F: the pod is `Running` on your node. B: two `web` pods on the node (it has `tier=gold` from task A). C: `blue` is Running while `plain` stays Pending until the taint is removed. D: the DaemonSet's DESIRED equals your node count. E: the mirror pod is `audit-<node>` and disappears after you delete the file. Task F works without touching the pod because the scheduler retries Pending pods when a node's labels change.
+A and F: the pod is `Running` on your node. B: two `web` pods on the node (it has `tier=gold` from task A). C: `blue` is Running while `plain` stays Pending until the taint is removed. D: the DaemonSet's DESIRED equals your node count. E: the mirror pod is `audit-<node>` in the `default` namespace, and it disappears after you delete the file. Task F works without touching the pod because the scheduler retries Pending pods when a node's labels change.
 :::
 
 ### Check yourself

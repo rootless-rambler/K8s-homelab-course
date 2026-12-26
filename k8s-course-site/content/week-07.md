@@ -124,7 +124,7 @@ Check:    kubectl -n t1 rollout history deploy/frontend    (revision 2, cause "u
 
 4. **Do tasks 1 to 5.** Before each task run `drills/reset.sh t<N>` (a fresh namespace) and start `tm`. Docs only. Do not look at the answers until you have a result and have verified it.
    - Task 1 (4 min): Create a Deployment `frontend` in namespace `t1` with image `nginx:1.27`, 3 replicas, and container port 80. Then update it to `nginx:1.28` and record the change cause `upgrade`.
-   - Task 2 (3 min): The Deployment `frontend` is broken after an update. Roll it back to the previous revision. (Set it up first: update to `nginx:0.0-bad`.)
+   - Task 2 (3 min): In `t1` (no reset: it reuses task 1's Deployment), the Deployment `frontend` is broken after an update. Roll it back to the previous revision. (Set it up first: update to `nginx:0.0-bad`.)
    - Task 3 (5 min): In `t3`, create a ConfigMap `app-config` with `COLOR=blue` and `SIZE=large`, and a pod `config-pod` (image `busybox:stable`, command `sleep 3600`) that loads both keys as environment variables.
    - Task 4 (5 min): In `t4`, create a Secret `db-creds` with `user=admin` and `pass=Sup3r`, and mount it read-only at `/etc/db` in a pod `db-client` (image `busybox:stable`, `sleep 3600`).
    - Task 5 (6 min): In `t5`, create a CronJob `cleanup` that runs `echo cleaning` every 15 minutes with image `busybox:stable`, keeps 3 successful and 1 failed Job, and never runs two at once. Trigger one run by hand.
@@ -628,7 +628,7 @@ For the two storage tasks, remember Day 2 of week 6: a hand-made PV and claim bi
 
 2. **Break it for yourself first, then solve it as a stranger would.** Tasks 18 to 20 are faults someone else set; for two of them, do the setup, then close the setup commands out of your mind and use only the loop above. If you catch yourself guessing the cause because you wrote the setup, stop and run `describe` anyway: in the exam you will not know.
 
-3. **Fix your oldest break/fix scenario** in `drills/breakfix/` without notes. Read only the "symptom" part of the file, solve it with the loop, and only then read the answer.
+3. **Fix your oldest break/fix scenario** in `drills/breakfix/` without notes. Read only the task part of the file (run its `Setup` lines if it has them), solve it with the loop, and only then look at your solution.
 
 4. **Write tasks and solutions into `drills/`, then clean up and commit.** Remove the cluster-wide leftovers (`pv-data`) and commit:
    ```bash
@@ -860,7 +860,7 @@ Choose tasks you have **not** done in exactly this form. Reword them, change the
 
 2. **Choose 12 tasks:** 3 workloads, 3 scheduling, 3 networking, 2 storage, 1 troubleshooting. Shuffle them, reword them, and write the list with a budget for each into `drills/gates/phase-02.md`. The budgets should add up to about 70 minutes. If you have nobody to choose for you, use the sample set at the end of this page (no answers visible until you have finished: it is in a collapsed block, but its task list is not the answer). Write each task's check command in the file next to it.
 
-3. **Run them in one sitting with a timer, only `kubectl` and kubernetes.io.** Use the CKA practice timer on the phase 4 page if you like: press Next task as you finish each. Start every task with `drills/reset.sh gN` and the context line. Do not look at your notes. Use `kubectl explain` freely, because it is built into the cluster.
+3. **Run them in one sitting with a timer, only `kubectl` and kubernetes.io.** Use the CKA practice timer on the phase 4 page if you like: press Next task as you finish each. Start every task with the context line and `drills/reset.sh <namespace>` (for the sample set, the namespace the task names). Do not look at your notes. Use `kubectl explain` freely, because it is built into the cluster.
 
 4. **Mark each task pass or fail.** A task passes if the result verifies **and** it finished inside its budget. Be strict: "nearly" is a fail.
 
@@ -890,21 +890,21 @@ Choose tasks you have **not** done in exactly this form. Reword them, change the
    You should see mostly `PASS` lines from `virt-host-validate` (a `WARN` about IOMMU is harmless here) and enough free memory and CPU threads for the VMs.
 
 :::details Sample gate set (use it only if nobody chooses for you)
-Context for all of them: `kubectl config use-context lab-k3s`. Use a fresh namespace per task (`g1`, `g2`, ...).
+Context for all of them: `kubectl config use-context lab-k3s`. Use a fresh namespace per task, named after it (`w1`, `w2`, `s1`, ...), unless the task says otherwise.
 
 Workloads
-- W1 (6 min): Create Deployment `shop-web` (`nginx:1.27`, 2 replicas) in `g1` with a CPU request of 50m and a memory limit of 128Mi, then scale it to 4 replicas.
+- W1 (6 min): Create Deployment `shop-web` (`nginx:1.27`, 2 replicas) in `w1` with a CPU request of 50m and a memory limit of 128Mi, then scale it to 4 replicas.
 - W2 (6 min): Create a Job `batch-once` (`busybox:stable`, running `echo done`) that completes 3 times, at most 2 at a time.
 - W3 (6 min): Create a pod `init-demo` with an init container that writes `ready` to `/work/msg` on a shared `emptyDir`, and a main container (`busybox:stable`, `sleep 3600`) that can read `/work/msg`.
 
 Scheduling
 - S1 (5 min): Taint the node `dedicated=gpu:NoSchedule`. Create a Deployment `gpu` (2 replicas, `nginx:stable`) that tolerates it. Then remove the taint.
 - S2 (6 min): Label the node `disk=ssd`. Create a pod `ssd-pod` that must run on nodes with that label, using required node affinity (not `nodeSelector`).
-- S3 (6 min): Create an HPA for `shop-web` with min 2, max 5 and a 60% CPU target.
+- S3 (6 min): In `w1` (no reset: it uses W1's Deployment), create an HPA for `shop-web` with min 2, max 5 and a 60% CPU target.
 
 Networking
 - N1 (6 min): Expose a Deployment `gate` (`nginx:stable`) as a Service, and create an Ingress for host `gate.lab.test`, path `/shop`, class `traefik`, to it.
-- N2 (8 min): In `g2`, pods `app=backend` accept TCP 8080 only from pods `app=frontend` in namespaces labelled `tier=web`. (Create a namespace and label it for the test.)
+- N2 (8 min): In `n2`, pods `app=backend` accept TCP 8080 only from pods `app=frontend` in namespaces labelled `tier=web`. (Create a namespace and label it for the test.)
 - N3 (6 min): Setup: N3 setup below. The Service does not answer. Fix it.
 
 Storage
@@ -995,10 +995,10 @@ curl -si -H 'Host: gate.lab.test' http://127.0.0.1/shop/ | head -n 1
 # nginx has no /shop page, so you get nginx's own HTML 404. That proves the route reached nginx:
 # Traefik's own 404 would be the plain text "404 page not found".
 ```
-```yaml N2 (after: k create ns g2web && k label ns g2web tier=web)
+```yaml N2 (after: k create ns n2web && k label ns n2web tier=web)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: backend-from-frontend, namespace: g2}
+metadata: {name: backend-from-frontend, namespace: n2}
 spec:
   podSelector: {matchLabels: {app: backend}}
   policyTypes: [Ingress]
