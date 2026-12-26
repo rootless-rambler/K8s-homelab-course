@@ -253,11 +253,11 @@ Under time pressure people start guessing: "maybe it's the route... no, maybe th
 #### Today's harder scenarios
 These three mix layers, which is what makes them hard:
 
-**`waypointsa`: the waypoint's own identity is no longer allowed.** You learned in week 17 that once a waypoint is in the path, the destination's ztunnel sees the *waypoint* as the caller. If the L4 policy on `productpage` stops allowing the waypoint's identity, every request that goes through the waypoint is reset at L4. Your L7 rules look perfect and are never reached. Symptom: `000` (reset) instead of `403` for in-mesh callers, while the gateway, which goes direct, still works.
+**`waypointsa`: the waypoint's own identity is no longer allowed.** You learned in week 17 that once a waypoint is in the path, the destination's ztunnel sees the *waypoint* as the caller. If the L4 policy on `productpage` stops allowing the waypoint's identity, every request that goes through the waypoint is reset at L4. Your L7 rules look perfect and are never reached. Symptom: `503` instead of `200` for in-mesh callers (the waypoint gets the reset and answers 503, as in week 17 Day 3), while the gateway, which goes direct, still works.
 
 **`routeclash`: two routing APIs for one service.** A VirtualService and an HTTPRoute for `ratings` at the same time. Istio doesn't merge them in any order you should rely on; one wins, and which one is not something to depend on. Symptom: behaviour that doesn't match either file. Evidence: listing both kinds of object for the same host.
 
-**`wrongsa`: a workload changes identity.** Someone switches `reviews-v3` to a new ServiceAccount `reviews-canary`. Its SPIFFE identity changes with it, and every policy that named `.../sa/bookinfo-reviews` no longer matches it. Only `v3` breaks, and because the canary spreads requests across versions, the browser sees it *sometimes*: it looks intermittent. Evidence: the denied principal in the access log or ztunnel log.
+**`wrongsa`: a workload changes identity.** Someone switches `reviews-v3` to a new ServiceAccount `reviews-canary`. Its SPIFFE identity changes with it, and every policy that named `.../sa/bookinfo-reviews` no longer matches it. Only `v3` breaks. With week 18's canary at 100% v3 that's every page load; when traffic is spread across versions, the browser sees it only *sometimes*, so it looks intermittent. Evidence: the denied principal in the access log or ztunnel log.
 
 The lesson of all three: **Istio's tools show the symptom; the cause can be in Kubernetes objects** (a ServiceAccount, a policy edit). Read both.
 
@@ -330,9 +330,9 @@ The lesson of all three: **Istio's tools show the symptom; the cause can be in K
    ```
 
 :::details Stuck? Answers for the new scenarios
-- **`waypointsa`**: in-mesh callers of `productpage` get `000` (reset) instead of `200` or `403`; the gateway still gets `200` because it doesn't pass through the waypoint. `kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i -E 'deny|rbac'` shows connections from `.../sa/waypoint` being denied; `istioctl ztunnel-config policies` shows the L4 policy without the waypoint principal. Fix: re-apply the policy from git (see the command under this list).
+- **`waypointsa`**: in-mesh callers of `productpage` get `503` instead of `200` (the waypoint's onward hop is reset at L4, and the waypoint answers 503); the gateway still gets `200` because it doesn't pass through the waypoint. `kubectl -n istio-system logs ds/ztunnel --tail 50 | grep -i -E 'deny|rbac'` shows connections from `.../sa/waypoint` being denied; `istioctl ztunnel-config policies` shows the L4 policy without the waypoint principal. Fix: re-apply the policy from git (see the command under this list).
 - **`routeclash`**: you see either every `ratings` call fail with 500 (the VirtualService won) or normal behaviour (the HTTPRoute won), or a mix, depending on the release. `istioctl analyze` may warn about the conflict; `kubectl get virtualservice,httproute` shows two objects for `ratings`. Fix: delete one. The rule from week 18 is one API per service.
-- **`wrongsa`**: only requests that land on `reviews-v3` lose their ratings ("Ratings service is currently unavailable"); `v1` never shows stars and `v2` still works, so from the browser it looks intermittent. The waypoint access log (`kubectl logs deploy/waypoint --tail 30 | grep ratings`) shows `403` for those calls, or the ztunnel log shows a denied principal `.../sa/reviews-canary`. `kubectl get deploy reviews-v3 -o jsonpath='{.spec.template.spec.serviceAccountName}'` confirms it. Fix: set the ServiceAccount back, or, if the change was intended, add the new identity to the `ratings` policy in git.
+- **`wrongsa`**: only requests that land on `reviews-v3` lose their ratings ("Ratings service is currently unavailable"). With the canary at 100% v3 that's every page; with traffic spread across versions, `v1` never shows stars and `v2` still works, so from the browser it looks intermittent. The waypoint access log (`kubectl logs deploy/waypoint --tail 30 | grep ratings`) shows `403` for those calls, or the ztunnel log shows a denied principal `.../sa/reviews-canary`. `kubectl get deploy reviews-v3 -o jsonpath='{.spec.template.spec.serviceAccountName}'` confirms it. Fix: set the ServiceAccount back, or, if the change was intended, add the new identity to the `ratings` policy in git.
 To re-apply the policies from git (the fix for `waypointsa`):
 
 ```bash
@@ -347,15 +347,15 @@ kubectl apply -k apps/bookinfo/policies/
 Your own answer, from `notes/week-21.md`. Usually the slow ones are where you skipped a step of the order, for example reading YAML before checking the logs.
 :::
 
-:::details Why does `wrongsa` look like an intermittent fault from the browser?
-Only one of the three `reviews` versions has the new identity, and the canary spreads requests across versions, so only some page loads hit the broken one.
+:::details When does `wrongsa` look like an intermittent fault from the browser?
+When traffic is spread across versions. Only `reviews-v3` has the new identity, so only the page loads it serves break. With the canary at 100% v3, every page breaks.
 :::
 
 :::details Which scenarios can `istioctl analyze` catch, and which can't it?
 It may catch `routeclash` and sometimes `wronghost`. It can't catch `conflict`, `waypointsa`, `wrongsa` or `unlabelled`, because each of those is valid configuration that does something you didn't intend. Logs and identity checks find those.
 :::
 
-:::details `curl` gets `000` from `productpage`, but the gateway gets `200`. Where do you look first?
+:::details `curl` gets `503` from `productpage`, but the gateway gets `200`. Where do you look first?
 At L4, for the hop that the gateway doesn't use: the waypoint. Check that the destination's L4 policy allows the waypoint's identity, using the ztunnel log and `istioctl ztunnel-config policies`.
 :::
 
@@ -963,7 +963,7 @@ Four timed tasks, like an exam. Each says what to do and how you'll know it's do
 | Who was denied, and by what? | `istioctl ztunnel-config policies`, ztunnel log, waypoint access log |
 
 #### The ICA, briefly
-The Istio Certified Associate is an optional, hands-on Linux Foundation exam: tasks done in a live terminal, against the clock. As far as I know it's about 2 hours, 15 to 20 tasks, with a pass mark in the high 60s percent, and traffic management and security carry most of the weight. That's very close to what you've done for six weeks. The price, the Istio version it's based on, and the exact domains change, so check the exam page before deciding.
+The Istio Certified Associate is an optional, hands-on Linux Foundation exam: tasks done in a live terminal, against the clock. Current guides put it at about 2 hours, 15 to 20 tasks and a 68% pass mark, with traffic management and security carrying most of the weight. That's very close to what you've done for six weeks. The price, the Istio version it's based on, and the exact domains change, so check the exam page before deciding.
 
 ### Do
 #### Task 1: the app, in the mesh, secured, from git (40 min)
@@ -975,7 +975,7 @@ kubectl delete namespace gate --ignore-not-found --wait
 ```
 Then deploy Bookinfo into `gate` with mTLS and the policies, from the repo only, and prove it.
 
-**Done when:** every `gate` pod is `HBONE` with the waypoint; STRICT mTLS is on (the `outside` client gets `000`); and the matrix for `gate` matches your `default` baseline.
+**Done when:** every `gate` pod is `HBONE` with the waypoint; STRICT mTLS is on (the `outside` client gets `000`); and the matrix for `gate` matches the matrix for `default`.
 
 :::details Task 1 worked answer
 ```bash
@@ -986,9 +986,9 @@ kubectl -n gate wait --for=condition=Ready pod --all --timeout=300s
 istioctl ztunnel-config workloads | grep -E 'NAMESPACE|gate'
 istioctl waypoint list -n gate
 NS=gate drills/istio/matrix.sh
-diff <(NS=gate drills/istio/matrix.sh) drills/istio/matrix-baseline.txt && echo "same as baseline"
+diff <(drills/istio/matrix.sh) <(NS=gate drills/istio/matrix.sh) && echo "same as default"
 ```
-What each proves: the `PeerAuthentication` is the mesh-wide mTLS requirement; `ztunnel-config workloads` showing `HBONE` proves each pod is in the mesh (so its traffic is mTLS); the `outside -> productpage` line at `000` proves plain-text clients are refused; the other matrix lines prove the authorisation policies allow and deny exactly as designed. (If your baseline file was saved before week 17's later policies, compare by eye with your current `default` matrix instead.) If `gate-apply.sh` needs a second run because the namespace was created a moment late, that's fine; if anything else needed a manual step, fix it in git now.
+What each proves: the `PeerAuthentication` is the mesh-wide mTLS requirement; `ztunnel-config workloads` showing `HBONE` proves each pod is in the mesh (so its traffic is mTLS); the `outside -> productpage` line at `000` proves plain-text clients are refused; the other matrix lines prove the authorisation policies allow and deny exactly as designed. (`matrix-baseline.txt` from week 17 was saved before any policy existed, so compare with the live `default` matrix instead.) If `gate-apply.sh` needs a second run because the namespace was created a moment late, that's fine; if anything else needed a manual step, fix it in git now.
 :::
 
 #### Task 2: a weighted canary, from commits (40 min)
@@ -1039,9 +1039,9 @@ How each scenario shows up, and the fix:
 - `conflict`: 403s to `reviews`; an extra DENY policy `reviews-hardening`. Delete it.
 - `wronghost`: analyze or the route status shows parent `review` not accepted. Delete the bad route or fix `parentRefs` to `reviews`.
 - `unlabelled`: `frontend` pod is `TCP`. `kubectl label ns frontend istio.io/dataplane-mode=ambient`.
-- `waypointsa`: in-mesh callers get `000`, gateway still `200`; ztunnel log shows `.../sa/waypoint` refused. Re-run `gate-apply.sh` (the policy in git is right).
+- `waypointsa`: in-mesh callers get `503`, gateway still `200`; ztunnel log shows `.../sa/waypoint` refused. Re-run `gate-apply.sh` (the policy in git is right).
 - `routeclash`: a VirtualService and an HTTPRoute both for `ratings`. Delete one.
-- `wrongsa`: some pages lose ratings; ztunnel or waypoint log shows `.../sa/reviews-canary`. Set `reviews-v3` back to `bookinfo-reviews`.
+- `wrongsa`: pages served by `reviews-v3` lose ratings (all of them once the canary is at 100%); ztunnel or waypoint log shows `.../sa/reviews-canary`. Set `reviews-v3` back to `bookinfo-reviews`.
 
 Finish with `drills/istio/breakfix.sh reset gate` and the matrix.
 :::

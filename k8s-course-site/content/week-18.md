@@ -397,7 +397,7 @@ browser ──► productpage ──► reviews-v2 ──► ratings
              (about 6s in all)
 ```
 
-`productpage` gives up on `reviews` after about 6 seconds in total (a 3-second timeout plus one retry). But `reviews-v2` will wait up to 10 seconds for `ratings`. So if `ratings` takes 7 seconds, `reviews-v2` is still patiently waiting when `productpage` has already given up. The user sees the whole reviews panel fail, not just the stars. These numbers are hard-coded in the sample apps. (`reviews-v3` waits only 2.5 seconds for ratings, and `reviews-v1` never calls ratings at all, which matters in step 4.)
+`productpage` gives up on `reviews` after about 6 seconds in total (a 3-second timeout plus one retry). But `reviews-v2` will wait up to 10 seconds for `ratings`. So if `ratings` takes 7 seconds, `reviews-v2` is still patiently waiting when `productpage` has already given up. The user sees the whole reviews panel fail, not just the stars. These numbers are hard-coded in the sample apps. (`reviews-v3` waits only 2.5 seconds for ratings, and `reviews-v1` never calls ratings at all, which matters in step 5.)
 
 The lesson: timeouts along a chain should get *shorter* as you go deeper. The innermost call should give up first, so the outer one still has time to react.
 
@@ -573,7 +573,7 @@ If it says the field doesn't exist, your CRDs are older; note it and keep the ti
 **Break/fix.** Predict before you test: with the 7-second delay on `ratings` for Jason (step 2), what does the page show with no timeout on `reviews`, and what does it show with a 1-second timeout on `reviews`?
 
 :::details Break/fix answer (try it first)
-With no timeout of your own, the page takes about 6 seconds and then shows `Sorry, product reviews are currently unavailable`, because `productpage`'s own 3-second timeout (plus one retry) runs out while `reviews` waits for `ratings`. With a 1-second timeout on `reviews`, the same error appears after about 1 second (productpage gets a 504 and shows the same message). Same outcome for the user, but much faster, and nothing sits waiting for 6 seconds holding connections. That's what a timeout buys you: slowness turned into a fast, visible failure. Retries (Day 4) can hide this or make it worse.
+With no timeout of your own, the page takes about 6 seconds and then shows `Sorry, product reviews are currently unavailable`, because `productpage`'s own 3-second timeout (plus one retry) runs out while `reviews` waits for `ratings`. With a 1-second timeout on `reviews`, the same error appears after about 2 seconds (productpage gets a 504, retries once, gets another 504, and shows the same message). Same outcome for the user, but much faster, and nothing sits waiting for 6 seconds holding connections. That's what a timeout buys you: slowness turned into a fast, visible failure. Retries (Day 4) can hide this or make it worse.
 :::
 
 ### Check yourself
@@ -623,7 +623,7 @@ The danger is what retries do in a *real* outage. If `ratings` is overloaded and
         retryOn: 5xx,connect-failure   # retry on any 5xx answer, or a failed connection
 ```
 
-Istio already retries by default, even with no VirtualService: as far as I know the default is 2 retries for connection failures and `503` answers. Keep that in mind when you count attempts in step 4. (Check the current default in your release if the numbers don't match.)
+Istio already retries by default, even with no VirtualService: 2 retries for connection failures and some `503` answers. Keep that in mind when you count attempts in step 5. (Defaults can change between releases, so check yours if the numbers don't match.)
 
 #### Circuit breaking: stop hammering a struggling service
 In your house, a circuit breaker cuts the power when too much current flows, so the wiring doesn't catch fire. A mesh circuit breaker does the same for a service: when too many requests are piling up, extra ones are **refused at once** with a `503`, instead of being queued until everything times out. The caller gets a fast "no", and the service gets breathing room. (Where the analogy breaks: a house breaker stays off until you flip it; the mesh one lets requests through again as soon as the pile shrinks.)
@@ -658,7 +658,7 @@ spec:
 These limits are absurdly low on purpose, so a tiny load test trips them.
 
 #### In ambient mode, the limit is shared
-With sidecars (week 19), every client pod had its own proxy with its own counters. In ambient, requests to `httpbin` go through the one `waypoint`, so the limits are counted *there*, for all callers together. "Max 1 connection" means 1 for the whole namespace's traffic, not 1 per client.
+With sidecars (week 19), every client pod has its own proxy with its own counters. In ambient, requests to `httpbin` go through the one `waypoint`, so the limits are counted *there*, for all callers together. "Max 1 connection" means 1 for the whole namespace's traffic, not 1 per client.
 
 #### How you'll see it
 `fortio` is a load generator: it sends N requests over C parallel connections and prints a summary. The line to read:
@@ -913,7 +913,7 @@ HTTPRoute rules can carry **filters** that change the request without any Istio-
 | `RequestMirror` | Send a copy of the request to another backend too, ignoring its answer |
 
 #### Keeping the old address working
-Later weeks (and your week 17 test scripts) call `http://$GW/productpage` by IP address, with no hostname. So you won't touch the existing `http` listener or the `bookinfo` route. Instead you add a **second** route on the `http` listener that only matches the hostname `bookinfo.lab.test` and redirects it. When two routes on one listener could match, the Gateway API picks the one with the more specific hostname, so:
+Later weeks (and your week 17 test scripts) call `http://$GWIP/productpage` by IP address, with no hostname. So you won't touch the existing `http` listener or the `bookinfo` route. Instead you add a **second** route on the `http` listener that only matches the hostname `bookinfo.lab.test` and redirects it. When two routes on one listener could match, the Gateway API picks the one with the more specific hostname, so:
 
 ```text
 http://192.168.122.200/productpage            → route bookinfo (no hostname)   → productpage
@@ -1102,9 +1102,9 @@ Before the Gateway API, Istio did ingress with its own `Gateway` (`networking.is
    istioctl analyze -n default
    curl -sk --resolve bookinfo.lab.test:443:$GWIP -o /dev/null -w '%{http_code}\n' https://bookinfo.lab.test/productpage
    ```
-   You should see the `https` listener with something like `ResolvedRefs=False(InvalidCertificateRef)` and `Programmed=False`, while `http` stays healthy. The HTTPS curl fails (`000`), but `http://$GWIP/productpage` still works: one bad listener doesn't take down the others. `istioctl analyze` may also point at the missing Secret. The lesson: after changing a Gateway, read the **listener** conditions, not just the top-level ones. Fix it by editing the name back (or, if the file was committed before your edit, by restoring it), then apply and re-check:
+   You should see the `https` listener with something like `ResolvedRefs=False(InvalidCertificateRef)` and `Programmed=False`, while `http` stays healthy. The HTTPS curl fails (`000`), but `http://$GWIP/productpage` still works: one bad listener doesn't take down the others. `istioctl analyze` may also point at the missing Secret. The lesson: after changing a Gateway, read the **listener** conditions, not just the top-level ones. Fix it by putting the name back, then apply and re-check. (Don't use `git checkout` here: the HTTPS listener from step 2 isn't committed yet, so it would go too.)
    ```bash
-   git checkout apps/bookinfo/base/bookinfo-gateway.yaml
+   sed -i 's/bookinfo-tls-typo/bookinfo-tls/' apps/bookinfo/base/bookinfo-gateway.yaml
    kubectl apply -f apps/bookinfo/base/bookinfo-gateway.yaml
    ```
 
@@ -1116,7 +1116,7 @@ Before the Gateway API, Istio did ingress with its own `Gateway` (`networking.is
    kubectl kustomize . | grep -E '^kind: (Certificate|HTTPRoute|Gateway)'
    cd ~/k8s-lab
    ```
-   You should see one `Gateway`, three `HTTPRoute`s and one `Certificate`. (If you prefer, just add the two lines under `resources:` with an editor.) Finish `notes/routing-apis.md` with ingress: listener TLS, redirects and header filters in the Gateway API, versus Istio's own `Gateway` plus a VirtualService with `gateways:`. Then:
+   You should see two `Gateway`s (the ingress and the waypoint), three `HTTPRoute`s and one `Certificate`. (If you prefer, just add the two lines under `resources:` with an editor.) Finish `notes/routing-apis.md` with ingress: listener TLS, redirects and header filters in the Gateway API, versus Istio's own `Gateway` plus a VirtualService with `gateways:`. Then:
    ```bash
    git add apps notes && git commit -m "feat: https ingress with redirect and header filter"
    ```

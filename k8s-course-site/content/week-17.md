@@ -916,6 +916,10 @@ Debugging policy is deduction, not guessing:
    git checkout apps/bookinfo/policies/
    kubectl apply -f apps/bookinfo/policies/
    ```
+   Fault b is a new object that isn't in your policy files, so re-applying doesn't remove it. Undo that one by name:
+   ```bash
+   kubectl delete authorizationpolicy details-deny-default
+   ```
 
    a. **A typo in a principal.** In `ratings-l7.yaml`, change `bookinfo-reviews` to `bookinfo-reveiws` and apply.
 
@@ -980,7 +984,7 @@ Two changes from Day 2: the command is passed as separate words instead of a str
 :::details Break/fix answer (try it first)
 **a. Typo.** The matrix lines all still pass (none of them is `reviews → ratings`), which is the lesson: your matrix must cover the arrows the app uses. Jason's page shows "Ratings service is currently unavailable". The waypoint log shows a `403` for `ratings` with `rbac_access_denied_matched_policy[none]`: the waypoint refused it at L7, because no ALLOW rule matched the real principal `.../bookinfo-reviews`. `istioctl analyze` says nothing: the misspelled name is valid, it just matches nobody. Add a `reviews -> ratings` check to your matrix (for example `kubectl exec deploy/reviews-v2 -- curl ...` if the image has curl, or the Jason page check).
 
-**b. Broad DENY.** The page shows "Error fetching product details"; `curl -> details` changes from `403` to `503`. A 503 via the waypoint means a ztunnel refused the waypoint's hop: the waypoint *is* in namespace `default`, so the DENY matched it, and DENY beats every ALLOW. The ztunnel log names the policy rejection for `details`.
+**b. Broad DENY.** The page shows "Error fetching product details", but `curl -> details` stays `403`: the waypoint refuses `curl` at L7 before it ever makes the onward hop, so the matrix misses this one too. productpage's call passes the waypoint, and then the waypoint's own hop to `details` is refused: the waypoint *is* in namespace `default`, so the DENY matched it, and DENY beats every ALLOW. The waypoint log shows a `503` for `details`, and the ztunnel log names the policy rejection.
 
 **c. Policy aimed at nothing.** The policy no longer attaches to productpage. Depending on your release, `curl -> productpage DELETE` becomes allowed (no L7 rule left, so the app answers, probably `405`), or everything through the waypoint to productpage gets `403` (if the waypoint applies `allow-nothing`). Either way it's a mismatch. `istioctl analyze` may report the missing Service, and newer releases write a status condition on the policy saying it isn't bound to a waypoint. If neither shows anything, `istioctl x authz check` on the waypoint no longer lists `productpage-waypoint`.
 :::

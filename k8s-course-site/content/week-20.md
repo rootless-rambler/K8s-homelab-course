@@ -265,7 +265,11 @@ reviews     ──── 1.3 rps,  0%  ───▶ ratings        red: requests
    ```bash
    git add clusters notes && git commit -m "feat: grafana and kiali addons"
    ```
-   Put the 50/50 canary file back to the weights your repo had, if you changed it, so git and cluster agree.
+   If you edited the canary file in step 4, put it back and re-apply it, so git and cluster agree:
+   ```bash
+   git checkout apps/bookinfo/routing/reviews-canary.yaml
+   kubectl apply -k apps/bookinfo/routing
+   ```
 
 ### Check yourself
 
@@ -417,7 +421,7 @@ spec:
    ```
    Your traffic loop from Day 1 should still be running. Open the printed address (`http://localhost:16686`). In the **Search** panel, pick a **Service** (the names come from the proxies; look for one containing `productpage` or `bookinfo-gateway`), click **Find Traces**, and open one. You should see a waterfall of roughly 6 to 10 spans: the gateway's span at the top, then `productpage`'s calls to `details` and `reviews`, and under `reviews` (for v2/v3) the call to `ratings`. Each bar's length is its duration. List the spans in `notes/week-20.md`. If no services appear after two minutes, check the waypoint restarted after step 2 and that the `jaeger` provider name matches in both files.
 
-5. **Break it: hide two seconds somewhere.** Apply week 18's 2-second delay on `ratings` (from your routing folder, or the VirtualService fault from week 19 Day 3 with `namespace: default`). Then in Jaeger, set **Min Duration** to `1s` and search again. Open a slow trace. You should see one long bar on the call to `ratings` holding about two seconds, with its parents (`reviews`, `productpage`, the gateway) stretched around it. That's how a trace answers "which hop is slow?". Remove the fault afterwards.
+5. **Break it: hide two seconds somewhere.** Apply week 18's 2-second delay on `ratings`: week 18 Day 3 left it in `apps/bookinfo/routing/examples/ratings-fault.yaml` as a 2-second delay for everyone (`kubectl apply -f` that file). Then in Jaeger, set **Min Duration** to `1s` and search again. Open a slow trace. You should see one long bar on the call to `ratings` holding about two seconds, with its parents (`reviews`, `productpage`, the gateway) stretched around it. That's how a trace answers "which hop is slow?". Remove the fault afterwards with `kubectl delete virtualservice ratings`.
 
 6. **Commit.**
    ```bash
@@ -739,9 +743,9 @@ kubectl logs deploy/waypoint --tail 30
 istioctl proxy-config clusters deploy/waypoint | grep details
 istioctl proxy-config endpoints deploy/waypoint | grep details
 ```
-Fix: delete the rule, or re-apply the `details` rule from `destination-rule-all.yaml` if you use its subsets.
+Fix: the setup replaced the `details` rule that week 18's `destination-rule-all.yaml` created, so put that one back from git:
 ```bash
-kubectl delete destinationrule details
+kubectl apply -k apps/bookinfo/routing
 ```
 :::
 
@@ -851,6 +855,7 @@ If Prometheus stops, Kiali shows an empty graph and Grafana shows "No data". Tha
    ```
    `$(dirname "$0")` means "the folder this script is in", so the script works from any directory. Check the kustomization builds:
    ```bash
+   cd ~/k8s-lab
    kubectl kustomize clusters/lab-kubeadm/istio/addons | grep -c '^kind:'
    ```
    It should print a number in the dozens.
